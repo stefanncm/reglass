@@ -26,27 +26,35 @@ static void SetCount(int n) {
 
 BOOL RGGuardAllows(void) { return Count() < kMaxCrashes; }
 
-static BOOL sCounted, sDone;
-static int sBefore;
+static BOOL sCounted, sDone, sMarked;   // sMarked: counted for this one turn of the run loop only
+static int sBefore, sMarks;
 
 static void Survived(void) { if (sCounted) { sCounted = NO; SetCount(0); } }
 
-// Counts the launch before the first change on screen, so an app that freezes or crashes while it
-// is still showing its launch picture counts too.
+// Called before the first change on screen, so an app that freezes or crashes while it is still
+// showing its launch picture counts too.
 void RGGuardWorking(void) {
     if (sDone) return;
-    // Launches in the background may be ended by iOS at any time: they don't count.
-    if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
+    if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) {
+        // Launching in the background, where iOS may end an app at any time, or the first layout of
+        // a normal launch: only getting stuck in this very step counts.
+        if (!sMarked && sMarks < 6) { sMarked = YES; sMarks++; SetCount(sBefore + 1); }
+        return;
+    }
     sDone = sCounted = YES;
     SetCount(sBefore + 1);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ Survived(); });
 }
 
-// Loading counts too, in case an app freezes before it draws anything.
-void RGGuardLoaded(void) { if (!sCounted) SetCount(sDone ? 0 : sBefore); }
+void RGGuardTurn(void) {
+    if (!sMarked) return;
+    sMarked = NO;
+    if (!sDone) SetCount(sBefore);
+}
 
 void RGGuardStart(void) {
     sBefore = Count();
+    sMarked = YES;   // loading counts too, until the app runs
     SetCount(sBefore + 1);
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { Survived(); }];
 }
