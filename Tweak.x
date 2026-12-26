@@ -1247,6 +1247,8 @@ static void LayoutBackButton(UIView *content) {
 
 // ------------------------------------------------- YouTube's own page headers ---
 
+static void LayoutHeader(void);
+
 // Some pages of YouTube (Upload video) have no title bar, only a small symbol and a title drawn at
 // the top. Much of YouTube is drawn in layers without views, so this looks at layers: a small lone
 // symbol in the top left corner with a line of text right next to it.
@@ -1281,6 +1283,50 @@ static void FindHeader(CALayer *l, CALayer *top, RGHeader *h, int depth) {
     for (CALayer *k in [l.sublayers copy]) FindHeader(k, top, h, depth + 1);
 }
 
+// The page's glass, its symbol and its title. YouTube places the last two again whenever it likes, so
+// they are measured against the glass before every frame and brought back if they moved.
+static __weak CALayer *gCross, *gTitle;
+static __weak RGGlassView *gHeadGlass;
+static CFTimeInterval gHeadLooked;
+
+static BOOL Inside(CALayer *l, CALayer *top) { for (; l; l = l.superlayer) if (l == top) return YES; return NO; }
+
+static void Bring(CALayer *l, CGFloat dx) {
+    if (fabs(dx) <= .3 || fabs(dx) >= 60) return;
+    // If YouTube answers every correction by placing it again, it wins: no tug-of-war.
+    static CFTimeInterval since; static int times;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - since > 2) { since = now; times = 0; }
+    if (++times > 60) { gHeadGlass = nil; return; }
+    l.transform = CATransform3DConcat(l.transform, CATransform3DMakeTranslation(dx, 0, 0));
+}
+
+static void HoldHeader(void) {
+    RGGlassView *g = gHeadGlass; CALayer *x = gCross, *t = gTitle;
+    if (!g || !x || !g.layer.superlayer) return;
+    CALayer *top = x; while (top.superlayer) top = top.superlayer;
+    if (![top.delegate isKindOfClass:UIWindow.class]) return;   // the page is gone
+    CGRect box;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    CGRect at = [g.layer convertRect:g.layer.bounds toLayer:top];
+    if (Shows(x, &box)) Bring(x, CGRectGetMidX(at) - CGRectGetMidX([x convertRect:box toLayer:top]));
+    if (t && Inside(t, top)) {
+        if (Shows(t, &box)) Bring(t, CGRectGetMaxX(at) + 10 - CGRectGetMinX([t convertRect:box toLayer:top]));
+    } else if (CACurrentMediaTime() - gHeadLooked > .25) {   // drawn anew: look for it
+        gHeadLooked = CACurrentMediaTime();
+        dispatch_async(dispatch_get_main_queue(), ^{ TRY(LayoutHeader()); });
+    }
+    [CATransaction commit];
+}
+
+static void WatchHeader(void) {
+    CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1000001, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
+        if (gHeadGlass) TRY(HoldHeader());
+    });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
+    CFRelease(o);
+}
+
 static void LayoutHeader(void) {
     if (!RG.enabled || !RG.appOn || !RG.navBars) return;
     UIWindow *w = nil;
@@ -1292,19 +1338,23 @@ static void LayoutHeader(void) {
     FindHeader(c.view.layer, w.layer, &h, 0);
     if (!h.cross || !h.title || fabs(CGRectGetMidY(h.crossAt) - CGRectGetMidY(h.titleAt)) > 9 || CGRectGetMinX(h.titleAt) < CGRectGetMaxX(h.crossAt) + 4) return;
     CALayer *home = h.cross.superlayer;
-    if (!home || objc_getAssociatedObject(h.cross, &kHeadKey)) return;
+    if (!home) return;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    RGGlassView *g = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
-    g.overrideUserInterfaceStyle = RGIsDark(w) ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
-    CGRect at = CGRectMake(kBarMargin, CGRectGetMidY(h.crossAt) - kGlassButton / 2, kGlassButton, kGlassButton);
-    g.frame = [home convertRect:at fromLayer:w.layer];
-    [g refresh]; [g setNeedsLayout]; [g layoutIfNeeded];
-    [home insertSublayer:g.layer below:h.cross];
-    objc_setAssociatedObject(h.cross, &kHeadKey, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    for (CALayer *k = home; k && k != w.layer && k.bounds.size.height < 60; k = k.superlayer) k.masksToBounds = NO;   // room for the glass
-    h.cross.transform = CATransform3DTranslate(h.cross.transform, CGRectGetMidX(at) - CGRectGetMidX(h.crossAt), 0, 0);
-    CGFloat need = CGRectGetMaxX(at) + 10 - CGRectGetMinX(h.titleAt);
-    if (need > 0 && need < 40) h.title.transform = CATransform3DTranslate(h.title.transform, need, 0, 0);
+    RGGlassView *g = objc_getAssociatedObject(h.cross, &kHeadKey);
+    if (!g) {
+        g = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+        g.overrideUserInterfaceStyle = RGIsDark(w) ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+        CGRect at = CGRectMake(kBarMargin, CGRectGetMidY(h.crossAt) - kGlassButton / 2, kGlassButton, kGlassButton);
+        g.frame = [home convertRect:at fromLayer:w.layer];
+        [g refresh]; [g setNeedsLayout]; [g layoutIfNeeded];
+        [home insertSublayer:g.layer below:h.cross];
+        objc_setAssociatedObject(h.cross, &kHeadKey, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    // Room for the glass, and for the title a little further right.
+    for (CALayer *k = home; k && k != w.layer && k.bounds.size.height < 60; k = k.superlayer) k.masksToBounds = NO;
+    for (CALayer *k = h.title.superlayer; k && k != w.layer && k.bounds.size.height < 60; k = k.superlayer) k.masksToBounds = NO;
+    gCross = h.cross; gTitle = h.title; gHeadGlass = g;
+    HoldHeader();
     [CATransaction commit];
 }
 
@@ -1918,7 +1968,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.toolbars) %init(Toolbars);
         gPhotos = RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"];
         if (gPhotos) %init(PhotosPills);
-        if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.google.ios.youtube"]) %init(Headers);
+        if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.google.ios.youtube"]) { %init(Headers); WatchHeader(); }
         if (RG.searchBars) %init(SearchFields);
         if (RG.searchBars && NSClassFromString(@"_UISearchBarSearchContainerView")) %init(SearchRow);
         if (RG.lists) {
