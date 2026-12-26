@@ -1250,42 +1250,40 @@ static BOOL gPhotos;
 static NSHashTable<UIView *> *gStacks;
 static char kLateKey;
 
-static UIVisualEffectView *OldBlur(UIView *v, int depth) {
-    if (v.hidden || v.alpha < .01 || [v isKindOfClass:RGGlassView.class]) return nil;
-    if ([v isKindOfClass:UIVisualEffectView.class] && Blurs((UIVisualEffectView *)v)) return (UIVisualEffectView *)v;
-    if (depth > 0) for (UIView *k in v.subviews) { UIVisualEffectView *f = OldBlur(k, depth - 1); if (f) return f; }
-    return nil;
+// YES if this counts as something still to do, at most 12 times in a row: what doesn't take the glass
+// is left alone until it was fine once.
+static BOOL StillLate(id v, BOOL late) {
+    int times = [objc_getAssociatedObject(v, &kLateKey) intValue];
+    if (late ? times < 12 : times > 0) objc_setAssociatedObject(v, &kLateKey, @(late ? times + 1 : 0), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return late && times < 12;
 }
 
-// Buttons that still have their old look, shown buttons without glass, or glass whose button is gone.
+// Buttons that still have their old look (a blur, or a grey fill as in Recently Deleted), shown buttons
+// without glass, or glass whose button is gone.
 static BOOL StackIsLate(UIStackView *stack) {
     NSArray<RGGlassView *> *pool = objc_getAssociatedObject(stack, &kGlassKey);
     NSMutableSet *used = [NSMutableSet new];
+    BOOL late = NO;
     for (UIView *v in stack.arrangedSubviews) {
         BOOL text = NO;
-        if (v.hidden || v.alpha < .01) continue;
+        if (v.hidden || v.alpha < .01 || !v.subviews.count) continue;
         CGRect q = Glyphs(v, v, &text);
         if (CGRectIsNull(q)) continue;
-        if (OldBlur(v, 6)) return YES;
         CGFloat x = [v convertPoint:CGPointMake(CGRectGetMidX(q), 0) toView:stack].x;
         BOOL found = NO;
         for (RGGlassView *g in pool) if (!g.hidden && g.superview == stack && x > CGRectGetMinX(g.frame) && x < CGRectGetMaxX(g.frame)) { found = YES; [used addObject:g]; }
-        if (!found && objc_getAssociatedObject(v, &kPillKey)) return YES;
+        NSMutableArray *old = [NSMutableArray new];
+        BOOL look = !IsClass(v, @"_UIButtonBarButton") && PillLook(v, old) && old.count;
+        if (StillLate(v, look || !found)) late = YES;
     }
-    for (RGGlassView *g in pool) if (!g.hidden && g.superview == stack && ![used containsObject:g]) return YES;
-    return NO;
+    BOOL empty = NO;
+    for (RGGlassView *g in pool) if (!g.hidden && g.superview == stack && ![used containsObject:g]) empty = YES;
+    if (StillLate(stack, empty)) late = YES;
+    return late;
 }
 
 static void LateButtons(void) {
-    for (UIView *u in gStacks.allObjects) {
-        UIStackView *stack = (UIStackView *)u;
-        if (!stack.window || stack.hidden || stack.alpha < .01) continue;
-        int times = [objc_getAssociatedObject(stack, &kLateKey) intValue];
-        BOOL late = StackIsLate(stack);
-        // A few tries in a row; if that doesn't help, it is left alone until it was fine once.
-        if (late && times < 12) [stack setNeedsLayout];
-        if (late ? times < 12 : times > 0) objc_setAssociatedObject(stack, &kLateKey, @(late ? times + 1 : 0), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+    for (UIView *u in gStacks.allObjects) if (u.window && !u.hidden && u.alpha > .01 && StackIsLate((UIStackView *)u)) [u setNeedsLayout];
 }
 
 static void LayoutStack(UIStackView *stack) {
