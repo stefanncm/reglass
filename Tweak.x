@@ -880,12 +880,15 @@ static BOOL InPill(UIView *v) {
     return NO;
 }
 
+static BOOL gPhotos;
 static BOOL TakePill(UIView *v) {
     BOOL taken = objc_getAssociatedObject(v, &kPillKey) != nil;
     if (!taken && (v.bounds.size.height > 46 || v.bounds.size.width > 160)) return NO;
     NSMutableArray<UIView *> *look = [NSMutableArray new];
     if (!PillLook(v, look)) return NO;
-    if (!look.count) return taken;
+    // Nothing to take away counts too: Photos' Cancel stands in the same rounded box as Select, only an
+    // empty one.
+    if (!look.count && (taken || !gPhotos)) return taken;
     gPills = YES;
     objc_setAssociatedObject(v, &kPillKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     for (UIView *k in look) {
@@ -1246,7 +1249,6 @@ static UIView *Picture(UIView *v, BOOL after) {
 
 // Photos keeps a button invisible until it may be used (Select in Recently Deleted, before Face ID) and
 // shows it without laying the bar out again: such bars are looked at again (see WatchLoose).
-static BOOL gPhotos;
 static NSHashTable<UIView *> *gStacks;
 static char kLateKey;
 
@@ -1267,6 +1269,7 @@ static BOOL StillLate(id v, BOOL late) {
 static BOOL StackIsLate(UIStackView *stack) {
     NSArray<RGGlassView *> *pool = objc_getAssociatedObject(stack, &kGlassKey);
     NSMutableSet *used = [NSMutableSet new];
+    UIView *bar = ButtonBar(stack, 6);
     BOOL late = NO;
     for (UIView *v in stack.arrangedSubviews) {
         BOOL text = NO;
@@ -1278,7 +1281,8 @@ static BOOL StackIsLate(UIStackView *stack) {
         for (RGGlassView *g in pool) if (!g.hidden && g.superview == stack && x > CGRectGetMinX(g.frame) && x < CGRectGetMaxX(g.frame)) { found = YES; [used addObject:g]; }
         NSMutableArray *old = [NSMutableArray new];
         BOOL look = !IsClass(v, @"_UIButtonBarButton") && PillLook(v, old) && old.count;
-        if (StillLate(v, look || !found)) late = YES;
+        UILabel *l = found ? FindLabel(v) : nil;   // back in the app's colour after it was pressed
+        if (StillLate(v, look || !found || (l && bar && Accent(l.textColor, bar.tintColor, bar.traitCollection)))) late = YES;
     }
     BOOL empty = NO;
     for (RGGlassView *g in pool) if (!g.hidden && g.superview == stack && ![used containsObject:g]) empty = YES;
@@ -1298,7 +1302,7 @@ static void LayoutStack(UIStackView *stack) {
     BOOL on = nav ? NavOn((UINavigationBar *)bar) : ToolbarOn((UIToolbar *)bar);
     BOOL all = GlassButtons(stack, stack.arrangedSubviews, bar, on, nav ? 0 : ToolbarLift((UIToolbar *)bar));
     for (UIView *v in stack.arrangedSubviews) {
-        if (IsClass(v, @"_UIButtonBarButton") || (v.subviews.count && !HasOwnLook(v))) TintButton(v, bar, on);
+        if (IsClass(v, @"_UIButtonBarButton") || (v.subviews.count && (!HasOwnLook(v) || objc_getAssociatedObject(v, &kPillKey)))) TintButton(v, bar, on);
         BOOL text = NO;
         CGSize z = v.bounds.size;
         if (!IsClass(v, @"_UIButtonBarButton") && z.width > 14 && z.width <= 60 && z.height <= 60 && Painted(v, 4) && CGRectIsNull(Glyphs(v, v, &text))) Repaint(v, bar, on);
