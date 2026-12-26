@@ -1,0 +1,20 @@
+TARGET := iphone:clang:16.5:15.0
+# A12 and newer need the new arm64e ABI, which only Xcode on macOS makes. Packages to install come
+# from the GitHub workflow; a Linux build is only a compile check.
+ARCHS = arm64 arm64e
+INSTALL_TARGET_PROCESSES = SpringBoard
+THEOS_PACKAGE_SCHEME ?= rootless
+
+include $(THEOS)/makefiles/common.mk
+
+RG_VERSION := $(shell sed -n 's/^Version: //p' control)
+
+TWEAK_NAME = Reglass
+Reglass_FILES = Tweak.x RGPrefs.m RGGuard.m RGGlass.m
+Reglass_CFLAGS = -fobjc-arc -O2 -DRG_VERSION='"$(RG_VERSION)"'
+Reglass_FRAMEWORKS = UIKit QuartzCore CoreGraphics
+
+include $(THEOS_MAKE_PATH)/tweak.mk
+
+SUBPROJECTS += reglassprefs
+include $(THEOS_MAKE_PATH)/aggregate.mk

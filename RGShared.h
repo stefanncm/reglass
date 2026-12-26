@@ -1,0 +1,32 @@
+// Reglass: shared settings, glass material and safety code.
+#import <UIKit/UIKit.h>
+
+#define kRGDomain  @"com.stefanncm.reglass.prefs"
+#define kRGChanged "com.stefanncm.reglass.changed"   // settings page -> SpringBoard
+#define kRGUpdated "com.stefanncm.reglass.updated"   // SpringBoard -> apps, once the new values are readable
+#define kRGState   "com.stefanncm.reglass.state"
+
+typedef struct {
+    BOOL  enabled, tabBars, navBars, toolbars, searchBars, diagnostics;
+    float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
+    float highlights;   // 0 - 1; 0.7 is what iOS 27 shows
+    int   retry;        // goes up when "Try paused apps again" is tapped
+    BOOL  appOn, shrink;
+} RGSettings;
+extern RGSettings RG;
+
+// RGPrefs.m
+void RGStartRelay(void);     // in SpringBoard: hands the settings to every app
+void RGLoadSettings(void);   // in apps
+
+// RGGuard.m
+BOOL RGGuardAllows(void);    // NO when this app crashed several times in a row with Reglass
+void RGGuardStart(void);
+
+// RGGlass.m
+BOOL RGIsDark(UIView *v);
+typedef NS_ENUM(int, RGStyle) { RGStyleGlass, RGStyleStrip };
+@interface RGGlassView : UIView
+- (instancetype)initWithStyle:(RGStyle)style;
+- (void)refresh;             // after a settings change
+@end

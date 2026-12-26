@@ -1,0 +1,170 @@
+// The glass itself. The numbers were measured on iOS 27.0.1 (iPhone SE 3), in dark and light mode: a blurred
+// background comes out as  base + light * brightness + colour * (its colour without brightness),
+// which a Core Animation backdrop with a blur and a colour matrix draws exactly.
+#import "RGShared.h"
+#import <objc/message.h>
+
+typedef struct { float m[20]; } RGColorMatrix;   // CAColorMatrix: 4 rows of r g b a bias
+typedef struct { float base, light, colour, blur; } RGMaterial;
+
+static RGMaterial Mix(RGMaterial a, RGMaterial b, float t) {
+    return (RGMaterial){ a.base + (b.base - a.base) * t, a.light + (b.light - a.light) * t,
+                         a.colour + (b.colour - a.colour) * t, a.blur + (b.blur - a.blur) * t };
+}
+
+BOOL RGIsDark(UIView *v) {
+    UIUserInterfaceStyle s = v.traitCollection.userInterfaceStyle;
+    if (s == UIUserInterfaceStyleUnspecified) s = UIScreen.mainScreen.traitCollection.userInterfaceStyle;
+    return s == UIUserInterfaceStyleDark;
+}
+
+static RGMaterial MaterialFor(RGStyle style, BOOL dark) {
+    if (style == RGStyleStrip) return dark ? (RGMaterial){ 12.8f / 255, .263f, .332f, 4 } : (RGMaterial){ 199.f / 255, .2f, 1, 4 };
+    if (!dark) {
+        RGMaterial clear  = {  95.f / 255, .62f,  .90f, 1 };
+        RGMaterial normal = { 205.f / 255, .182f, .35f, 1 };
+        RGMaterial tinted = { 243.f / 255, .03f,  .10f, 8 };
+        return RG.glass < .5f ? Mix(clear, normal, RG.glass * 2) : Mix(normal, tinted, RG.glass * 2 - 1);
+    }
+    RGMaterial clear  = {  9.f / 255, .55f,  .90f,  3 };
+    RGMaterial normal = { 27.f / 255, .092f, .449f, 12 };
+    RGMaterial tinted = { 32.f / 255, .02f,  .10f,  12 };
+    return RG.glass < .5f ? Mix(clear, normal, RG.glass * 2) : Mix(normal, tinted, RG.glass * 2 - 1);
+}
+
+static NSArray *FiltersFor(RGMaterial k) {
+    Class F = NSClassFromString(@"CAFilter");
+    SEL make = NSSelectorFromString(@"filterWithType:"), wrap = NSSelectorFromString(@"valueWithCAColorMatrix:");
+    if (![F respondsToSelector:make] || ![NSValue respondsToSelector:wrap]) return nil;
+    id blur = ((id (*)(Class, SEL, NSString *))objc_msgSend)(F, make, @"gaussianBlur");
+    id mat  = ((id (*)(Class, SEL, NSString *))objc_msgSend)(F, make, @"colorMatrix");
+    if (!blur || !mat) return nil;
+    [blur setValue:@(k.blur) forKey:@"inputRadius"];
+    [blur setValue:@YES forKey:@"inputNormalizeEdges"];
+    float l = k.light - k.colour, r = .2126f * l, g = .7152f * l, b = .0722f * l;
+    RGColorMatrix m = {{ r + k.colour, g, b, 0, k.base,
+                         r, g + k.colour, b, 0, k.base,
+                         r, g, b + k.colour, 0, k.base,
+                         0, 0, 0, 1, 0 }};
+    [mat setValue:((NSValue *(*)(Class, SEL, RGColorMatrix))objc_msgSend)(NSValue.class, wrap, m) forKey:@"inputColorMatrix"];
+    return @[ blur, mat ];
+}
+
+@interface RGBackdropView : UIView
+@end
+@implementation RGBackdropView
++ (Class)layerClass { return NSClassFromString(@"CABackdropLayer") ?: CALayer.class; }
+@end
+
+// The edge. Dark mode: light along the top and bottom, fading out towards the sides, where a
+// thin dark line takes over. Light mode: a soft white glow inside and a thin grey outline. Drawn once per height; the middle column stretches.
+#define kPad 1.0
+
+static UIImage *EdgeImage(CGFloat height, BOOL dark) {
+    static NSCache *cache; static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSCache new]; cache.countLimit = 24; });
+    CGFloat scale = UIScreen.mainScreen.scale;
+    float strength = RG.highlights / .7f;
+    NSString *key = [NSString stringWithFormat:@"%.1f %.2f %d", height, strength, dark];
+    UIImage *hit = [cache objectForKey:key];
+    if (hit) return hit;
+
+    // Brightness added at each half point below the edge.
+    static const float kEdge[] = { 54, 31, 11, 8, 6, 5, 4, 3, 2, 2, 1, 1, 0, 0 };
+    const int kEdgeCount = sizeof kEdge / sizeof *kEdge;
+    int h = (int)lround((height + 2 * kPad) * scale), w = h + 3;
+    if (h < 4 || h > 600) return nil;
+    uint8_t *px = calloc((size_t)w * h, 4);
+    if (!px) return nil;
+    float pad = kPad * scale, r = h / 2.f - pad, unit = scale / 2.f;   // unit = half a point
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        float dx = MAX(fabsf(x + .5f - w / 2.f) - 1.5f, 0), dy = y + .5f - h / 2.f;
+        float dist = hypotf(dx, dy), d = dist - r;                     // < 0 inside
+        float ny = dist > .001f ? fabsf(dy) / dist : 1;
+        float inside = MIN(MAX(.5f - d, 0), 1), white = 0, black = 0;
+        if (inside > 0) {
+            float at = MAX(-d / unit - .5f, 0); int i = (int)at;
+            float v = i + 1 < kEdgeCount ? kEdge[i] + (kEdge[i + 1] - kEdge[i]) * (at - i) : 0;
+            white = dark ? v / 228.f * (.6f * powf(ny, 6) + .4f * ny * ny) : MAX(1 + d / unit / 18, 0) * ny * .8f;
+            white *= strength * inside;
+        }
+        black = MAX(1 - fabsf(d / unit - .5f), 0) * (dark ? powf(1 - ny, .7f) * .7f : .25f - .17f * ny) * (1 - inside);
+        white = MIN(white, 1);
+        uint8_t *p = px + 4 * ((size_t)y * w + x);
+        p[0] = p[1] = p[2] = (uint8_t)lroundf(white * 255);
+        p[3] = (uint8_t)lroundf(MIN(white + black * (1 - white), 1) * 255);
+    }
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(px, w, h, 8, w * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGImageRef cg = ctx ? CGBitmapContextCreateImage(ctx) : NULL;
+    UIImage *img = cg ? [UIImage imageWithCGImage:cg scale:scale orientation:UIImageOrientationUp] : nil;
+    CGImageRelease(cg); CGContextRelease(ctx); CGColorSpaceRelease(cs); free(px);
+    if (img) [cache setObject:img forKey:key];
+    return img;
+}
+
+@implementation RGGlassView { RGStyle _style; RGBackdropView *_backdrop; CALayer *_edge; }
+
+- (instancetype)initWithStyle:(RGStyle)style {
+    if ((self = [super initWithFrame:CGRectZero])) {
+        _style = style;
+        self.userInteractionEnabled = NO;   // glass never takes touches
+        self.isAccessibilityElement = NO;
+        self.accessibilityElementsHidden = YES;
+        _backdrop = [RGBackdropView new];
+        _backdrop.userInteractionEnabled = NO;
+        _backdrop.layer.masksToBounds = YES;
+        [self addSubview:_backdrop];
+        _edge = [CALayer layer];
+        [self.layer addSublayer:_edge];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh) name:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
+        self.layer.shadowRadius = 5;
+        self.layer.shadowOffset = CGSizeMake(0, 3);
+        [self refresh];
+    }
+    return self;
+}
+
+- (void)refresh {
+    BOOL dark = RGIsDark(self);
+    RGMaterial k = MaterialFor(_style, dark);
+    BOOL backdrop = [_backdrop.layer isKindOfClass:NSClassFromString(@"CABackdropLayer")] && !UIAccessibilityIsReduceTransparencyEnabled();
+    NSArray *f = backdrop ? FiltersFor(k) : nil;
+    _backdrop.layer.filters = f;
+    // Without a backdrop (or with Reduce Transparency on) the glass is a plain fill.
+    _backdrop.backgroundColor = f ? nil : [UIColor colorWithWhite:dark ? (_style == RGStyleStrip ? .09 : .13) : .98 alpha:1];
+    self.layer.shadowOpacity = _style == RGStyleGlass && !dark ? .03 : 0;
+    [self setNeedsLayout];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)old {
+    [super traitCollectionDidChange:old];
+    if (old.userInterfaceStyle != self.traitCollection.userInterfaceStyle) [self refresh];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect b = self.bounds;
+    BOOL dark = RGIsDark(self);
+    _backdrop.frame = b;
+    [CATransaction begin];
+    if (!UIView.inheritedAnimationDuration) [CATransaction setDisableActions:YES];
+    if (_style == RGStyleStrip) {
+        CGFloat line = 1 / UIScreen.mainScreen.scale;
+        _edge.frame = CGRectMake(0, b.size.height - line, b.size.width, line);
+        _edge.backgroundColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.1].CGColor;
+    } else {
+        _backdrop.layer.cornerRadius = MIN(b.size.width, b.size.height) / 2;
+        UIImage *img = b.size.width > 1 ? EdgeImage(b.size.height, dark) : nil;
+        _edge.contents = (__bridge id)img.CGImage;
+        _edge.contentsScale = img ? img.scale : 1;
+        _edge.contentsCenter = img ? CGRectMake((img.size.width * img.scale / 2 - .5) / (img.size.width * img.scale), 0, 1 / (img.size.width * img.scale), 1) : CGRectMake(0, 0, 1, 1);
+        _edge.frame = CGRectInset(b, -kPad, -kPad);
+        self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:b cornerRadius:MIN(b.size.width, b.size.height) / 2].CGPath;
+    }
+    [CATransaction commit];
+}
+
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { return nil; }
+
+@end

@@ -1,0 +1,36 @@
+# Reglass
+
+The bars of **iOS 27** (Liquid Glass) inside the apps of jailbroken iPhones on **iOS 15.0 – 17.3.1**,
+for Dopamine rootless and Dopamine RootHide. Every size and shade was measured on an iPhone SE 3
+running iOS 27.0.1.
+
+**Status: early test version, not tested on a device yet.** Planned test versions: 15.6, 16.2, 16.5.1
+and 17.3.1.
+
+## Phase 1: bars in apps
+- **Tab bars** float, with a bubble that glides to the selected tab. They can shrink to one round
+  button while you scroll (on in Music, a switch per app).
+- **Navigation bars**: buttons on glass circles and capsules, arrow-only back buttons, and iOS 27's
+  strip under the title once the page is scrolled.
+- **Toolbars** float as separate glass groups.
+- **Search fields** are capsules.
+- The **Liquid Glass** slider (More Clear – Default – More Tinted) and **Highlights** slider.
+
+It changes nothing on the Home Screen, so it can be installed next to GlassKit 27.
+
+## Safety
+- Never loads into daemons, extensions, iOS's hidden helper apps, Sileo, Zebra, Filza or Dopamine.
+- An app that crashes three times in a row is paused; Settings → Reglass → Try Paused Apps Again.
+- Each app has its own off switch: Settings → Reglass → Apps.
+- Glass never takes touches.
+
+## Limits
+- A look-alike, not Apple's renderer: real Liquid Glass bends what's behind it like a lens.
+- Bars an app draws itself, and bars in the app's own colour, are left alone. So are tab bars in
+  landscape and iPads.
+- No Apple artwork is included. Reglass isn't made by or affiliated with Apple.
+
+## Build
+Packages come from the GitHub workflow (macOS, Xcode), which builds rootless and RootHide and checks
+that the arm64e part uses the new ABI. Put `[skip ci]` in a commit message to push without building.
+A Linux build (`make`) is only a compile check: phones refuse its arm64e part.

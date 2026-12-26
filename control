@@ -1,0 +1,9 @@
+Package: com.stefanncm.reglass
+Name: Reglass
+Version: 0.1.0
+Architecture: iphoneos-arm
+Description: iOS 27's Liquid Glass bars inside apps: floating tab bars, glass bar buttons, toolbars and search fields. For iOS 15.0 - 17.3.1. Early test version, not yet tested on a device.
+Maintainer: stefanncm
+Author: stefanncm
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)

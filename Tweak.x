@@ -1,0 +1,577 @@
+// Reglass, Phase 1: iOS 27's floating tab bars, glass bar buttons, toolbars, search fields and
+// the strip under the title, in every app.
+//
+// Rules this file keeps: glass views never take touches; every bar can go back to iOS's own look
+// at any time (settings, landscape); bars an app draws itself are left alone.
+#import "RGShared.h"
+#import <objc/runtime.h>
+#import <notify.h>
+
+static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey;
+
+#define TRY(code) @try { code; } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
+
+static BOOL IsClass(id o, NSString *name) { Class c = NSClassFromString(name); return c && [o isKindOfClass:c]; }
+
+static UIView *Ancestor(UIView *v, Class c, int depth) {
+    for (UIView *s = v.superview; s && depth-- > 0; s = s.superview) if ([s isKindOfClass:c]) return s;
+    return nil;
+}
+
+// A bar with a colour or picture of the app's own (say, a green title bar) keeps its look.
+static BOOL HasOwnColour(UIBarAppearance *a, UIColor *barTint, UIView *bar) {
+    if (a.backgroundImage) return YES;
+    UIColor *c = a.backgroundColor ?: barTint;
+    if (!c) return NO;
+    CGFloat h, s = 0, b = 0, al = 1;
+    if (![[c resolvedColorWithTraitCollection:bar.traitCollection] getHue:&h saturation:&s brightness:&b alpha:&al]) return NO;
+    return al > .3 && ((s > .25 && b > .2) || (RGIsDark(bar) ? b > .5 : b < .5));   // colourful, or light in dark mode, or dark in light mode
+}
+
+static void HideBackground(UIView *bar, BOOL hide) {
+    for (UIView *s in bar.subviews)
+        if (IsClass(s, @"_UIBarBackground") && s.hidden != hide) s.hidden = hide;
+}
+
+// ----------------------------------------------------------------- tab bar ---
+
+// Measured on iOS 27.0.1, in points.
+static const CGFloat kTabHeight = 62, kTabMargin = 21, kTabInset = 4, kTabBubble = 94, kTabLabelPad = 49.5;
+static const CGFloat kMiniSize = 48, kMiniMargin = 28, kButtonHeight = 48;
+
+@interface RGTabState : NSObject
+@property (nonatomic, strong) RGGlassView *glass;
+@property (nonatomic, strong) UIView *bubble;      // behind the selected tab
+@property (nonatomic, strong) UIControl *expand;   // takes the tap that brings a shrunk bar back
+@property (nonatomic) BOOL mini, on, setTint;
+@property (nonatomic) NSInteger selected;
+@end
+@implementation RGTabState
+@end
+
+static RGTabState *TabState(UITabBar *b, BOOL create) {
+    RGTabState *s = objc_getAssociatedObject(b, &kStateKey);
+    if (!s && create) {
+        s = [RGTabState new]; s.selected = -1;
+        objc_setAssociatedObject(b, &kStateKey, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return s;
+}
+
+static BOOL ShouldFloat(UITabBar *b) {
+    if (!RG.enabled || !RG.appOn || !RG.tabBars) return NO;
+    if (![(id)b.delegate isKindOfClass:UITabBarController.class]) return NO;
+    // An app's own kind of tab bar, with its own layout.
+    SEL lay = @selector(layoutSubviews);
+    if (class_getMethodImplementation(object_getClass(b), lay) != class_getMethodImplementation(UITabBar.class, lay)) return NO;
+    if (b.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact) return NO;   // landscape
+    if (b.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular) return NO;
+    return !HasOwnColour(b.standardAppearance, b.barTintColor, b);
+}
+
+static CGRect TabRect(UITabBar *b, RGTabState *s, NSInteger n) {
+    CGSize z = b.bounds.size;
+    if (s.mini) return CGRectMake(kMiniMargin, z.height - kMiniMargin - kMiniSize, kMiniSize, kMiniSize);
+    CGFloat w = MIN(z.width - 2 * kTabMargin, 2 * kTabInset + kTabBubble + 86 * MAX(n - 1, 0));
+    return CGRectMake((z.width - w) / 2, z.height - kTabMargin - kTabHeight, w, kTabHeight);
+}
+
+static UILabel *FindLabel(UIView *v) {
+    if ([v isKindOfClass:UILabel.class]) return (UILabel *)v;
+    for (UIView *s in v.subviews) { UILabel *l = FindLabel(s); if (l) return l; }
+    return nil;
+}
+
+static void SetMini(UITabBar *b, BOOL mini) {
+    RGTabState *s = TabState(b, NO);
+    if (!s.on || s.mini == mini) return;
+    s.mini = mini;
+    [b setNeedsLayout];
+    [UIView animateWithDuration:.45 delay:0 usingSpringWithDamping:.82 initialSpringVelocity:0
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{ [b layoutIfNeeded]; } completion:nil];
+}
+
+static void ResetTabBar(UITabBar *b, RGTabState *s) {
+    if (!s.on) return;
+    s.on = s.mini = NO; s.selected = -1;
+    [s.glass removeFromSuperview]; [s.bubble removeFromSuperview]; [s.expand removeFromSuperview];
+    HideBackground(b, NO);
+    if (s.setTint) { b.unselectedItemTintColor = nil; s.setTint = NO; }
+    for (UIView *v in b.subviews) if (IsClass(v, @"UITabBarButton")) { v.alpha = 1; v.transform = CGAffineTransformIdentity; FindLabel(v).alpha = 1; }
+}
+
+// Runs after iOS has laid the bar out.
+static void LayoutTabBar(UITabBar *b) {
+    RGTabState *s = TabState(b, NO);
+    if (!ShouldFloat(b)) { if (s) ResetTabBar(b, s); return; }
+    NSMutableArray<UIView *> *buttons = [NSMutableArray new];
+    for (UIView *v in b.subviews) if (IsClass(v, @"UITabBarButton") && !v.hidden) [buttons addObject:v];
+    NSInteger n = buttons.count;
+    if (n < 1 || b.bounds.size.width < 200 || b.bounds.size.height < kTabHeight + kTabMargin - 1) { if (s) ResetTabBar(b, s); return; }
+    [buttons sortUsingComparator:^NSComparisonResult(UIView *x, UIView *y) { return [@(x.center.x) compare:@(y.center.x)]; }];
+
+    s = TabState(b, YES);
+    if (!s.glass) {
+        s.glass = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+        s.bubble = [UIView new];
+        s.bubble.userInteractionEnabled = NO;
+        s.bubble.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+            return [UIColor colorWithWhite:0 alpha:t.userInterfaceStyle == UIUserInterfaceStyleDark ? .75 : .058];
+        }];
+        s.expand = [UIControl new];
+        s.expand.accessibilityLabel = @"Show tab bar";
+        __weak UITabBar *weakBar = b;
+        [s.expand addAction:[UIAction actionWithHandler:^(UIAction *a) { UITabBar *bar = weakBar; if (bar) SetMini(bar, NO); }]
+           forControlEvents:UIControlEventTouchUpInside];
+    }
+    BOOL first = !s.on;
+    s.on = YES;
+    if (s.glass.superview != b) [b insertSubview:s.glass atIndex:0];
+    if (s.bubble.superview != b) [b insertSubview:s.bubble aboveSubview:s.glass];
+    if (s.expand.superview != b) [b addSubview:s.expand];
+    HideBackground(b, YES);
+    if (!b.unselectedItemTintColor) { b.unselectedItemTintColor = UIColor.labelColor; s.setTint = YES; }
+
+    // The selected tab, counted from the left.
+    NSInteger sel = -1;
+    if (b.selectedItem && (NSInteger)b.items.count == n) {
+        NSUInteger i = [b.items indexOfObjectIdenticalTo:b.selectedItem];
+        if (i != NSNotFound) sel = b.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ? n - 1 - (NSInteger)i : (NSInteger)i;
+    }
+
+    CGRect r = TabRect(b, s, n);
+    // Centres: the first and last bubble sit against the ends; between them the tabs are spread
+    // evenly, or, if a label is long, with equal gaps between the labels.
+    CGFloat full = s.mini ? 0 : r.size.width, bubble = MIN(kTabBubble, (full - 2 * kTabInset + 17 * (n - 1)) / n);
+    CGFloat label[n], width[n], centre[n], labels = 0; BOOL longLabel = NO;
+    for (NSInteger i = 0; i < n; i++) {
+        label[i] = FindLabel(buttons[i]).intrinsicContentSize.width;
+        width[i] = MAX(bubble, MIN(label[i] + (n < 5 ? kTabLabelPad : 20), full / 2));
+        if (width[i] > bubble + .5) longLabel = YES;
+        labels += (i == 0 || i == n - 1) ? label[i] / 2 : label[i];
+    }
+    if (!s.mini) {
+        centre[0] = CGRectGetMinX(r) + kTabInset + width[0] / 2;
+        centre[n - 1] = n > 1 ? CGRectGetMaxX(r) - kTabInset - width[n - 1] / 2 : CGRectGetMidX(r);
+        CGFloat span = centre[n - 1] - centre[0], gap = n > 1 ? (span - labels) / (n - 1) : 0;
+        for (NSInteger i = 1; i < n - 1; i++)
+            centre[i] = longLabel ? centre[i - 1] + label[i - 1] / 2 + gap + label[i] / 2 : centre[0] + span * i / (n - 1);
+    }
+
+    void (^place)(void) = ^{ s.glass.frame = r; };
+    if (first) [UIView performWithoutAnimation:^{ place(); [s.glass layoutIfNeeded]; }]; else { place(); [s.glass layoutIfNeeded]; }
+
+    for (NSInteger i = 0; i < n; i++) {
+        UIView *v = buttons[i];
+        CGRect f;
+        if (s.mini) {
+            // Only the selected tab's symbol stays, in the middle of the circle.
+            CGFloat w = MAX(kMiniSize, label[i] + 8);
+            f = CGRectMake(CGRectGetMidX(r) - w / 2, CGRectGetMinY(r) + 6, w, kButtonHeight);
+        } else {
+            CGFloat left = i ? (centre[i] - centre[i - 1]) / 2 : width[i] / 2, right = i < n - 1 ? (centre[i + 1] - centre[i]) / 2 : width[i] / 2;
+            CGFloat half = MIN(left, right);
+            f = CGRectMake(centre[i] - half, CGRectGetMinY(r) + kTabInset, 2 * half, kButtonHeight);
+        }
+        v.frame = f;
+        v.alpha = !s.mini || i == MAX(sel, 0) ? 1 : 0;
+        FindLabel(v).alpha = s.mini ? 0 : 1;
+    }
+
+    // The bubble glides to the tab that was picked.
+    s.bubble.alpha = sel >= 0 && !s.mini ? 1 : 0;
+    if (sel >= 0 && !s.mini) {
+        CGRect to = CGRectMake(centre[sel] - width[sel] / 2, CGRectGetMinY(r) + kTabInset, width[sel], kTabHeight - 2 * kTabInset);
+        BOOL moved = s.selected >= 0 && s.selected != sel && b.window;
+        s.selected = sel;
+        s.bubble.layer.cornerRadius = to.size.height / 2;
+        if (moved) [UIView animateWithDuration:.42 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:0
+                                       options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                                    animations:^{ s.bubble.frame = to; } completion:nil];
+        else if (first) [UIView performWithoutAnimation:^{ s.bubble.frame = to; }];
+        else if (!s.bubble.layer.animationKeys.count) s.bubble.frame = to;
+    }
+    s.expand.frame = r;
+    s.expand.hidden = !s.mini;
+}
+
+%group TabBars
+%hook UITabBar
+- (void)layoutSubviews { %orig; TRY(LayoutTabBar(self)); }
+- (CGSize)sizeThatFits:(CGSize)size {
+    CGSize z = %orig;
+    if (ShouldFloat(self)) z.height = MAX(z.height, kTabHeight + kTabMargin);
+    return z;
+}
+// Content runs under a floating bar, so the bar has to count as see-through.
+- (BOOL)isTranslucent { return ShouldFloat(self) ? YES : %orig; }
+- (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
+    RGTabState *s = TabState(self, NO);
+    if (!s.on) return %orig;
+    return CGRectContainsPoint(CGRectInset(s.glass.frame, -6, -6), p);   // beside the glass, touches reach the app
+}
+- (void)setSelectedItem:(UITabBarItem *)item {
+    %orig;
+    if (TabState(self, NO).on) { SetMini(self, NO); [self setNeedsLayout]; }
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)old { %orig; [self setNeedsLayout]; }
+%end
+%end
+
+// ------------------------------------------------------- shrink on scrolling ---
+
+@interface RGScrollWatcher : NSObject
++ (instancetype)shared;
+- (void)pan:(UIPanGestureRecognizer *)pan;
+@end
+@implementation RGScrollWatcher
++ (instancetype)shared { static id s; static dispatch_once_t once; dispatch_once(&once, ^{ s = [self new]; }); return s; }
+- (void)pan:(UIPanGestureRecognizer *)pan {
+    if (pan.state != UIGestureRecognizerStateChanged || !RG.shrink) return;
+    UIScrollView *v = (UIScrollView *)pan.view;
+    if (![v isKindOfClass:UIScrollView.class] || v.contentSize.height < v.bounds.size.height + 80) return;
+    CGPoint t = [pan translationInView:v];
+    if (fabs(t.y) < 30 || fabs(t.y) < 2 * fabs(t.x)) return;
+    UIResponder *r = v;
+    while (r && ![r isKindOfClass:UITabBarController.class]) r = r.nextResponder;
+    UITabBar *bar = ((UITabBarController *)r).tabBar;
+    if (bar) TRY(SetMini(bar, t.y < 0));
+}
+@end
+
+%group Shrink
+%hook UIScrollView
+- (void)didMoveToWindow {
+    %orig;
+    if (self.window) [self.panGestureRecognizer addTarget:RGScrollWatcher.shared action:@selector(pan:)];
+}
+%end
+%end
+
+// -------------------------------------------------------------- bar buttons ---
+
+static const CGFloat kGlassButton = 44, kBarMargin = 16, kTextPad = 16, kIconPad = 13;
+
+static BOOL NavOn(UINavigationBar *b) {
+    return b && RG.enabled && RG.appOn && RG.navBars && !HasOwnColour(b.standardAppearance, b.barTintColor, b);
+}
+
+static BOOL ToolbarOn(UIToolbar *b) {
+    if (!b || !RG.enabled || !RG.appOn || !RG.toolbars) return NO;
+    // Only a navigation controller's own toolbar, not ones an app uses as a panel or above a
+    // keyboard, and not Safari's.
+    if (![b.superview.nextResponder isKindOfClass:UINavigationController.class]) return NO;
+    if ([NSStringFromClass(b.class) hasPrefix:@"_SF"] || b.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact) return NO;
+    return !HasOwnColour(b.standardAppearance, b.barTintColor, b);
+}
+
+// Where a button's symbols and text are, in the button.
+static CGRect Glyphs(UIView *v, UIView *root, BOOL *text) {
+    CGRect r = CGRectNull;
+    for (UIView *s in v.subviews) {
+        if (s.hidden || s.alpha < .01 || [s isKindOfClass:RGGlassView.class]) continue;
+        BOOL label = [s isKindOfClass:UILabel.class] && ((UILabel *)s).text.length;
+        BOOL image = [s isKindOfClass:UIImageView.class] && ((UIImageView *)s).image;
+        if ((label || image) && s.bounds.size.width > 1) {
+            r = CGRectUnion(r, [s convertRect:s.bounds toView:root]);
+            if (label) *text = YES;
+        } else r = CGRectUnion(r, Glyphs(s, root, text));
+    }
+    return r;
+}
+
+static NSMutableArray<RGGlassView *> *GlassPool(UIView *v) {
+    NSMutableArray *a = objc_getAssociatedObject(v, &kGlassKey);
+    if (!a) objc_setAssociatedObject(v, &kGlassKey, a = [NSMutableArray new], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return a;
+}
+
+static void SetTint(UIView *v, BOOL on) {
+    BOOL was = objc_getAssociatedObject(v, &kTintKey) != nil;
+    if (on == was) return;
+    v.tintColor = on ? UIColor.labelColor : nil;   // a colour set on one button (a red Delete) still wins
+    objc_setAssociatedObject(v, &kTintKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// Puts glass behind the bar buttons in `host` and moves them so the glass keeps iOS 27's margins.
+// Neighbouring buttons share one piece.
+static void GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BOOL on, CGFloat lift) {
+    NSMutableArray<RGGlassView *> *pool = objc_getAssociatedObject(host, &kGlassKey);
+    if (!on && !pool) return;
+    NSUInteger used = 0;
+    if (on) {
+        pool = GlassPool(host);
+        NSMutableArray<NSMutableArray *> *runs = [NSMutableArray new];
+        NSMutableArray *run = nil;
+        CGFloat last = 0;
+        for (UIView *v in views) {
+            BOOL button = IsClass(v, @"_UIButtonBarButton");
+            if (v.hidden || v.alpha < .01 || (button && v.bounds.size.width < 4)) continue;
+            CGFloat left = v.center.x - v.bounds.size.width / 2;
+            if (!button) { if (v.subviews.count || v.bounds.size.width > 24) run = nil; continue; }   // an app's own view, or a wide gap
+            if (!run || left - last > 24) [runs addObject:run = [NSMutableArray new]];
+            [run addObject:v];
+            last = left + v.bounds.size.width;
+        }
+        CGFloat barWidth = bar.bounds.size.width, h = [bar isKindOfClass:UIToolbar.class] ? kGlassButton : MIN(kGlassButton, MAX(32, MIN(bar.bounds.size.height, host.bounds.size.height > 20 ? host.bounds.size.height : kGlassButton)));
+        for (NSArray<UIView *> *group in runs) {
+            CGRect u = CGRectNull; BOOL text = NO; CGFloat mid = 0;
+            for (UIView *v in group) {
+                v.transform = CGAffineTransformIdentity;
+                [v layoutIfNeeded];
+                u = CGRectUnion(u, [v convertRect:Glyphs(v, v, &text) toView:host]);
+                mid = v.center.y;
+            }
+            if (CGRectIsNull(u) || CGRectIsInfinite(u) || u.size.width < 2) continue;
+            CGFloat w = MAX(h, u.size.width + 2 * (text ? kTextPad : kIconPad));
+            CGRect r = CGRectMake(CGRectGetMidX(u) - w / 2, mid - h / 2, w, h);
+            CGRect inBar = [host convertRect:r toView:bar];
+            CGFloat dx = 0;
+            if (CGRectGetMinX(inBar) < kBarMargin) dx = kBarMargin - CGRectGetMinX(inBar);
+            else if (CGRectGetMaxX(inBar) > barWidth - kBarMargin) dx = barWidth - kBarMargin - CGRectGetMaxX(inBar);
+            if (fabs(dx) > 40) continue;   // mid-transition
+            for (UIView *v in group) v.transform = CGAffineTransformMakeTranslation(dx, -lift);
+            RGGlassView *g = used < pool.count ? pool[used] : nil;
+            BOOL fresh = !g;
+            if (fresh) { g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; [pool addObject:g]; }
+            if (g.superview != host) [host insertSubview:g atIndex:0];
+            g.hidden = NO;
+            CGRect to = CGRectOffset(r, dx, -lift);
+            if (fresh) [UIView performWithoutAnimation:^{ g.frame = to; [g layoutIfNeeded]; }]; else g.frame = to;
+            used++;
+        }
+    } else for (UIView *v in views) v.transform = CGAffineTransformIdentity;
+    for (NSUInteger i = used; i < pool.count; i++) pool[i].hidden = YES;
+}
+
+static CGFloat ToolbarLift(UIToolbar *t) { return t.window && t.window.safeAreaInsets.bottom < 1 ? 12 : 0; }
+
+static void LayoutStack(UIStackView *stack) {
+    UIView *bar = Ancestor(stack, UINavigationBar.class, 6) ?: Ancestor(stack, UIToolbar.class, 6);
+    if (!bar) return;
+    BOOL nav = [bar isKindOfClass:UINavigationBar.class];
+    BOOL on = nav ? NavOn((UINavigationBar *)bar) : ToolbarOn((UIToolbar *)bar);
+    GlassButtons(stack, stack.arrangedSubviews, bar, on, nav ? 0 : ToolbarLift((UIToolbar *)bar));
+    SetTint(stack, on);
+}
+
+// The back button isn't in a stack: it sits in the bar's content view. Its glass goes inside the
+// button, so both move together when a page slides in.
+static void LayoutBackButton(UIView *content) {
+    UINavigationBar *bar = (UINavigationBar *)Ancestor(content, UINavigationBar.class, 4);
+    if (!bar) return;
+    BOOL on = NavOn(bar);
+    for (UIView *v in content.subviews) {
+        if (!IsClass(v, @"_UIButtonBarButton") || v.hidden || v.alpha < .01) continue;
+        NSMutableArray<RGGlassView *> *pool = objc_getAssociatedObject(v, &kGlassKey);
+        SetTint(v, on);
+        if (!on) { if (pool) { v.transform = CGAffineTransformIdentity; pool.firstObject.hidden = YES; } continue; }
+        pool = GlassPool(v);
+        [v layoutIfNeeded];
+        BOOL text = NO;
+        CGRect u = Glyphs(v, v, &text);
+        if (CGRectIsNull(u) || u.size.width < 2) continue;
+        CGFloat h = MIN(kGlassButton, MAX(32, content.bounds.size.height)), w = text ? u.size.width + 2 * kIconPad : h;
+        CGRect r = CGRectMake(CGRectGetMidX(u) - w / 2, CGRectGetMidY(v.bounds) - h / 2, w, h);
+        CGFloat x = v.center.x - v.bounds.size.width / 2;
+        BOOL rtl = v.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+        CGFloat dx = rtl ? content.bounds.size.width - kBarMargin - (x + CGRectGetMaxX(r)) : kBarMargin - (x + CGRectGetMinX(r));
+        if (fabs(dx) > 40) dx = 0;
+        v.transform = CGAffineTransformMakeTranslation(dx, 0);
+        RGGlassView *g = pool.firstObject;
+        BOOL fresh = !g;
+        if (fresh) [pool addObject:g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]];
+        if (g.superview != v) [v insertSubview:g atIndex:0];
+        g.hidden = NO;
+        if (fresh) [UIView performWithoutAnimation:^{ g.frame = r; [g layoutIfNeeded]; }]; else g.frame = r;
+    }
+}
+
+%group BarButtons
+%hook _UIButtonBarStackView
+- (void)layoutSubviews { %orig; TRY(LayoutStack((UIStackView *)self)); }
+%end
+%end
+
+// --------------------------------------------------------- navigation bars ---
+
+// The strip that appears under the title when the page is scrolled. It replaces the blur inside
+// iOS's own effect views, so iOS keeps deciding when it shows.
+static void LayoutStrip(UIView *background) {
+    UINavigationBar *bar = [background.superview isKindOfClass:UINavigationBar.class] ? (UINavigationBar *)background.superview : nil;
+    if (!bar) return;
+    BOOL on = NavOn(bar);
+    for (UIVisualEffectView *e in background.subviews) {
+        if (![e isKindOfClass:UIVisualEffectView.class]) continue;
+        RGGlassView *strip = objc_getAssociatedObject(e, &kStripKey);
+        BOOL here = on && e.effect;
+        if (!here && !strip) continue;
+        if (here && !strip) {
+            strip = [[RGGlassView alloc] initWithStyle:RGStyleStrip];
+            objc_setAssociatedObject(e, &kStripKey, strip, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            e.layer.allowsGroupOpacity = NO;
+        }
+        strip.hidden = !here;
+        for (UIView *s in e.subviews) if (s != e.contentView) s.hidden = here;
+        if (here) {
+            if (strip.superview != e.contentView) [e.contentView insertSubview:strip atIndex:0];
+            strip.frame = e.contentView.bounds;
+        }
+    }
+}
+
+%group NavBars
+%hook _UINavigationBarContentView
+- (void)layoutSubviews { %orig; TRY(LayoutBackButton((UIView *)self)); }
+%end
+%hook _UIBarBackground
+- (void)layoutSubviews { %orig; TRY(LayoutStrip((UIView *)self)); }
+%end
+// iOS 27 shows only the arrow on back buttons.
+%hook UINavigationItem
+- (instancetype)initWithTitle:(NSString *)title {
+    UINavigationItem *i = %orig;
+    i.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
+    return i;
+}
+%end
+%end
+
+// --------------------------------------------------------------- toolbars ---
+
+%group Toolbars
+%hook UIToolbar
+- (void)layoutSubviews {
+    %orig;
+    BOOL on = ToolbarOn(self);
+    if (!on && !objc_getAssociatedObject(self, &kStateKey)) return;
+    objc_setAssociatedObject(self, &kStateKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    HideBackground(self, on);
+}
+- (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
+    if (%orig) return YES;
+    if (!objc_getAssociatedObject(self, &kStateKey)) return NO;
+    CGRect b = self.bounds; CGFloat lift = ToolbarLift(self);   // the buttons stand a little above the bar
+    return CGRectContainsPoint(CGRectMake(0, -lift, b.size.width, b.size.height + lift), p);
+}
+%end
+%end
+
+// ----------------------------------------------------------- search fields ---
+
+static void LayoutSearchField(UITextField *f) {
+    UIView *bar = Ancestor(f, UISearchBar.class, 6);
+    UIView *mine = objc_getAssociatedObject(f, &kFieldKey), *theirs = nil;
+    for (UIView *s in f.subviews) if (IsClass(s, @"_UISearchBarSearchFieldBackgroundView")) theirs = s;
+    BOOL on = bar && theirs && RG.enabled && RG.appOn && RG.searchBars && f.bounds.size.height >= 28;
+    if (!on) { if (mine && !mine.hidden) { mine.hidden = YES; theirs.hidden = NO; f.leftView.tintColor = nil; } return; }
+    if (!mine) {
+        mine = [UIView new];
+        mine.userInteractionEnabled = NO;
+        mine.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+            return [UIColor colorWithRed:118 / 255. green:118 / 255. blue:128 / 255. alpha:t.userInterfaceStyle == UIUserInterfaceStyleDark ? .32 : .2];
+        }];
+        objc_setAssociatedObject(f, &kFieldKey, mine, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (mine.superview != f) [f insertSubview:mine atIndex:0];
+    CGFloat room = MAX(0, (bar.bounds.size.height - f.bounds.size.height) / 2 - 2), grow = f.clipsToBounds ? 0 : MIN(MAX((44 - f.bounds.size.height) / 2, 0), room);
+    mine.hidden = NO;
+    mine.alpha = theirs.alpha;
+    mine.frame = CGRectInset(f.bounds, 0, -grow);
+    mine.layer.cornerRadius = mine.bounds.size.height / 2;
+    theirs.hidden = YES;
+    f.leftView.tintColor = UIColor.labelColor;
+}
+
+%group SearchFields
+%hook UISearchTextField
+- (void)layoutSubviews { %orig; TRY(LayoutSearchField(self)); }
+%end
+%end
+
+// ------------------------------------------------------------- diagnostics ---
+
+// With Troubleshooting on, taking a screenshot in an app copies how its bars are built. Class
+// names, sizes and positions only: never any text from the screen.
+static void Describe(UIView *v, int depth, NSMutableString *out) {
+    if (depth > 14 || out.length > 60000) return;
+    CGRect f = v.frame;
+    [out appendFormat:@"%*s%@ {%.1f %.1f %.1f %.1f} a%.2f%@%@ r%.1f%@\n", depth * 2, "", NSStringFromClass(v.class), f.origin.x, f.origin.y, f.size.width, f.size.height,
+        v.alpha, v.hidden ? @" hidden" : @"", v.clipsToBounds ? @" clips" : @"", v.layer.cornerRadius,
+        CGAffineTransformIsIdentity(v.transform) ? @"" : [NSString stringWithFormat:@" moved %.1f,%.1f", v.transform.tx, v.transform.ty]];
+    for (UIView *s in v.subviews) Describe(s, depth + 1, out);
+}
+
+static void CollectBars(UIView *v, NSMutableString *out) {
+    if ([v isKindOfClass:UITabBar.class] || [v isKindOfClass:UINavigationBar.class] || [v isKindOfClass:UIToolbar.class] || [v isKindOfClass:UISearchBar.class]) {
+        [out appendFormat:@"\n-- in %@\n", NSStringFromClass(v.superview.class)];
+        Describe(v, 0, out);
+        return;
+    }
+    for (UIView *s in v.subviews) CollectBars(s, out);
+}
+
+static NSArray<UIWindow *> *Windows(void) {
+    NSMutableArray *a = [NSMutableArray new];
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
+        if ([s isKindOfClass:UIWindowScene.class]) [a addObjectsFromArray:((UIWindowScene *)s).windows];
+    return a;
+}
+
+static void CopyDiagnostics(void) {
+    if (!RG.diagnostics) return;
+    NSMutableString *out = [NSMutableString stringWithFormat:@"Reglass %s, iOS %@, %@, screen %@ @%.0fx, dark %d\nglass %.2f highlights %.2f shrink %d\n",
+        RG_VERSION, UIDevice.currentDevice.systemVersion, NSBundle.mainBundle.bundleIdentifier, NSStringFromCGSize(UIScreen.mainScreen.bounds.size), UIScreen.mainScreen.scale,
+        UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, RG.glass, RG.highlights, RG.shrink];
+    for (UIWindow *w in Windows()) if (!w.hidden) CollectBars(w, out);
+    UIPasteboard.generalPasteboard.string = out;
+}
+
+// ------------------------------------------------------------------- start ---
+
+static void Refresh(UIView *v) {
+    if ([v isKindOfClass:RGGlassView.class]) { [(RGGlassView *)v refresh]; return; }
+    if ([v isKindOfClass:UITabBar.class] || [v isKindOfClass:UINavigationBar.class] || [v isKindOfClass:UIToolbar.class] || [v isKindOfClass:UISearchTextField.class] ||
+        IsClass(v, @"_UIButtonBarStackView") || IsClass(v, @"_UINavigationBarContentView") || IsClass(v, @"_UIBarBackground")) [v setNeedsLayout];
+    for (UIView *s in v.subviews) Refresh(s);
+}
+
+static BOOL WantedHere(void) {
+    NSBundle *b = NSBundle.mainBundle;
+    if (![b.bundlePath hasSuffix:@".app"] || !b.bundleIdentifier) return NO;   // no daemons, no extensions
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return NO;
+    id tags = b.infoDictionary[@"SBAppTags"];   // iOS's invisible helper apps
+    if ([tags isKindOfClass:NSArray.class] && [tags containsObject:@"hidden"]) return NO;
+    // The apps needed to remove Reglass must work whatever Reglass does.
+    NSArray *rescue = @[ @"org.coolstar.SileoStore", @"xyz.willy.Zebra", @"me.apptapp.installer", @"com.tigisoftware.Filza", @"com.opa334.Dopamine", @"com.opa334.Dopamine-roothide" ];
+    return ![rescue containsObject:b.bundleIdentifier];
+}
+
+%ctor {
+    @autoreleasepool {
+        NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
+        if (v.majorVersion < 15 || v.majorVersion > 17) return;
+        // SpringBoard: nothing is hooked there; it only passes the settings on.
+        if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) { RGStartRelay(); return; }
+        if (!WantedHere()) return;
+        RGLoadSettings();
+        if (!RG.enabled || !RG.appOn || !RGGuardAllows()) return;
+        RGGuardStart();
+
+        if (RG.tabBars) %init(TabBars);
+        if (RG.tabBars && RG.shrink) %init(Shrink);
+        if ((RG.navBars || RG.toolbars) && NSClassFromString(@"_UIButtonBarStackView")) %init(BarButtons);
+        if (RG.navBars && NSClassFromString(@"_UINavigationBarContentView") && NSClassFromString(@"_UIBarBackground")) %init(NavBars);
+        if (RG.toolbars) %init(Toolbars);
+        if (RG.searchBars) %init(SearchFields);
+
+        int token;
+        notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) {
+            RGLoadSettings();
+            for (UIWindow *w in Windows()) Refresh(w);
+        });
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationUserDidTakeScreenshotNotification object:nil queue:NSOperationQueue.mainQueue
+                                                    usingBlock:^(NSNotification *n) { CopyDiagnostics(); }];
+    }
+}

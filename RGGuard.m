@@ -1,0 +1,41 @@
+// Safe mode for apps. Each launch on screen is counted before the app has drawn anything and
+// uncounted once it has run for a while or was left normally. Three launches in a row that did
+// neither mean the app keeps crashing: Reglass then stays out of it, until "Try paused apps
+// again" is tapped in Settings.
+#import "RGShared.h"
+
+#define kMaxCrashes 3
+
+static NSString *File(void) {
+    NSString *dir = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    return [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"com.stefanncm.reglass.%@.plist", NSBundle.mainBundle.bundleIdentifier]];
+}
+
+static int Count(void) {
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:File()];
+    if (![d[@"count"] isKindOfClass:NSNumber.class] || ![d[@"retry"] isKindOfClass:NSNumber.class]) return 0;
+    return [d[@"retry"] intValue] == RG.retry ? [d[@"count"] intValue] : 0;
+}
+
+static void SetCount(int n) {
+    if (n) {
+        [NSFileManager.defaultManager createDirectoryAtPath:File().stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        [@{ @"count": @(n), @"retry": @(RG.retry) } writeToFile:File() atomically:YES];
+    } else [NSFileManager.defaultManager removeItemAtPath:File() error:nil];
+}
+
+BOOL RGGuardAllows(void) { return Count() < kMaxCrashes; }
+
+void RGGuardStart(void) {
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    __block BOOL counted = NO;
+    void (^ok)(void) = ^{ if (counted) { counted = NO; SetCount(0); } };
+    [nc addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+        // Launches in the background may be ended by iOS at any time: they don't count.
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
+        counted = YES;
+        SetCount(Count() + 1);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ok);
+    }];
+    [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { ok(); }];
+}

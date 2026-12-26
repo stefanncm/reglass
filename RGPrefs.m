@@ -1,0 +1,112 @@
+// Settings. Apps are sandboxed and can't read another app's settings, so SpringBoard
+// (which can) publishes them as Darwin notification states, which every app may read.
+#import "RGShared.h"
+#import <notify.h>
+
+RGSettings RG;
+
+#define VALID (1ULL << 63)
+
+static BOOL B(NSDictionary *p, NSString *k, BOOL d) { id v = p[k]; return [v respondsToSelector:@selector(boolValue)] ? [v boolValue] : d; }
+static int Pct(NSDictionary *p, NSString *k, int d) {
+    id v = p[k]; int i = [v respondsToSelector:@selector(floatValue)] ? (int)lroundf([v floatValue]) : d;
+    return MIN(MAX(i, 0), 100);
+}
+
+static NSDictionary *ReadDomain(void) {
+    CFStringRef dom = (__bridge CFStringRef)kRGDomain;
+    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFArrayRef keys = CFPreferencesCopyKeyList(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (!keys) return @{};
+    NSDictionary *d = CFBridgingRelease(CFPreferencesCopyMultiple(keys, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    CFRelease(keys);
+    return d ?: @{};
+}
+
+static uint64_t PackGlobal(NSDictionary *p) {
+    uint64_t s = VALID;
+    if (B(p, @"enabled", YES))     s |= 1 << 0;
+    if (B(p, @"tabBars", YES))     s |= 1 << 1;
+    if (B(p, @"navBars", YES))     s |= 1 << 2;
+    if (B(p, @"toolbars", YES))    s |= 1 << 3;
+    if (B(p, @"searchBars", YES))  s |= 1 << 4;
+    if (B(p, @"diagnostics", NO))  s |= 1 << 5;
+    s |= (uint64_t)Pct(p, @"glass", 50) << 8;
+    s |= (uint64_t)Pct(p, @"highlights", 70) << 16;
+    id r = p[@"retry"];
+    s |= (uint64_t)([r respondsToSelector:@selector(intValue)] ? [r intValue] & 0xFFFF : 0) << 24;
+    return s;
+}
+
+static BOOL ShrinkDefault(NSString *bundleID) { return [bundleID isEqualToString:@"com.apple.Music"]; }
+
+static uint64_t PackApp(NSDictionary *p, NSString *bundleID) {
+    uint64_t s = VALID;
+    if (B(p, [@"on." stringByAppendingString:bundleID], YES)) s |= 1;
+    if (B(p, [@"shrink." stringByAppendingString:bundleID], ShrinkDefault(bundleID))) s |= 2;
+    return s;
+}
+
+static NSString *AppStateName(NSString *bundleID) { return [@"com.stefanncm.reglass.app." stringByAppendingString:bundleID]; }
+
+// ------------------------------------------------------------ SpringBoard ---
+
+static void SetState(NSString *name, uint64_t state) {
+    // The state lives as long as someone is registered for the name: keep the tokens.
+    static NSMutableDictionary *tokens;
+    if (!tokens) tokens = [NSMutableDictionary new];
+    NSNumber *t = tokens[name];
+    if (!t) {
+        int token;
+        if (notify_register_check(name.UTF8String, &token) != NOTIFY_STATUS_OK) return;
+        tokens[name] = t = @(token);
+    }
+    notify_set_state(t.intValue, state);
+}
+
+static void Publish(void) {
+    static NSMutableSet *apps;   // also those whose settings were removed again
+    if (!apps) apps = [NSMutableSet new];
+    NSDictionary *p = ReadDomain();
+    for (NSString *k in p) {
+        if ([k hasPrefix:@"on."]) [apps addObject:[k substringFromIndex:3]];
+        else if ([k hasPrefix:@"shrink."]) [apps addObject:[k substringFromIndex:7]];
+    }
+    for (NSString *a in apps) SetState(AppStateName(a), PackApp(p, a));
+    SetState(@kRGState, PackGlobal(p));
+    notify_post(kRGUpdated);
+}
+
+void RGStartRelay(void) {
+    Publish();
+    int token;
+    notify_register_dispatch(kRGChanged, &token, dispatch_get_main_queue(), ^(int t) { Publish(); });
+}
+
+// ------------------------------------------------------------------- apps ---
+
+static uint64_t GetState(NSString *name) {
+    int token; uint64_t s = 0;
+    if (notify_register_check(name.UTF8String, &token) != NOTIFY_STATUS_OK) return 0;
+    notify_get_state(token, &s);
+    notify_cancel(token);
+    return s;
+}
+
+void RGLoadSettings(void) {
+    NSString *app = NSBundle.mainBundle.bundleIdentifier ?: @"";
+    uint64_t g = GetState(@kRGState), a = GetState(AppStateName(app));
+    if (!(g & VALID)) g = PackGlobal(@{});
+    if (!(a & VALID)) a = PackApp(@{}, app);
+    RG.enabled     = g >> 0 & 1;
+    RG.tabBars     = g >> 1 & 1;
+    RG.navBars     = g >> 2 & 1;
+    RG.toolbars    = g >> 3 & 1;
+    RG.searchBars  = g >> 4 & 1;
+    RG.diagnostics = g >> 5 & 1;
+    RG.glass       = (g >> 8 & 0x7F) / 100.f;
+    RG.highlights  = (g >> 16 & 0x7F) / 100.f;
+    RG.retry       = (int)(g >> 24 & 0xFFFF);
+    RG.appOn       = a & 1;
+    RG.shrink      = a >> 1 & 1;
+}
