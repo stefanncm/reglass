@@ -212,7 +212,7 @@
 			<key>key</key>
 			<string>diagnostics</string>
 			<key>label</key>
-			<string>Copy Diagnostics with Screenshots</string>
+			<string>Copy Diagnostics</string>
 		</dict>
 	</array>
 	<key>title</key>

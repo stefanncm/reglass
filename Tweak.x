@@ -2353,7 +2353,7 @@ static void RoundCell(UITableViewCell *c) {
 // With Troubleshooting on, taking a screenshot in an app copies how its bars are built. Class
 // names, sizes and positions only: never any text from the screen.
 static void Describe(UIView *v, int depth, NSMutableString *out) {
-    if (depth > 14 || out.length > 60000) return;
+    if (depth > 24 || out.length > 60000) return;
     CGRect f = v.frame;
     [out appendFormat:@"%*s%@ {%.1f %.1f %.1f %.1f} a%.2f%@%@ r%.1f%@\n", depth * 2, "", NSStringFromClass(v.class), f.origin.x, f.origin.y, f.size.width, f.size.height,
         v.alpha, v.hidden ? @" hidden" : @"", v.clipsToBounds ? @" clips" : @"", v.layer.cornerRadius,
@@ -2366,6 +2366,8 @@ static void Describe(UIView *v, int depth, NSMutableString *out) {
         if (i.isSymbolImage) @try { name = [i.imageAsset valueForKey:@"assetName"]; } @catch (NSException *e) {}
         [more appendFormat:@" image %@", name];
     }
+    if ([v isKindOfClass:UIVisualEffectView.class]) [more appendFormat:@" effect %@ back %d content %d", NSStringFromClass([((UIVisualEffectView *)v).effect class]), (int)BackEffects((UIVisualEffectView *)v).count, [([v respondsToSelector:NSSelectorFromString(@"contentEffects")] ? [v valueForKey:@"contentEffects"] : nil) count] > 0];
+    if (v.layer.mask) [more appendFormat:@" mask %@", NSStringFromClass(v.layer.mask.class)];
     if (v.layer.compositingFilter) [more appendFormat:@" filter %@", v.layer.compositingFilter];
     if ([v isKindOfClass:UITabBar.class]) [more appendFormat:@" owner %@", [(id)((UITabBar *)v).delegate class]];
     if ([v.nextResponder isKindOfClass:UIViewController.class]) [more appendFormat:@" of %@", v.nextResponder.class];
@@ -2444,6 +2446,25 @@ static void CollectControls(UIView *v, NSMutableString *out, int *left) {
     for (UIView *s in v.subviews) CollectControls(s, out, left);
 }
 
+// Open menus and pop-ups, and rows of choices: how they are built, no text.
+static void CollectPanels(UIView *v, NSMutableString *out, int *left) {
+    if (v.hidden || *left < 1) return;
+    NSString *k = NSStringFromClass(v.class);
+    BOOL menu = [k hasPrefix:@"_UIContextMenu"] && [k hasSuffix:@"ListView"], edit = [k isEqualToString:@"_UIEditMenuListView"];
+    BOOL alert = [k hasPrefix:@"_UIAlertController"] && [k hasSuffix:@"View"];
+    if (menu || edit || alert || [v isKindOfClass:UISegmentedControl.class]) {
+        (*left)--;
+        CGRect r = [v convertRect:v.bounds toView:nil];
+        [out appendFormat:@"\n-- panel at {%.1f %.1f} in", r.origin.x, r.origin.y];
+        UIView *u = v.superview;
+        for (int i = 0; u && i < 9; i++, u = u.superview) [out appendFormat:@" %@{%.0f %.0f}%@%@", NSStringFromClass(u.class), u.bounds.size.width, u.bounds.size.height, u.clipsToBounds ? @"c" : @"", u.layer.mask ? @"m" : @""];
+        [out appendString:@"\n"];
+        Describe(v, 0, out);
+        return;
+    }
+    for (UIView *s in v.subviews) CollectPanels(s, out, left);
+}
+
 static NSArray<UIWindow *> *Windows(void) {
     NSMutableArray *a = [NSMutableArray new];
     for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
@@ -2477,6 +2498,8 @@ static void CopyDiagnostics(void) {
         if (gWeather) for (int i = 0; i < 3; i++) [out appendFormat:@"\nglass %d at %@ symbol was at %@", i, NSStringFromCGRect(gSkyAt[i]), NSStringFromCGPoint(gSkyFrom[i])];
         for (UIWindow *w in Windows()) if (!w.hidden) { [out appendFormat:@"\n-- bottom of %@\n", NSStringFromClass(w.class)]; CollectBottom(w.layer, w.layer, 0, out, &lines); }
     }
+    int panels = 3;
+    for (UIWindow *w in Windows()) if (!w.hidden) CollectPanels(w, out, &panels);
     int some = 4;
     for (UIWindow *w in Windows()) if (!w.hidden) CollectControls(w, out, &some);
     int left = 8;

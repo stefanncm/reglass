@@ -143,6 +143,29 @@ static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch
 %end
 %end
 
+// A long name ends where iOS 17's narrower switch began: it ends a little earlier now. Only names the
+// row placed itself, and only if they come too close.
+%group SwitchRows
+%hook UITableViewCell
+- (void)layoutSubviews {
+    %orig;
+    UISwitch *s = (UISwitch *)self.accessoryView;
+    if (![s isKindOfClass:UISwitch.class] || Face(s).superview != s) return;
+    Safe(^{
+        CGRect f = [s convertRect:Face(s).frame toView:self];
+        if (CGRectGetMidX(f) < self.bounds.size.width / 2) return;
+        for (UILabel *l in @[ self.textLabel ?: (id)NSNull.null, self.detailTextLabel ?: (id)NSNull.null ]) {
+            if (![l isKindOfClass:UILabel.class] || !l.superview || !l.text.length || !l.translatesAutoresizingMaskIntoConstraints || !CGAffineTransformIsIdentity(l.transform)) continue;
+            CGRect k = [l.superview convertRect:l.frame toView:self];
+            CGFloat over = CGRectGetMaxX(k) - (f.origin.x - 10);
+            if (over < .5 || over > 40 || l.frame.size.width - over < 40) continue;
+            CGRect n = l.frame; n.size.width -= over; l.frame = n;
+        }
+    });
+}
+%end
+%end
+
 // A finger changes the switch deep inside iOS, without any of the calls above: looked at whenever
 // something happened, just before the screen is drawn.
 static void WatchSwitches(void) {
@@ -226,6 +249,7 @@ static void FinishSlider(UIView *v, int depth) {
 // Called while the app is loading: nothing here may ask UIKit anything.
 void RGStartControls(void) {
     %init(Switches);
+    %init(SwitchRows);
     %init(Sliders);
     WatchSwitches();
 }
