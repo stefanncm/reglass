@@ -1681,11 +1681,14 @@ static UIView *Inner(UIView *v, NSString *name, int depth) {
     return nil;
 }
 
-// The pages end where the bar started; now they go on to the end of the screen.
+// The pages end where the bar started; now they go on to the end of the screen. While a page scrolls,
+// SwiftUI cuts it off again for every frame, after us (0.1.16 to 0.2.5): these layers stay open.
+static char kOpenKey;
+static BOOL gSkyOn;
 static void Unclip(UIView *v, UIView *host, CGFloat end, int depth) {
     CGRect f = [v convertRect:v.bounds toView:host];
     if (fabs(CGRectGetMaxY(f) - end) > 1.5) return;
-    if (v.clipsToBounds) v.clipsToBounds = NO;
+    if (v.clipsToBounds) { objc_setAssociatedObject(v.layer, &kOpenKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); v.clipsToBounds = NO; }
     if (depth > 0) for (UIView *k in v.subviews) Unclip(k, host, end, depth - 1);
 }
 
@@ -1704,6 +1707,7 @@ static CGPoint Nudge(UIView *v, CGPoint now, CGPoint want) {
 }
 
 static void SkyOff(void) {
+    gSkyOn = NO;
     for (int i = 0; i < 3; i++) { gSkyAt[i] = CGRectNull; if (gSkyGlass[i].layer.superlayer) [gSkyGlass[i].layer removeFromSuperlayer]; }
 }
 
@@ -1737,6 +1741,7 @@ static void LayoutSky(void) {
     }
     if (!part[0] || !part[2]) { if (bar.hidden) bar.hidden = NO; SkyOff(); return; }
 
+    gSkyOn = YES;
     // The page first: everything in front of which the bar stood.
     for (UIView *k in host.subviews) { if (k == bar) break; Unclip(k, host, b.origin.y, 7); }
     if (!bar.hidden) bar.hidden = YES;
@@ -1803,6 +1808,9 @@ static CGPoint gTouchBy;
 static __weak UITouch *gTouched; static CFTimeInterval gTouchedAt;
 
 %group Sky
+%hook CALayer
+- (void)setMasksToBounds:(BOOL)m { %orig(m && !(gSkyOn && objc_getAssociatedObject(self, &kOpenKey))); }
+%end
 %hook UIWindow
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
     CGPoint by;
