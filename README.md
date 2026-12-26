@@ -16,6 +16,9 @@ and 17.3.1.
 - **Search fields** are capsules.
 - The **Liquid Glass** slider (More Clear – Default – More Tinted) and **Highlights** slider.
 
+## Phase 2: controls
+- **Switches** and **sliders** in the sizes of iOS 27, in every app that uses iOS's own.
+
 It changes nothing on the Home Screen, so it can be installed next to GlassKit 27.
 
 ## Safety

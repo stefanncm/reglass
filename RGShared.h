@@ -7,7 +7,7 @@
 #define kRGState   "com.stefanncm.reglass.state"
 
 typedef struct {
-    BOOL  enabled, tabBars, navBars, toolbars, searchBars, lists, diagnostics;
+    BOOL  enabled, tabBars, navBars, toolbars, searchBars, lists, controls, diagnostics;
     float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
     float highlights;   // 0 - 1; 0.7 is what iOS 27 shows
     int   retry;        // goes up when "Try paused apps again" is tapped
@@ -25,6 +25,10 @@ BOOL RGGuardAllows(void);    // NO when this app crashed several times in a row 
 void RGGuardStart(void);     // while the app is loading
 void RGGuardTurn(void);      // every turn of the run loop: the app isn't stuck
 void RGGuardWorking(void);   // called just before Reglass changes something on screen
+
+// RGControls.x
+void RGStartControls(void);
+void RGRefreshControls(UIView *v);   // after a settings change
 
 // RGGlass.m
 BOOL RGIsDark(UIView *v);

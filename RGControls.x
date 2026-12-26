@@ -1,0 +1,236 @@
+// Reglass, Phase 2: iOS 27's switches and sliders.
+//
+// iOS's own controls stay where they are and do all the work: touches, dragging, VoiceOver, telling
+// the app. Only what they look like is replaced, so if anything is unknown here the worst case is
+// iOS's own look.
+#import "RGShared.h"
+#import <objc/runtime.h>
+
+static char kFaceKey, kOursKey;
+static NSHashTable<UISwitch *> *gSwitches;
+
+static BOOL ControlsOn(void) { return RG.enabled && RG.appOn && RG.controls; }
+
+// ------------------------------------------------------------------ switch ---
+
+// Measured on iOS 27.0.1, in points.
+static const CGFloat kSwitchW = 63, kSwitchH = 28, kKnobW = 37, kKnobH = 24, kInset = 2;
+
+static UIColor *Dynamic(UIColor *(^pick)(BOOL dark, BOOL contrast)) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+        return pick(t.userInterfaceStyle == UIUserInterfaceStyleDark, t.accessibilityContrast == UIAccessibilityContrastHigh);
+    }];
+}
+
+static UIColor *Rgb(int r, int g, int b) { return [UIColor colorWithRed:r / 255. green:g / 255. blue:b / 255. alpha:1]; }
+
+static UIColor *OnColour(void) {
+    static UIColor *c;
+    if (!c) c = Dynamic(^UIColor *(BOOL dark, BOOL contrast) { return contrast ? (dark ? Rgb(74, 217, 104) : Rgb(0, 137, 50)) : UIColor.systemGreenColor; });
+    return c;
+}
+
+static UIColor *OffColour(void) {
+    static UIColor *c;
+    if (!c) c = Dynamic(^UIColor *(BOOL dark, BOOL contrast) {
+        if (contrast) return dark ? Rgb(145, 145, 151) : Rgb(142, 142, 147);
+        return [UIColor colorWithRed:120 / 255. green:120 / 255. blue:128 / 255. alpha:dark ? .36 : .2];
+    });
+    return c;
+}
+
+@interface RGSwitchFace : UIView
+@property (nonatomic) BOOL on, drawn;
+@end
+@implementation RGSwitchFace { UIView *_knob; }
+
+- (instancetype)initWithFrame:(CGRect)f {
+    if ((self = [super initWithFrame:f])) {
+        self.userInteractionEnabled = NO;
+        self.isAccessibilityElement = NO;
+        self.accessibilityElementsHidden = YES;
+        self.layer.cornerRadius = kSwitchH / 2;
+        self.layer.cornerCurve = kCACornerCurveContinuous;
+        _knob = [UIView new];
+        _knob.userInteractionEnabled = NO;
+        _knob.layer.cornerRadius = kKnobH / 2;
+        _knob.layer.cornerCurve = kCACornerCurveContinuous;
+        _knob.layer.shadowOpacity = .12; _knob.layer.shadowRadius = 3; _knob.layer.shadowOffset = CGSizeMake(0, 1);
+        _knob.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, kKnobW, kKnobH) cornerRadius:kKnobH / 2].CGPath;
+        [self addSubview:_knob];
+    }
+    return self;
+}
+
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { return nil; }
+
+- (void)show:(UISwitch *)s animated:(BOOL)animated {
+    BOOL on = s.isOn, moves = _drawn && on != _on;
+    BOOL mirrored = s.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    UIColor *track = on ? (s.onTintColor ?: OnColour()) : OffColour(), *knob = s.thumbTintColor ?: UIColor.whiteColor;
+    CGRect to = CGRectMake(on != mirrored ? kSwitchW - kInset - kKnobW : kInset, kInset, kKnobW, kKnobH);
+    CGFloat alpha = s.enabled ? 1 : .5;
+    _on = on; _drawn = YES;
+    void (^change)(void) = ^{
+        if (![self.backgroundColor isEqual:track]) self.backgroundColor = track;
+        if (!CGRectEqualToRect(self->_knob.frame, to)) self->_knob.frame = to;
+        if (fabs(self.alpha - alpha) > .01) self.alpha = alpha;
+    };
+    if (![_knob.backgroundColor isEqual:knob]) _knob.backgroundColor = knob;
+    if (moves && animated && self.window)
+        [UIView animateWithDuration:.4 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:0
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:change completion:nil];
+    else if (moves || !UIView.inheritedAnimationDuration) [UIView performWithoutAnimation:change];
+    else change();
+}
+@end
+
+// Wider than iOS 17's: the extra width goes away from the edge of the screen the switch is next to.
+static CGRect FaceRect(UISwitch *s) {
+    CGRect b = s.bounds;
+    BOOL right = !s.window || [s convertPoint:CGPointMake(CGRectGetMidX(b), 0) toView:nil].x > s.window.bounds.size.width / 2;
+    return CGRectMake(right ? CGRectGetMaxX(b) - kSwitchW : CGRectGetMinX(b), CGRectGetMidY(b) - kSwitchH / 2, kSwitchW, kSwitchH);
+}
+
+static RGSwitchFace *Face(UISwitch *s) { return objc_getAssociatedObject(s, &kFaceKey); }
+
+static void ShowSwitch(UISwitch *s, BOOL animated) {
+    RGSwitchFace *f = Face(s);
+    CGSize z = s.bounds.size;
+    // With "On/Off Labels" iOS writes I and O on its switches: those stay iOS's own.
+    BOOL want = ControlsOn() && s.window && !UIAccessibilityIsOnOffSwitchLabelsEnabled() && fabs(z.width - 51) < 4 && fabs(z.height - 31) < 4;
+    BOOL native = NO;
+    for (UIView *v in s.subviews) if (v != f) native = YES;
+    if (!want || !native) {
+        if (!f) return;
+        for (UIView *v in s.subviews) if (v != f && [v.layer.mask.name isEqualToString:@"RGHide"]) v.layer.mask = nil;
+        [f removeFromSuperview];
+        objc_setAssociatedObject(s, &kFaceKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    if (!f) {
+        f = [[RGSwitchFace alloc] initWithFrame:FaceRect(s)];
+        objc_setAssociatedObject(s, &kFaceKey, f, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!gSwitches) gSwitches = [NSHashTable weakObjectsHashTable];
+        [gSwitches addObject:s];
+    }
+    // iOS's own picture is covered by an empty mask: it isn't seen, but still gets the touches.
+    for (UIView *v in s.subviews) if (v != f && !v.layer.mask) { CALayer *m = [CALayer layer]; m.name = @"RGHide"; v.layer.mask = m; }
+    if (f.superview != s) [UIView performWithoutAnimation:^{ [s addSubview:f]; }];
+    CGRect r = FaceRect(s);
+    if (!CGRectEqualToRect(f.frame, r)) [UIView performWithoutAnimation:^{ f.frame = r; }];
+    [f show:s animated:animated];
+}
+
+static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); } }
+
+%group Switches
+%hook UISwitch
+- (void)layoutSubviews { %orig; Safe(^{ ShowSwitch(self, NO); }); }
+- (void)didMoveToWindow { %orig; Safe(^{ ShowSwitch(self, NO); }); }
+- (void)setOn:(BOOL)on animated:(BOOL)animated { %orig; if (Face(self)) Safe(^{ ShowSwitch(self, animated); }); }
+- (void)setEnabled:(BOOL)e { %orig; if (Face(self)) Safe(^{ ShowSwitch(self, NO); }); }
+- (void)setOnTintColor:(UIColor *)c { %orig; if (Face(self)) Safe(^{ ShowSwitch(self, NO); }); }
+- (void)setThumbTintColor:(UIColor *)c { %orig; if (Face(self)) Safe(^{ ShowSwitch(self, NO); }); }
+// The part that stands out takes touches too, as if they were on the switch itself.
+- (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e { return %orig || (Face(self).superview == self && CGRectContainsPoint(Face(self).frame, p)); }
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
+    CGRect b = self.bounds;
+    if (Face(self).superview == self && !CGRectContainsPoint(b, p) && CGRectContainsPoint(Face(self).frame, p))
+        p = CGPointMake(MIN(MAX(p.x, CGRectGetMinX(b) + 2), CGRectGetMaxX(b) - 2), MIN(MAX(p.y, CGRectGetMinY(b) + 2), CGRectGetMaxY(b) - 2));
+    return %orig(p, e);
+}
+%end
+%end
+
+// A finger changes the switch deep inside iOS, without any of the calls above: looked at whenever
+// something happened, just before the screen is drawn.
+static void WatchSwitches(void) {
+    CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000004, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
+        if (!gSwitches.count) return;
+        for (UISwitch *s in gSwitches.allObjects) {
+            RGSwitchFace *f = Face(s);
+            if (f && s.window && f.on != s.isOn) Safe(^{ ShowSwitch(s, YES); });
+        }
+    });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
+    CFRelease(o);
+}
+
+// ------------------------------------------------------------------ slider ---
+
+static const CGFloat kTrack = 6;
+
+static UIImage *KnobImage(UIColor *colour) {
+    static NSCache *cache; if (!cache) cache = [NSCache new];
+    UIColor *c = colour ?: UIColor.whiteColor;
+    UIImage *i = [cache objectForKey:c];
+    if (!i) {
+        i = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(kKnobW, kKnobH)] imageWithActions:^(UIGraphicsImageRendererContext *x) {
+            [c setFill];
+            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, kKnobW, kKnobH) cornerRadius:kKnobH / 2] fill];
+        }];
+        i = [i imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+        objc_setAssociatedObject(i, &kOursKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [cache setObject:i forKey:c];
+    }
+    return i;
+}
+
+static BOOL Ours(UIImage *i) { return i && objc_getAssociatedObject(i, &kOursKey) != nil; }
+
+static BOOL SameMethod(Class c, SEL s) { return class_getMethodImplementation(c, s) == class_getMethodImplementation(UISlider.class, s); }
+
+// Only sliders that look like iOS's own: no pictures and no measures of the app's making (players,
+// volume, colour pickers keep theirs).
+static BOOL Plain(UISlider *s) {
+    Class c = object_getClass(s);
+    if (!SameMethod(c, @selector(trackRectForBounds:)) || !SameMethod(c, @selector(thumbRectForBounds:trackRect:value:))) return NO;
+    UIImage *t = [s thumbImageForState:UIControlStateNormal];
+    return (!t || Ours(t)) && ![s minimumTrackImageForState:UIControlStateNormal] && ![s maximumTrackImageForState:UIControlStateNormal];
+}
+
+static BOOL Dressed(UISlider *s) { return Ours([s thumbImageForState:UIControlStateNormal]); }
+
+static void ShowSlider(UISlider *s) {
+    if (!s.window) return;
+    if (!ControlsOn() || !Plain(s)) { if (Dressed(s)) { [s setThumbImage:nil forState:UIControlStateNormal]; [s setNeedsLayout]; } return; }
+    UIImage *want = KnobImage(s.thumbTintColor);
+    if ([s thumbImageForState:UIControlStateNormal] != want) { [s setThumbImage:want forState:UIControlStateNormal]; [s setNeedsLayout]; }
+}
+
+static void FinishSlider(UIView *v, int depth) {
+    CGSize z = v.bounds.size;
+    if ([v isKindOfClass:UIImageView.class] && Ours(((UIImageView *)v).image)) {
+        CALayer *l = v.layer;
+        if (l.shadowOpacity != .14f) {
+            l.shadowOpacity = .14; l.shadowRadius = 4; l.shadowOffset = CGSizeMake(0, 2);
+            l.shadowPath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, kKnobW, kKnobH) cornerRadius:kKnobH / 2].CGPath;
+        }
+    } else if (fabs(z.height - kTrack) < .6 && v.layer.cornerRadius > .5 && fabs(v.layer.cornerRadius - kTrack / 2) > .1) v.layer.cornerRadius = kTrack / 2;
+    if (depth > 0) for (UIView *k in v.subviews) FinishSlider(k, depth - 1);
+}
+
+%group Sliders
+%hook UISlider
+- (void)didMoveToWindow { %orig; Safe(^{ ShowSlider(self); }); }
+- (void)layoutSubviews { %orig; if (Dressed(self)) Safe(^{ FinishSlider(self, 4); }); }
+- (CGRect)trackRectForBounds:(CGRect)b {
+    CGRect r = %orig;
+    if (!Dressed(self) || r.size.height > 5) return r;
+    return CGRectMake(r.origin.x, CGRectGetMidY(r) - kTrack / 2, r.size.width, kTrack);
+}
+%end
+%end
+
+// Called while the app is loading: nothing here may ask UIKit anything.
+void RGStartControls(void) {
+    %init(Switches);
+    %init(Sliders);
+    WatchSwitches();
+}
+
+void RGRefreshControls(UIView *v) {
+    if ([v isKindOfClass:UISwitch.class]) ShowSwitch((UISwitch *)v, NO);
+    else if ([v isKindOfClass:UISlider.class]) ShowSlider((UISlider *)v);
+}

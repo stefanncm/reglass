@@ -2431,6 +2431,19 @@ static void CollectBottom(CALayer *l, CALayer *top, int depth, NSMutableString *
     for (CALayer *k in [l.sublayers copy]) CollectBottom(k, top, depth + 1, out, left);
 }
 
+// The first few switches and sliders on screen.
+static void CollectControls(UIView *v, NSMutableString *out, int *left) {
+    if (v.hidden || *left < 1) return;
+    if ([v isKindOfClass:UISwitch.class] || [v isKindOfClass:UISlider.class]) {
+        (*left)--;
+        CGRect r = [v convertRect:v.bounds toView:nil];
+        [out appendFormat:@"\n-- control at {%.0f %.0f}%@\n", r.origin.x, r.origin.y, [v isKindOfClass:UISwitch.class] ? (((UISwitch *)v).isOn ? @" on" : @" off") : @""];
+        Describe(v, 0, out);
+        return;
+    }
+    for (UIView *s in v.subviews) CollectControls(s, out, left);
+}
+
 static NSArray<UIWindow *> *Windows(void) {
     NSMutableArray *a = [NSMutableArray new];
     for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
@@ -2464,6 +2477,8 @@ static void CopyDiagnostics(void) {
         if (gWeather) for (int i = 0; i < 3; i++) [out appendFormat:@"\nglass %d at %@ symbol was at %@", i, NSStringFromCGRect(gSkyAt[i]), NSStringFromCGPoint(gSkyFrom[i])];
         for (UIWindow *w in Windows()) if (!w.hidden) { [out appendFormat:@"\n-- bottom of %@\n", NSStringFromClass(w.class)]; CollectBottom(w.layer, w.layer, 0, out, &lines); }
     }
+    int some = 4;
+    for (UIWindow *w in Windows()) if (!w.hidden) CollectControls(w, out, &some);
     int left = 8;
     for (UIWindow *w in Windows()) if (!w.hidden) CollectPills(w, out, &left);
     UIPasteboard.generalPasteboard.string = out;
@@ -2475,6 +2490,7 @@ static void Refresh(UIView *v) {
     if ([v isKindOfClass:RGGlassView.class]) { [(RGGlassView *)v refresh]; return; }
     if ([v isKindOfClass:UITabBar.class] || [v isKindOfClass:UINavigationBar.class] || [v isKindOfClass:UIToolbar.class] || [v isKindOfClass:UISearchTextField.class] ||
         IsClass(v, @"_UIButtonBarStackView") || IsClass(v, @"_UINavigationBarContentView") || IsClass(v, @"_UIBarBackground")) [v setNeedsLayout];
+    RGRefreshControls(v);
     for (UIView *s in v.subviews) Refresh(s);
 }
 
@@ -2531,6 +2547,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (gPhotos && NSClassFromString(@"PXCuratedLibraryOverlayButton") && NSClassFromString(@"_UISystemBackgroundView")) %init(PhotosButtons);
         if (RG.navBars && Has(@"UIVisualEffectView", @"setBackgroundEffects:")) %init(BackEffectsGroup);
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.google.ios.youtube"]) { %init(Headers); WatchHeader(); }
+        if (RG.controls) RGStartControls();
         if (RG.searchBars) %init(SearchFields);
         if (RG.searchBars && NSClassFromString(@"_UISearchBarSearchContainerView")) %init(SearchRow);
         if (RG.lists) {
