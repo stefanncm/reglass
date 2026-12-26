@@ -114,11 +114,12 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
     return img;
 }
 
-@implementation RGGlassView { RGStyle _style; RGBackdropView *_backdrop; CALayer *_edge; }
+@implementation RGGlassView { RGStyle _style; RGBackdropView *_backdrop; UIView *_edgeView; CALayer *_edge; }
 
 - (instancetype)initWithStyle:(RGStyle)style {
     if ((self = [super initWithFrame:CGRectZero])) {
         _style = style;
+        _strength = 1;
         self.userInteractionEnabled = NO;   // glass never takes touches
         self.isAccessibilityElement = NO;
         self.accessibilityElementsHidden = YES;
@@ -126,8 +127,10 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
         _backdrop.userInteractionEnabled = NO;
         _backdrop.layer.masksToBounds = YES;
         [self addSubview:_backdrop];
-        _edge = [CALayer layer];
-        [self.layer addSublayer:_edge];
+        _edgeView = [UIView new];   // a view, so that it grows together with the glass when iOS animates it
+        _edgeView.userInteractionEnabled = NO;
+        [self addSubview:_edgeView];
+        _edge = _edgeView.layer;
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh) name:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
         self.layer.shadowRadius = 5;
         self.layer.shadowOffset = CGSizeMake(0, 3);
@@ -158,11 +161,12 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
     CGRect b = self.bounds;
     BOOL dark = RGIsDark(self);
     _backdrop.frame = b;
+    if (_style != RGStyleStrip) _edgeView.frame = CGRectInset(b, -kPad, -kPad);
     [CATransaction begin];
     if (!UIView.inheritedAnimationDuration) [CATransaction setDisableActions:YES];
     if (_style == RGStyleStrip) {
         CGFloat line = 1 / UIScreen.mainScreen.scale;
-        _edge.frame = CGRectMake(0, b.size.height - line, b.size.width, line);
+        _edgeView.frame = CGRectMake(0, b.size.height - line, b.size.width, line);
         _edge.backgroundColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.1].CGColor;
     } else {
         CGFloat r = MIN(b.size.width, b.size.height) / 2;
@@ -176,14 +180,15 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
         _edge.contentsCenter = img ? CGRectMake((img.size.width * img.scale / 2 - .5) / (img.size.width * img.scale), 0, 1 / (img.size.width * img.scale), 1) : CGRectMake(0, 0, 1, 1);
         if (img && panel) _edge.contentsCenter = CGRectMake((img.size.width * img.scale / 2 - .5) / (img.size.width * img.scale), (img.size.height * img.scale / 2 - .5) / (img.size.height * img.scale), 1 / (img.size.width * img.scale), 1 / (img.size.height * img.scale));
         else if (img && tall) _edge.contentsCenter = CGRectMake(0, (img.size.height * img.scale / 2 - .5) / (img.size.height * img.scale), 1, 1 / (img.size.height * img.scale));
-        _edge.frame = CGRectInset(b, -kPad, -kPad);
         self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:b cornerRadius:r].CGPath;
     }
     [CATransaction commit];
 }
 
 - (void)setCorner:(CGFloat)c { _corner = c; [self setNeedsLayout]; }
-- (void)setEdgeless:(BOOL)e { _edgeless = e; _edge.hidden = e; }
+- (void)setEdgeless:(BOOL)e { _edgeless = e; _edgeView.hidden = e; }
+// Not the alpha of the whole: a blur can't look through a view that is half transparent itself.
+- (void)setStrength:(CGFloat)s { _strength = s; _backdrop.alpha = s; _edgeView.alpha = s; }
 
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { return nil; }
 

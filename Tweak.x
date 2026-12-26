@@ -253,6 +253,13 @@ static NSArray<UIView *> *OwnTabs(UIView *v, UITabBar *b, NSInteger n, int depth
 }
 
 // Photos and Music keep their tabs grey whatever the bar says, so the tabs themselves are asked too.
+// A tab that was just picked gets the colour iOS wanted for its symbol in the meantime.
+static char kAskedKey;
+static void AsAsked(UIView *v) {
+    if (IsClass(v, @"UITabBarSwappableImageView")) { id c = objc_getAssociatedObject(v, &kAskedKey); if (c) v.tintColor = c == NSNull.null ? nil : c; }
+    for (UIView *k in v.subviews) AsAsked(k);
+}
+
 static void WhiteTab(UIView *v, UITraitCollection *t, BOOL any) {
     if ([v isKindOfClass:UILabel.class]) {
         UILabel *l = (UILabel *)v;
@@ -382,8 +389,10 @@ static void LayoutTabBar(UITabBar *b) {
         UILabel *l = FindLabel(v);
         if (!Same(l.alpha * 100, ll * 100)) l.alpha = ll;
         BOOL dull = sel >= 0 && i != sel;
+        BOOL wasDull = objc_getAssociatedObject(v, &kDullKey) != nil;
         objc_setAssociatedObject(v, &kDullKey, dull ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (dull) WhiteTab(v, b.traitCollection, NO);
+        else if (wasDull) AsAsked(v);
     }
 
     // The bubble glides to the tab that was picked.
@@ -404,10 +413,11 @@ static void LayoutTabBar(UITabBar *b) {
 }
 
 static UIColor *NotGrey(UIView *v, UIColor *c) {
-    if (!c) return c;
     UIView *b = v.superview;
     for (int i = 0; b && i < 4 && !IsClass(b, @"UITabBarButton"); i++) b = b.superview;
-    if (!b || !objc_getAssociatedObject(b, &kDullKey) || !Grey(c, v.traitCollection)) return c;
+    // No colour of its own means the bar's: iOS does that to every symbol while a submenu opens, and the
+    // tabs that aren't selected turned blue.
+    if (!b || !objc_getAssociatedObject(b, &kDullKey) || (c && !Grey(c, v.traitCollection))) return c;
     return UIColor.labelColor;
 }
 
@@ -444,7 +454,7 @@ static UIColor *NotGrey(UIView *v, UIColor *c) {
 - (void)setTextColor:(UIColor *)c { %orig(NotGrey((UIView *)self, c)); }
 %end
 %hook UITabBarSwappableImageView
-- (void)setTintColor:(UIColor *)c { %orig(NotGrey((UIView *)self, c)); }
+- (void)setTintColor:(UIColor *)c { objc_setAssociatedObject(self, &kAskedKey, c ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC); %orig(NotGrey((UIView *)self, c)); }
 %end
 %hook UIVisualEffectView
 - (void)setEffect:(UIVisualEffect *)e { %orig(e && IsClass(self.superview, @"UITabBarButton") && objc_getAssociatedObject(self.superview, &kDullKey) ? nil : e); }

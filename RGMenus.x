@@ -6,7 +6,7 @@
 #import "RGShared.h"
 #import <objc/runtime.h>
 
-static char kGlassKey, kLineKey;
+static char kGlassKey, kLineKey, kHomeKey, kPlacesKey, kPhaseKey;
 static NSHashTable<UIView *> *gMenus;
 
 // Measured on iOS 27.0.1, in points: the middle of the symbols, the start of the words, the corners.
@@ -41,6 +41,23 @@ static NSString *SymbolName(UIImage *i) {
 
 typedef struct { __unsafe_unretained UIImageView *icon, *other, *state; __unsafe_unretained UIView *text; BOOL arrow; } RGRow;
 
+// The arrow is moved by its place, not by a transform: iOS turns it with one while a submenu opens and
+// closes, and the arrow flew across the menu (0.2.3). Remembered: where iOS had it, where we put it.
+static CGFloat HomeX(UIView *v) {
+    NSArray *h = objc_getAssociatedObject(v, &kHomeKey);
+    return h && fabs([h[1] doubleValue] - v.center.x) < .6 ? [h[0] doubleValue] : v.center.x;
+}
+
+static void PlaceArrow(UIView *v, CGFloat x) {
+    CGFloat home = HomeX(v);
+    if (x < 0) x = home;
+    if (fabs(v.transform.tx) > .25) { CGAffineTransform t = v.transform; t.tx = 0; v.transform = t; }
+    if (fabs(v.center.x - x) < .25) return;
+    v.center = CGPointMake(x, v.center.y);
+    objc_setAssociatedObject(v, &kHomeKey, @[ @(home), @(x) ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (NSString *k in v.layer.animationKeys) if ([k hasPrefix:@"position"]) [v.layer removeAnimationForKey:k];
+}
+
 // The parts of a full row; NO for anything built differently (small rows of symbols, an app's own).
 static BOOL Parts(UIView *content, RGRow *r) {
     CGFloat w = content.bounds.size.width;
@@ -50,9 +67,10 @@ static BOOL Parts(UIView *content, RGRow *r) {
         if ([k isKindOfClass:UIImageView.class]) {
             if (!((UIImageView *)k).image) continue;
             // By where iOS put it, without our move.
-            if (k.center.x > w * .7 && !r->icon) r->icon = (UIImageView *)k;
-            else if (k.center.x > w * .7 && !r->other) r->other = (UIImageView *)k;   // a submenu's title fades from one to another
-            else if (k.center.x < w * .3 && !r->state) { r->state = (UIImageView *)k; r->arrow = [SymbolName(((UIImageView *)k).image) hasPrefix:@"chevron"]; }
+            CGFloat x = HomeX(k);
+            if (x > w * .7 && !r->icon) r->icon = (UIImageView *)k;
+            else if (x > w * .7 && !r->other) r->other = (UIImageView *)k;   // a submenu's title fades from one to another
+            else if (x < w * .3 && !r->state) { r->state = (UIImageView *)k; r->arrow = [SymbolName(((UIImageView *)k).image) hasPrefix:@"chevron"]; }
             else return NO;
         } else if ([k isKindOfClass:UIStackView.class] && !r->text) r->text = k;
         else if (Named(k, @"_UISlotView")) return NO;   // Paste: iOS draws that one outside the app, always its own way
@@ -73,6 +91,7 @@ static void MoveTo(UIView *v, CGFloat x) {   // its middle; sideways only
 
 static void PutBack(UIView *content) {
     BOOL moved = NO;
+    for (UIView *k in content.subviews) if ([k isKindOfClass:UIImageView.class] && objc_getAssociatedObject(k, &kHomeKey)) PlaceArrow(k, -1);
     for (UIView *k in content.subviews) if (fabs(k.transform.tx) > .25 && ([k isKindOfClass:UIImageView.class] || [k isKindOfClass:UIStackView.class])) { CGAffineTransform t = k.transform; t.tx = 0; k.transform = t; moved = YES; }
     if (moved) [content setNeedsLayout];
 }
@@ -84,7 +103,6 @@ static NSArray<UIView *> *Rows(UIView *collection, CGFloat width) {
         UIView *k = Content(c);
         if (k && k.bounds.size.width > width - 2) [a addObject:k];
     }
-    for (UIView *c in collection.subviews) if (Named(c, @"_UIContextMenuSubmenuTitleView") && !c.hidden && Content(c)) [a addObject:Content(c)];
     return a;
 }
 
@@ -99,12 +117,45 @@ static CGFloat Words(UIView *v) {
     return w;
 }
 
+// Where things go in one menu. ok is NO where iOS's own places stay.
+typedef struct { BOOL ok; CGFloat icon, text, shift, width; } RGPlaces;
+
+static UIView *TitleOf(UIView *collection) {   // the title of an open submenu
+    for (UIView *c in collection.subviews) if (Named(c, @"_UIContextMenuSubmenuTitleView") && !c.hidden) return c;
+    return nil;
+}
+
+static BOOL PlacesOf(UIView *list, RGPlaces *p) {
+    NSValue *v = objc_getAssociatedObject(list, &kPlacesKey);
+    if (v) [v getValue:p size:sizeof *p];
+    return v != nil;
+}
+
+// The menu a submenu was opened from: the list just under it.
+static UIView *Parent(UIView *list) {
+    UIView *found = nil;
+    for (UIView *k in list.superview.subviews) { if (k == list) return found; if (Named(k, @"_UIContextMenuListView")) found = k; }
+    return nil;
+}
+
+static void PlaceRow(UIView *content, RGPlaces p) {
+    RGRow r;
+    if (!p.ok || !Parts(content, &r)) { PutBack(content); return; }
+    if (r.icon) MoveTo(r.icon, p.icon + p.shift);
+    if (r.other) MoveTo(r.other, p.icon + p.shift);
+    if (r.arrow) PlaceArrow(r.state, p.width - 28); else if (r.state) MoveTo(r.state, 19);
+    MoveTo(r.text, p.text + p.shift + r.text.bounds.size.width / 2);
+}
+
 static void PlaceRows(UIView *list, UIView *collection) {
     CGFloat width = list.bounds.size.width;
     NSArray<UIView *> *rows = Rows(collection, width);
+    UIView *title = TitleOf(collection), *parent = title ? Parent(list) : nil;
     BOOL icons = NO, checks = NO, ok = list.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionLeftToRight;
+    RGPlaces above;
+    if (parent && PlacesOf(parent, &above) && !above.ok) ok = NO;   // the same places as the menu it comes from
     CGFloat widest = 0;
-    for (UIView *c in rows) {
+    for (UIView *c in title && Content(title) ? [rows arrayByAddingObject:Content(title)] : rows) {
         RGRow r;
         if (!Parts(c, &r)) { ok = NO; break; }
         if (r.icon) icons = YES;
@@ -114,14 +165,9 @@ static void PlaceRows(UIView *list, UIView *collection) {
     CGFloat icon = kIcon, text = icons ? kText : kPlainText, shift = checks ? 16 : 0;
     if (text + shift + widest > width - 14) { icon = kTightIcon; text = icons ? kTightText : 16; shift = checks ? 14 : 0; }
     if (text + shift + widest > width - 8) ok = NO;   // very long words: iOS's own places
-    for (UIView *c in rows) {
-        RGRow r;
-        if (!ok || !Parts(c, &r)) { PutBack(c); continue; }
-        if (r.icon) MoveTo(r.icon, icon + shift);
-        if (r.other) MoveTo(r.other, icon + shift);
-        if (r.state) MoveTo(r.state, r.arrow ? width - 28 : 19);
-        MoveTo(r.text, text + shift + r.text.bounds.size.width / 2);
-    }
+    RGPlaces p = { ok, icon, text, shift, width };
+    objc_setAssociatedObject(list, &kPlacesKey, [NSValue valueWithBytes:&p objCType:@encode(RGPlaces)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (UIView *c in rows) PlaceRow(c, p);
     // The small title over a group.
     for (UIView *c in collection.subviews) if (Named(c, @"_UIContextMenuHeaderView"))
         for (UIView *l in c.subviews) if ([l isKindOfClass:UILabel.class] && ((UILabel *)l).textAlignment != NSTextAlignmentCenter && l.center.x - l.bounds.size.width / 2 < 60) MoveTo(l, ok ? text + shift + l.bounds.size.width / 2 : l.center.x);
@@ -143,10 +189,11 @@ static void ThinLine(UIView *in, CGFloat y, CGFloat width) {
     if (!CGRectEqualToRect(l.frame, f)) l.frame = f;
 }
 
+static BOOL Closing(UIView *collection, UIView *title);
 static void Lines(UIView *collection, CGFloat width) {
     // The title of an open submenu and of a group stand on the menu's own glass, not on a grey box. In a
     // menu that scrolls the box stays: the rows go under it.
-    BOOL scrolls = [collection isKindOfClass:UIScrollView.class] && ((UIScrollView *)collection).contentSize.height > collection.superview.bounds.size.height + 2;
+    BOOL scrolls = !Closing(collection, TitleOf(collection)) && [collection isKindOfClass:UIScrollView.class] && ((UIScrollView *)collection).contentSize.height > collection.superview.bounds.size.height + 2;
     for (UIView *k in collection.subviews) {
         BOOL title = Named(k, @"_UIContextMenuSubmenuTitleView"), group = Named(k, @"_UIContextMenuHeaderView");
         if (title || group) {
@@ -162,6 +209,43 @@ static void Lines(UIView *collection, CGFloat width) {
         if (k.backgroundColor && CGColorGetAlpha(k.backgroundColor.CGColor) > 0) k.backgroundColor = UIColor.clearColor;
         ThinLine(k, k.bounds.size.height / 2 - .5, width);
     }
+}
+
+// ------------------------------------------------------- opening and closing ---
+
+// iOS closes a submenu by shrinking it to its title, over the row it came from.
+static BOOL Closing(UIView *collection, UIView *title) { return title && collection.superview.bounds.size.height <= title.bounds.size.height + 3; }
+
+// iOS lays the title out again while it moves: straight back to where it belongs at that moment.
+static void KeepTitle(UIView *list, UIView *content) {
+    RGPlaces own, above;
+    UIView *parent = Parent(list);
+    BOOL from = parent && PlacesOf(parent, &above);
+    if (PlacesOf(list, &own)) PlaceRow(content, from && [objc_getAssociatedObject(list, &kPhaseKey) intValue] != 1 ? above : own);
+}
+
+// The title starts and ends exactly where the row stands in the menu below, and glides to its place in
+// the submenu in between; the glass comes and goes softly. phase: 1 open, 2 closing.
+static void MoveTitle(UIView *list, UIView *collection, RGGlassView *g) {
+    UIView *title = TitleOf(collection), *content = title ? Content(title) : nil, *parent = Parent(list);
+    if (!content) return;
+    RGPlaces own, above;
+    if (!PlacesOf(list, &own)) return;
+    BOOL from = parent && PlacesOf(parent, &above);
+    int was = [objc_getAssociatedObject(list, &kPhaseKey) intValue], now = Closing(collection, title) ? 2 : 1;
+    UIView *line = objc_getAssociatedObject(title, &kLineKey);
+    if (!was) {
+        if (from) [UIView performWithoutAnimation:^{ PlaceRow(content, above); g.strength = 0; line.alpha = 0; }];
+        if (now == 2) return;   // iOS first makes it as small as the row, then lets it grow
+    }
+    if (was != now) objc_setAssociatedObject(list, &kPhaseKey, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    RGPlaces p = now == 2 && from ? above : own;
+    void (^place)(void) = ^{ PlaceRow(content, p); };
+    if (was == now || !from) { [UIView performWithoutAnimation:place]; return; }
+    UIViewAnimationOptions o = UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction;
+    [UIView animateWithDuration:.32 delay:0 options:o | UIViewAnimationOptionCurveEaseOut animations:place completion:nil];
+    if (now == 1) [UIView animateWithDuration:.14 delay:0 options:o animations:^{ g.strength = 1; line.alpha = 1; } completion:nil];
+    else [UIView animateWithDuration:.2 delay:.2 options:o animations:^{ g.strength = 0; line.alpha = 0; } completion:nil];
 }
 
 // ------------------------------------------------------------------- menu ---
@@ -199,13 +283,16 @@ static void DressMenu(UIView *list) {
         // What a finger lights up stays inside the corners.
         // Not an outline: GlassKit 27 draws its edge along any outline a blur is cut to.
         CALayer *m = [clip.layer.mask.name isEqualToString:@"RGMenu"] ? clip.layer.mask : nil;
-        if (!m) { m = [CALayer layer]; m.name = @"RGMenu"; m.backgroundColor = UIColor.blackColor.CGColor; m.cornerRadius = kCorner; clip.layer.mask = m; }
+        BOOL closing = Closing(collection, TitleOf(collection));
+        if (closing && m) { clip.layer.mask = nil; m = nil; }   // the rows go as the menu shrinks, not all at once
+        if (!m && !closing) { m = [CALayer layer]; m.name = @"RGMenu"; m.backgroundColor = UIColor.blackColor.CGColor; m.cornerRadius = kCorner; clip.layer.mask = m; }
         CGRect shape = CGRectInset(clip.bounds, 0, -kMore);
-        if (!CGRectEqualToRect(m.frame, shape)) m.frame = shape;
+        if (m && !CGRectEqualToRect(m.frame, shape)) m.frame = shape;
         PlaceRows(list, collection);
         Lines(collection, list.bounds.size.width);
         [CATransaction commit];
     }];
+    MoveTitle(list, collection, g);
 }
 
 %group Menus
@@ -222,7 +309,12 @@ static void DressMenu(UIView *list) {
 - (void)layoutSubviews {   // a row that comes in while scrolling, or gets a check mark
     %orig;
     UIView *list = ListOf((UIView *)self);
-    if (list && [gMenus containsObject:list]) Safe(^{ [UIView performWithoutAnimation:^{ PlaceRows(list, Find(list, UICollectionView.class, 3)); }]; });
+    UIView *me = (UIView *)self;
+    if (list && [gMenus containsObject:list]) Safe(^{ [UIView performWithoutAnimation:^{
+        UIView *collection = Find(list, UICollectionView.class, 3), *title = TitleOf(collection);
+        PlaceRows(list, collection);
+        if (title && Content(title) == me) KeepTitle(list, me);
+    }]; });
 }
 %end
 %end
