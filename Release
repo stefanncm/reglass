@@ -1,0 +1,33 @@
+Architectures: iphoneos-arm64 iphoneos-arm64e
+Codename: ios
+Components: main
+Date: Sat, 26 Dec 2026 00:28:06 +0000
+Description: Reglass - iOS 27-style glass bars in apps, for iOS 15 - 17.3.1 (Dopamine & RootHide)
+Label: Reglass
+Origin: Reglass
+Suite: stable
+Version: 1.0
+MD5Sum:
+ c41d064e517ead82b56db9fae93431b8             1368 Packages
+ 0145b8d1975b9468671242a814ea61af              738 Packages.bz2
+ a6d6c624090eca9ec44eb11a6584b2ca              608 Packages.gz
+ b2fce65aa2b0ccd19637e05f9b9fa81a              680 Packages.xz
+ 6f81ec677c93962b7fb6c61ef3787cc8              594 Packages.zst
+SHA1:
+ d0516aa460afc9b6dd047040955dbdd21ea077ec             1368 Packages
+ 98937b4d40a0800b0f721df6da05c69146afda8f              738 Packages.bz2
+ 734bd841f1c54873dbc198f1817f1f8b42e0b714              608 Packages.gz
+ 8f23a7ab73bf520410740a8bc23140a8a585624c              680 Packages.xz
+ b8687ec211abed2b1deb60bea24d7f76da11a971              594 Packages.zst
+SHA256:
+ a6b87fa722296004bf6c571cc814e48945a8d8c2ffa78905c10a8f2cb5a6a4fd             1368 Packages
+ 5ad2f4362c6838231c19fef5cc9c89da15c7c6043195f63acb21fc02bef3af74              738 Packages.bz2
+ 3a397d3b009d0b858769b5ec7ed7aab2d54b0b22a587f765c1cb45656185fa9b              608 Packages.gz
+ d6a009fe3c8f7770b41e8bb143a14c1bb26ec2777bb981d73ffed079899b99fa              680 Packages.xz
+ e6e353d2a62969a0dd62c4fb3659262fc870f7bcc6dcd82a3970811d78205edb              594 Packages.zst
+SHA512:
+ 04bca8357120ed656dd7fd649cc056d1795c60dc1e2d29a5c44236b3b264e37ab531a179fa98b50e010ec91dc4463659fa5965eb4c9db991de320b7410aef9f0             1368 Packages
+ 00e6022e35e04b9a908bd3f4d50233defb1bfedb6fe3ebda164271985e4dee60c325c3a844a803916f3d6cc3b298ed7e4e6395c1d18f5d274c90cc527349aea3              738 Packages.bz2
+ 992b0697775de841c70273eb8986b07b4a4ada3899633c94bcadcd1b7bc8d2b0768d8993964c4c65fae0647379691c69251a7bcd2a5bd6e7e80903b59133eb2b              608 Packages.gz
+ b1e82dfd376f1bde48f99024f10f830ee964d78eb2c27d8f4e407c7c4ed82429e175e9643228393e0c3a4a8a1ccff84d93ab60cbecfa0b5f2c259faa598a9e1d              680 Packages.xz
+ 333fab2bf56809fb0429833644043c04979c8d823b75b3dadddb279cdbbefc1d2c29e55e91e5fd44c8705bd49f100a64e025cd77320a73686e2723c5d8bdde38              594 Packages.zst
