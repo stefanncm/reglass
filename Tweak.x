@@ -10,7 +10,14 @@
 
 static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey, kWantKey, kPaintKey, kDullKey, kLooseKey, kHeadKey;
 
-#define TRY(code) @try { code; } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
+// What went wrong, for the diagnostics.
+static NSMutableOrderedSet<NSString *> *gErrors;
+static void Failed(NSException *e) {
+    NSLog(@"[Reglass] %@", e);
+    if (!gErrors) gErrors = [NSMutableOrderedSet new];
+    if (gErrors.count < 12) [gErrors addObject:[NSString stringWithFormat:@"%@: %@", e.name, e.reason.length > 300 ? [e.reason substringToIndex:300] : e.reason]];
+}
+#define TRY(code) @try { code; } @catch (NSException *e) { Failed(e); }
 
 // The brake. iOS lays a view out again whenever something in it changes, so a change made here on
 // every pass would go round forever and freeze the app before it shows. Each view may be worked on
@@ -45,7 +52,7 @@ static void Work(UIView *v, void (^work)(void)) {
     }
     RGGuardWorking();
     b->busy = YES;
-    @try { work(); } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
+    @try { work(); } @catch (NSException *e) { Failed(e); }
     b->busy = NO;
 }
 
@@ -1841,25 +1848,36 @@ static void MapPill(UIVisualEffectView *e) {
         objc_setAssociatedObject(e, &kMapKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    for (UIView *k in look) {
-        if ([k isKindOfClass:UIVisualEffectView.class]) StopBlur((UIVisualEffectView *)k);
-        if (k.backgroundColor) k.backgroundColor = UIColor.clearColor;
-        k.layer.borderWidth = 0;
-    }
-    for (UIView *k = e; k; k = k.superview) {
-        CGFloat r = MIN(k.bounds.size.width, k.bounds.size.height) / 2;
-        if (k.layer.cornerRadius > 0 && !Same(k.layer.cornerRadius, r)) k.layer.cornerRadius = r;
-        k.layer.shadowOpacity = 0;
-        if (k == v) break;
-    }
-    MapInk(v);
+    // The glass first: whatever goes wrong here, a button never stands there without a background.
     NSMutableArray<RGGlassView *> *pool = GlassPool(v);
     if (!pool.count) [pool addObject:[[RGGlassView alloc] initWithStyle:RGStyleGlass]];
     RGGlassView *g = pool[0];
+    UIView *home = Host(v);
     g.hidden = NO;
     g.layer.zPosition = -1;
-    if (g.superview != Host(v)) [Host(v) insertSubview:g atIndex:0];
+    if (g.layer.superlayer != home.layer) {
+        TRY([home insertSubview:g atIndex:0]);
+        if (g.layer.superlayer != home.layer) {   // Maps' cards don't take a view they don't know, only its layer
+            if (g.superview) [g removeFromSuperview];
+            g.overrideUserInterfaceStyle = RGIsDark(v) ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+            [home.layer insertSublayer:g.layer atIndex:0];
+        }
+    }
     [UIView performWithoutAnimation:^{ Place(g, v.bounds); [g layoutIfNeeded]; }];
+    if (g.layer.superlayer == home.layer) {
+        for (UIView *k in look) {
+            if ([k isKindOfClass:UIVisualEffectView.class]) StopBlur((UIVisualEffectView *)k);
+            if (k.backgroundColor) k.backgroundColor = UIColor.clearColor;
+            k.layer.borderWidth = 0;
+        }
+        for (UIView *k = e; k; k = k.superview) {
+            CGFloat r = MIN(k.bounds.size.width, k.bounds.size.height) / 2;
+            if (k.layer.cornerRadius > 0 && !Same(k.layer.cornerRadius, r)) k.layer.cornerRadius = r;
+            k.layer.shadowOpacity = 0;
+            if (k == v) break;
+        }
+        TRY(MapInk(v));
+    }
     [CATransaction commit];
 }
 
@@ -1875,7 +1893,7 @@ static void WatchMap(void) {
             UIView *v = [(NSHashTable *)objc_getAssociatedObject(e, &kMapKey) anyObject];
             RGGlassView *g = v ? GlassPool(v).firstObject : nil;
             if (!e.window || e.bounds.size.height < 36) continue;
-            if (!g || g.hidden || g.superview != Host(v) || !Same(g.bounds.size.height, e.bounds.size.height) || !Same(g.bounds.size.width, e.bounds.size.width) || Blurs(e)) Work(e, ^{ MapPill(e); });
+            if (!g || g.hidden || g.layer.superlayer != Host(v).layer || !Same(g.bounds.size.height, e.bounds.size.height) || !Same(g.bounds.size.width, e.bounds.size.width) || Blurs(e)) Work(e, ^{ MapPill(e); });
         }
     });
     CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
@@ -2374,6 +2392,8 @@ static void CollectPills(UIView *v, NSMutableString *out, int *left) {
     CGRect r = [v convertRect:v.bounds toView:nil];
     if ([v isKindOfClass:UIVisualEffectView.class] && r.size.height > 18 && r.size.height < 115 && r.size.width < 200 && r.origin.y > 0 && CGRectGetMaxY(r) < 260) {
         (*left)--;
+        for (RGGlassView *g in objc_getAssociatedObject([(NSHashTable *)objc_getAssociatedObject(v, &kMapKey) anyObject], &kGlassKey))
+            [out appendFormat:@"\n-- glass {%.0f %.0f %.0f %.0f}%@ in %@ / %@", g.frame.origin.x, g.frame.origin.y, g.frame.size.width, g.frame.size.height, g.hidden ? @" hidden" : @"", NSStringFromClass(g.superview.class), NSStringFromClass([g.layer.superlayer.delegate class])];
         [out appendFormat:@"\n-- pill at {%.0f %.0f %.0f %.0f} blur %d/%d taken %d in", r.origin.x, r.origin.y, r.size.width, r.size.height, ((UIVisualEffectView *)v).effect != nil, (int)BackEffects((UIVisualEffectView *)v).count, InPill(v)];
         UIView *k = v.superview, *root = v;
         for (int i = 0; k && i < 12; i++, k = k.superview) { [out appendFormat:@" %@{%.0f %.0f}", NSStringFromClass(k.class), k.bounds.size.width, k.bounds.size.height]; if (i < 2 && k.bounds.size.height < 60) root = k; }
@@ -2419,6 +2439,7 @@ static void CopyDiagnostics(void) {
     NSMutableString *out = [NSMutableString stringWithFormat:@"Reglass %s, iOS %@, %@, screen %@ @%.0fx, dark %d\nglass %.2f highlights %.2f shrink %d\n",
         RG_VERSION, UIDevice.currentDevice.systemVersion, NSBundle.mainBundle.bundleIdentifier, NSStringFromCGSize(UIScreen.mainScreen.bounds.size), UIScreen.mainScreen.scale,
         UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, RG.glass, RG.highlights, RG.shrink];
+    for (NSString *e in gErrors) [out appendFormat:@"ERROR %@\n", e];
     if (gBraked.count) [out appendFormat:@"BRAKED: %@\n", [gBraked componentsJoinedByString:@", "]];
     for (UIWindow *w in Windows()) if (!w.hidden) CollectBars(w, out);
     if (gHeadGlass || [NSBundle.mainBundle.bundleIdentifier hasPrefix:@"com.google"]) {
