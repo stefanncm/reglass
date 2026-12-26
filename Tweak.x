@@ -8,7 +8,7 @@
 #import <notify.h>
 #import <sys/utsname.h>
 
-static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey;
+static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey;
 
 #define TRY(code) @try { code; } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
 
@@ -560,6 +560,53 @@ static CGRect Glyphs(UIView *v, UIView *root, BOOL *text) {
     return r;
 }
 
+// Small grey or blurred pills, like Select in a Photos album: their background gives way to the
+// glass. Anything colourful, or with a picture in it, stays as it is.
+static BOOL PillLook(UIView *v, NSMutableArray<UIView *> *out) {
+    if (v.hidden || v.alpha < .01 || [v isKindOfClass:RGGlassView.class]) return YES;
+    if ([v isKindOfClass:UITextField.class] || [v isKindOfClass:UISwitch.class] || [v isKindOfClass:UISegmentedControl.class]) return NO;
+    if ([v isKindOfClass:UIImageView.class]) {
+        UIImage *i = ((UIImageView *)v).image;
+        if (i && !i.isSymbolImage && i.renderingMode != UIImageRenderingModeAlwaysTemplate && v.bounds.size.width > 24 && v.bounds.size.height > 24) return NO;
+    }
+    BOOL filled = v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor) > .04 && v.bounds.size.width > 2;
+    if (filled && !Grey(v.backgroundColor, v.traitCollection)) return NO;
+    if (filled || ([v isKindOfClass:UIVisualEffectView.class] && ((UIVisualEffectView *)v).effect)) [out addObject:v];
+    for (UIView *s in v.subviews) if (!PillLook(s, out)) return NO;
+    return YES;
+}
+
+static BOOL TakePill(UIView *v) {
+    if (v.bounds.size.height > 46 || v.bounds.size.width > 160) return NO;
+    NSMutableArray<UIView *> *look = [NSMutableArray new];
+    if (!PillLook(v, look) || !look.count) return NO;
+    int times = [objc_getAssociatedObject(v, &kPillKey) intValue];
+    if (times > 6) return NO;   // the app keeps putting it back
+    objc_setAssociatedObject(v, &kPillKey, @(times + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (UIView *k in look) {
+        if ([k isKindOfClass:UIVisualEffectView.class]) ((UIVisualEffectView *)k).effect = nil;
+        if (k.backgroundColor) k.backgroundColor = UIColor.clearColor;
+        k.layer.borderWidth = 0;
+    }
+    return YES;
+}
+
+static BOOL HasControl(UIView *v, int depth) {
+    if ([v isKindOfClass:UIControl.class]) return YES;
+    if (depth > 0) for (UIView *s in v.subviews) if (HasControl(s, depth - 1)) return YES;
+    return NO;
+}
+
+// The symbols and text of a bar button; a small button that draws itself some other way counts as
+// one symbol in its middle.
+static CGRect ButtonGlyphs(UIView *v, BOOL *text) {
+    CGRect q = Glyphs(v, v, text);
+    CGSize z = v.bounds.size;
+    if (CGRectIsNull(q) && z.width > 14 && z.width <= 50 && z.height > 14 && z.height <= 50 && !IsClass(v, @"_UIButtonBarButton") && HasControl(v, 3))
+        q = CGRectMake(z.width / 2 - 11, z.height / 2 - 11, 22, 22);
+    return q;
+}
+
 static NSMutableArray<RGGlassView *> *GlassPool(UIView *v) {
     NSMutableArray *a = objc_getAssociatedObject(v, &kGlassKey);
     if (!a) objc_setAssociatedObject(v, &kGlassKey, a = [NSMutableArray new], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -626,27 +673,33 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
         NSMutableArray<NSMutableArray *> *runs = [NSMutableArray new];
         NSMutableArray *run = nil;
         CGFloat last = 0;
+        BOOL lastText = NO;
         UIView *firstShown = nil, *lastShown = nil;
         for (UIView *v in views) {
             BOOL button = IsClass(v, @"_UIButtonBarButton"), text = NO;
             if (v.hidden || v.alpha < .01 || (button && v.bounds.size.width < 4)) continue;
             // Buttons an app made itself count too, unless they have a look of their own.
             if (!button && v.subviews.count) {
-                button = !HasOwnLook(v) && Glyphs(v, v, &text).size.width < bar.bounds.size.width * .6 && !CGRectIsNull(Glyphs(v, v, &text));
+                CGRect q = ButtonGlyphs(v, &text);
+                button = !CGRectIsNull(q) && q.size.width < bar.bounds.size.width * .6 && (!HasOwnLook(v) || TakePill(v));
                 if (!button) all = NO;
-            }
+            } else if (button) Glyphs(v, v, &text);
             CGFloat left = v.center.x - v.bounds.size.width / 2;
             if (button || v.subviews.count) { if (!firstShown) firstShown = v; lastShown = v; }
             if (!button) { if (v.subviews.count || v.bounds.size.width > 24) run = nil; else if (CGRectGetMaxX(v.frame) > last) last = MAX(last, MIN(CGRectGetMaxX(v.frame), last + 24)); continue; }   // a wide gap ends the group
-            if (!run || left - last > 24) [runs addObject:run = [NSMutableArray new]];
+            // Words stand on their own piece of glass, next to the symbols'.
+            if (!run || left - last > 24 || text || lastText) [runs addObject:run = [NSMutableArray new]];
             [run addObject:v];
+            lastText = text;
             last = left + v.bounds.size.width;
         }
         CGFloat barWidth = bar.bounds.size.width, h = [bar isKindOfClass:UIToolbar.class] ? kGlassButton : MIN(kGlassButton, MAX(32, MIN(bar.bounds.size.height, host.bounds.size.height > 20 ? host.bounds.size.height : kGlassButton)));
-        for (NSArray<UIView *> *group in runs) {
+        BOOL title = [bar isKindOfClass:UINavigationBar.class], leading = [host convertPoint:CGPointMake(CGRectGetMidX(host.bounds), 0) toView:bar].x < barWidth / 2;
+        CGFloat edge = NAN;   // where the previous piece ended, coming from the side of the bar
+        for (NSArray<UIView *> *group in title && !leading ? (NSArray *)runs.reverseObjectEnumerator.allObjects : runs) {
             CGRect u = CGRectNull; BOOL text = NO; CGFloat mid = 0;
             for (UIView *v in group) {
-                CGRect q = Glyphs(v, v, &text);
+                CGRect q = ButtonGlyphs(v, &text);
                 if (CGRectIsNull(q)) continue;   // not laid out yet: the button's own layout brings us back
                 u = CGRectUnion(u, CGRectOffset(q, v.center.x - v.bounds.size.width / 2, v.center.y - v.bounds.size.height / 2));
                 mid = v.center.y;
@@ -659,12 +712,16 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             CGFloat dx = 0;
             // The outermost piece on each side of a title bar always sits at the margin.
             CGFloat right = barWidth - kBarMargin - CGRectGetMaxX(inBar);
-            BOOL title = [bar isKindOfClass:UINavigationBar.class], leading = [host convertPoint:CGPointMake(CGRectGetMidX(host.bounds), 0) toView:bar].x < barWidth / 2;
             if (title && leading && group == runs.firstObject && group.firstObject == firstShown) dx = kBarMargin - CGRectGetMinX(inBar);
             else if (title && !leading && group == runs.lastObject && group.lastObject == lastShown) dx = right;
             else if (CGRectGetMinX(inBar) < kBarMargin) dx = kBarMargin - CGRectGetMinX(inBar);
             else if (CGRectGetMaxX(inBar) > barWidth - kBarMargin) dx = barWidth - kBarMargin - CGRectGetMaxX(inBar);
-            if (fabs(dx) > 40) { all = NO; continue; }   // mid-transition
+            if (title && !isnan(edge)) {   // 10 points between two pieces
+                if (leading && CGRectGetMinX(inBar) + dx < edge + 10) dx = edge + 10 - CGRectGetMinX(inBar);
+                if (!leading && CGRectGetMaxX(inBar) + dx > edge - 10) dx = edge - 10 - CGRectGetMaxX(inBar);
+            }
+            if (fabs(dx) > (isnan(edge) ? 40 : 80)) { all = NO; continue; }   // mid-transition
+            if (title) edge = leading ? CGRectGetMaxX(inBar) + dx : CGRectGetMinX(inBar) + dx;
             for (UIView *v in group) Move(v, dx, -lift);
             RGGlassView *g = used < pool.count ? pool[used] : nil;
             BOOL fresh = !g;
@@ -795,6 +852,41 @@ static void LayoutStrip(UIView *background) {
         }
     }
 }
+
+// A conversation in Messages has its own back and video buttons.
+static void LayoutChatBar(UIView *c) {
+    UINavigationBar *bar = (UINavigationBar *)Ancestor(c, UINavigationBar.class, 6);
+    BOOL on = bar && NavOn(bar);
+    if (!on && !objc_getAssociatedObject(c, &kGlassKey)) return;
+    NSMutableArray<RGGlassView *> *pool = GlassPool(c);
+    while (pool.count < 2) [pool addObject:[[RGGlassView alloc] initWithStyle:RGStyleGlass]];
+    for (int i = 0; i < 2; i++) {
+        SEL get = NSSelectorFromString(i ? @"rightItemView" : @"leftItemView");
+        UIView *v = [c respondsToSelector:get] ? ((UIView *(*)(id, SEL))[c methodForSelector:get])(c, get) : nil;
+        RGGlassView *g = pool[i];
+        BOOL text = NO;
+        CGRect u = [v isKindOfClass:UIView.class] && v.window && !v.hidden && v.alpha > .01 && [v isDescendantOfView:c] ? Glyphs(v, v, &text) : CGRectNull;
+        BOOL here = on && !CGRectIsNull(u) && u.size.width > 2 && u.size.width < 150;
+        Hide(g, !here);
+        if ([v isKindOfClass:UIView.class]) TintButton(v, bar ?: c, here);
+        if (!here) { if ([v isKindOfClass:UIView.class]) Move(v, 0, 0); continue; }
+        if (g.superview != c) [c insertSubview:g atIndex:0];
+        CGFloat was = v.transform.tx;
+        CGRect q = [v convertRect:u toView:c];
+        q.origin.x -= was;   // where it is without us
+        CGFloat w = text || u.size.width > 34 ? u.size.width + 2 * kIconPad : kGlassButton;
+        CGFloat x = i ? c.bounds.size.width - kBarMargin - w : kBarMargin, dx = x + w / 2 - CGRectGetMidX(q);
+        if (fabs(dx) > 40) { dx = 0; x = CGRectGetMidX(q) - w / 2; }
+        Move(v, dx, 0);
+        Place(g, CGRectMake(x, CGRectGetMidY(q) - kGlassButton / 2, w, kGlassButton));
+    }
+}
+
+%group ChatBar
+%hook CKNavigationBarCanvasView
+- (void)layoutSubviews { %orig; Work((UIView *)self, ^{ LayoutChatBar((UIView *)self); }); }
+%end
+%end
 
 %group NavBars
 %hook _UINavigationBarContentView
@@ -992,6 +1084,7 @@ static BOOL WantedHere(void) {
         if (RG.tabBars && NSClassFromString(@"YTPivotBarView")) %init(Pivot);
         if ((RG.navBars || RG.toolbars) && NSClassFromString(@"_UIButtonBarStackView")) %init(BarButtons);
         if (RG.navBars && NSClassFromString(@"_UINavigationBarContentView") && NSClassFromString(@"_UIBarBackground")) %init(NavBars);
+        if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.MobileSMS"] && NSClassFromString(@"CKNavigationBarCanvasView")) %init(ChatBar);
         if (RG.toolbars) %init(Toolbars);
         if (RG.searchBars) %init(SearchFields);
         Class lists = NSClassFromString(@"UITableConstants_IOS");
