@@ -31,6 +31,7 @@ static uint64_t PackGlobal(NSDictionary *p) {
     if (B(p, @"toolbars", YES))    s |= 1 << 3;
     if (B(p, @"searchBars", YES))  s |= 1 << 4;
     if (B(p, @"diagnostics", NO))  s |= 1 << 5;
+    if (B(p, @"lists", YES))       s |= 1 << 6;
     s |= (uint64_t)Pct(p, @"glass", 50) << 8;
     s |= (uint64_t)Pct(p, @"highlights", 70) << 16;
     id r = p[@"retry"];
@@ -93,8 +94,10 @@ static uint64_t GetState(NSString *name) {
     return s;
 }
 
+BOOL RGIsFilePicker(void) { return [NSBundle.mainBundle.bundlePath containsString:@"/DocumentManagerUICore.framework/PlugIns/com.apple.DocumentManager"]; }
+
 void RGLoadSettings(void) {
-    NSString *app = NSBundle.mainBundle.bundleIdentifier ?: @"";
+    NSString *app = RGIsFilePicker() ? @"com.apple.DocumentsApp" : NSBundle.mainBundle.bundleIdentifier ?: @"";   // follows the switch of Files
     uint64_t g = GetState(@kRGState), a = GetState(AppStateName(app));
     if (!(g & VALID)) g = PackGlobal(@{});
     if (!(a & VALID)) a = PackApp(@{}, app);
@@ -104,6 +107,7 @@ void RGLoadSettings(void) {
     RG.toolbars    = g >> 3 & 1;
     RG.searchBars  = g >> 4 & 1;
     RG.diagnostics = g >> 5 & 1;
+    RG.lists       = g >> 6 & 1;
     RG.glass       = (g >> 8 & 0x7F) / 100.f;
     RG.highlights  = (g >> 16 & 0x7F) / 100.f;
     RG.retry       = (int)(g >> 24 & 0xFFFF);
