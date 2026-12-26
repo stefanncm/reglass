@@ -185,8 +185,20 @@ static void DressHeader(UIView *v, int depth) {
     }
 }
 
+// Whatever part of a row is as wide as the row and already a little round. Which corners stays iOS's choice:
+// only those at the ends of a list.
+static void RoundRow(UIView *v, CGFloat width, int depth) {
+    CALayer *l = v.layer;
+    if (l.cornerRadius > 4 && l.cornerRadius < 25.9 && v.bounds.size.width > width - 2 && v.bounds.size.height > 40) {
+        l.cornerRadius = 26;
+        if (![l.cornerCurve isEqual:kCACornerCurveContinuous]) l.cornerCurve = kCACornerCurveContinuous;
+    }
+    if (depth > 0) for (UIView *k in v.subviews) RoundRow(k, width, depth - 1);
+}
+
 // The symbol goes in front of the name. Both keep the size and the height iOS gave them.
 static void DressRow(UIView *cell) {
+    if (cell.bounds.size.width > 200) RoundRow(cell, cell.bounds.size.width, 4);
     UIView *name = ViewOf(cell, @"titleStackView"), *symbol = ViewOf(cell, @"imageStackView");
     if (!name.superview || !symbol.superview || cell.bounds.size.width < 200) return;
     if (cell.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft) return;
