@@ -691,7 +691,7 @@ static void Scrolled(UIScrollView *v) {
 
 // -------------------------------------------------------------- bar buttons ---
 
-static const CGFloat kGlassButton = 44, kBarMargin = 16, kTextPad = 16, kIconPad = 13, kTogether = 52;
+static const CGFloat kGlassButton = 44, kBarMargin = 16, kTextPad = 16, kIconPad = 13, kTogether = 58, kRowHeight = 52, kRowDrop = 6;
 
 static BOOL NavOn(UINavigationBar *b) {
     return b && RG.enabled && RG.appOn && RG.navBars && !HasOwnColour(b.standardAppearance, b.barTintColor, b);
@@ -1032,6 +1032,10 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             // than the screen: the symbols move together and share a shorter piece.
             NSUInteger count = group.count;
             CGFloat closer[count]; memset(closer, 0, sizeof closer);
+            // Such a row is a bar of its own: a bit taller than single buttons, and a bit lower, away
+            // from what stands above it (Safari's address, the row of small photos).
+            BOOL row = !title && !text && count > 3;
+            CGFloat tall = row ? kRowHeight : h, drop = row && lift < 1 ? kRowDrop : 0;
             if (!title && !text && count > 2) {
                 CGFloat at[count], half[count], widest = 0; BOOL known = YES;
                 for (NSUInteger i = 0; i < count; i++) {
@@ -1041,7 +1045,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                     at[i] = v.center.x - v.bounds.size.width / 2 + CGRectGetMidX(q); half[i] = q.size.width / 2; widest = MAX(widest, q.size.width);
                 }
                 CGFloat apart = known ? (at[count - 1] - at[0]) / (count - 1) : 0;
-                CGFloat want = MIN(MAX(widest + 14, kTogether), (barWidth - 2 * kBarMargin - 44) / (count - 1));
+                CGFloat want = MIN(MAX(widest + 14, kTogether), (barWidth - 2 * kBarMargin - kRowHeight) / (count - 1));
                 if (apart > want + 1) {
                     CGFloat middle = runs.count == 1 ? [bar convertPoint:CGPointMake(barWidth / 2, 0) toView:host].x : (at[0] + at[count - 1]) / 2;
                     for (NSUInteger i = 0; i < count; i++) closer[i] = middle + want * (i - (count - 1) / 2.) - at[i];
@@ -1050,8 +1054,8 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 }
             }
             // One symbol is a circle; words and groups are capsules.
-            CGFloat w = !text && group.count == 1 && u.size.width <= 34 ? h : MAX(h, u.size.width + 2 * (text ? kTextPad : kIconPad));
-            CGRect r = CGRectMake(CGRectGetMidX(u) - w / 2, mid - h / 2, w, h);
+            CGFloat w = !text && group.count == 1 && u.size.width <= 34 ? h : MAX(tall, u.size.width + 2 * (text ? kTextPad : row ? kIconPad + 4 : kIconPad));
+            CGRect r = CGRectMake(CGRectGetMidX(u) - w / 2, mid - tall / 2, w, tall);
             CGRect inBar = [host convertRect:r toView:bar];
             CGFloat dx = 0;
             // The outermost piece on each side of a title bar always sits at the margin.
@@ -1071,14 +1075,14 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 CGRect q = ButtonGlyphs(v, &t);
                 CGFloat dy = t || CGRectIsNull(q) ? 0 : CGRectGetMidY(v.bounds) - CGRectGetMidY(q);
                 if (fabs(dy) < 2.5 || fabs(dy) > 14) dy = 0;
-                Move(v, dx + closer[i], dy - lift);
+                Move(v, dx + closer[i], dy - lift + drop);
             }
             RGGlassView *g = used < pool.count ? pool[used] : nil;
             BOOL fresh = !g;
             if (fresh) { g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; [pool addObject:g]; }
             if (g.superview != host) [host insertSubview:g atIndex:0];
             Hide(g, NO);
-            CGRect to = CGRectOffset(r, dx, -lift);
+            CGRect to = CGRectOffset(r, dx, drop - lift);
             if (fresh) [UIView performWithoutAnimation:^{ g.frame = to; [g layoutIfNeeded]; }]; else Place(g, to);
             used++;
         }
@@ -1434,8 +1438,8 @@ static UIView *GlassTouch(UIView *bar, CGPoint p, UIEvent *e, UIView *found) {
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
     if (%orig) return YES;
     if (!objc_getAssociatedObject(self, &kStateKey)) return NO;
-    CGRect b = self.bounds; CGFloat lift = ToolbarLift(self);   // the buttons stand a little above the bar
-    return CGRectContainsPoint(CGRectMake(0, -lift, b.size.width, b.size.height + lift), p);
+    CGRect b = self.bounds; CGFloat lift = ToolbarLift(self);   // the glass reaches a little beyond the bar
+    return CGRectContainsPoint(CGRectMake(0, -lift - (kRowHeight - kGlassButton) / 2, b.size.width, b.size.height + lift + kRowHeight - kGlassButton + kRowDrop), p);
 }
 %end
 %end
