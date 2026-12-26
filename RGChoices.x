@@ -12,6 +12,7 @@ static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch
 
 @interface UISegmentedControl (RGNumbers)
 + (double)_defaultHeightForTraitCollection:(UITraitCollection *)t size:(int)size;
+- (void)_setSelectedSegmentVibrancyEffect:(UIVisualEffect *)e;
 @end
 
 // ------------------------------------------------------------ inside a page ---
@@ -71,8 +72,9 @@ static CGSize Taller(UISegmentedControl *s, CGSize z) {
 
 // ------------------------------------------------------- floating in Photos ---
 
-static const CGFloat kBarH = 55, kBarMargin = 21;   // high; from the edge of the screen, like the tab bar
-static char kGlassKey, kEffectKey, kDoneKey;
+static const CGFloat kBarH = 50, kBarMargin = 21;   // high; from the edge of the screen, like the tab bar
+static char kGlassKey, kEffectKey, kDoneKey, kTriesKey;
+static BOOL gExact;
 static NSHashTable<UIView *> *gBars;
 
 static id Part(id o, const char *name, Class c) {
@@ -108,6 +110,18 @@ static void NoOtherEdge(CALayer *l, int depth) {
     }
 }
 
+static CGFloat Room(void) { return UIScreen.mainScreen.bounds.size.width - 2 * kBarMargin; }
+
+// Photos mixes the pill with what is behind it, which makes it grey whatever its colour is.
+static void NoMix(UIView *v, int depth) {
+    for (UIView *k in v.subviews) {
+        if ([k isKindOfClass:UIVisualEffectView.class] && ((UIVisualEffectView *)k).effect) ((UIVisualEffectView *)k).effect = nil;
+        // A picture without a colour of its own takes the one of its view.
+        if ([k isKindOfClass:UIImageView.class] && ((UIImageView *)k).image.renderingMode == UIImageRenderingModeAlwaysTemplate && k.bounds.size.height > 30 && ![k.tintColor isEqual:Pill()]) k.tintColor = Pill();
+        if (depth > 0) NoMix(k, depth - 1);
+    }
+}
+
 // The old background: nothing of it is seen, whatever Photos sets again.
 static void NoBlur(UIView *bar, UIVisualEffectView *blur) {
     if (blur.effect) {
@@ -117,6 +131,8 @@ static void NoBlur(UIView *bar, UIVisualEffectView *blur) {
     if (blur.backgroundColor && ![blur.backgroundColor isEqual:UIColor.clearColor]) blur.backgroundColor = UIColor.clearColor;
     if (blur.layer.borderWidth > 0) blur.layer.borderWidth = 0;
     NoOtherEdge(bar.layer, 3);
+    UISegmentedControl *seg = Part(bar, "_segmentedControl", UISegmentedControl.class);
+    if (Floating(seg)) NoMix(seg, 4);
 }
 
 static void DressBar(UIView *bar) {
@@ -142,11 +158,20 @@ static void DressBar(UIView *bar) {
         else if (bar.subviews.firstObject != glass) [bar sendSubviewToBack:glass];
         // As wide as the tab bar below it, unless Photos gave the choices widths of their own.
         CGRect r = b;
-        BOOL fixed = NO;
-        for (NSUInteger i = 0; i < seg.numberOfSegments; i++) if ([seg widthForSegmentAtIndex:i] > 0) fixed = YES;
-        CGFloat room = bar.window ? bar.window.bounds.size.width - 2 * kBarMargin : 0;
-        BOOL placed = seg.translatesAutoresizingMaskIntoConstraints;
-        if (placed && !fixed && room > 200 && b.size.width > room && b.size.width < room + 30) r = CGRectInset(b, (b.size.width - room) / 2, 0);
+        CGFloat room = Room(), sum = 0;
+        BOOL placed = seg.translatesAutoresizingMaskIntoConstraints, wide = b.size.width > room + .5 && b.size.width < room + 30;
+        NSUInteger n = seg.numberOfSegments;
+        for (NSUInteger i = 0; i < n; i++) sum += [seg widthForSegmentAtIndex:i];
+        int tries = [objc_getAssociatedObject(seg, &kTriesKey) intValue];
+        if (wide && placed && sum > room + 1 && sum < room + 30 && tries < 4) {   // a few times only: never round and round
+            objc_setAssociatedObject(seg, &kTriesKey, @(tries + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            CGFloat less = (sum - room) / n;
+            gExact = YES;
+            for (NSUInteger i = 0; i < n; i++) [seg setWidth:[seg widthForSegmentAtIndex:i] - less forSegmentAtIndex:i];
+            gExact = NO;
+            sum = room;
+        }
+        if (wide && placed && sum < room + 1) r = CGRectInset(b, (b.size.width - room) / 2, 0);
         // If Photos keeps its own height, the bar grows upwards, away from the tab bar.
         if (r.size.height < kBarH - .5) { r.origin.y -= kBarH - r.size.height; r.size.height = kBarH; }
         if (!CGRectEqualToRect(glass.frame, r)) glass.frame = r;
@@ -164,9 +189,15 @@ static void FirstTime(UIView *bar) {
     if (!On() || !Floating(seg) || objc_getAssociatedObject(seg, &kDoneKey)) return;
     objc_setAssociatedObject(seg, &kDoneKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // once: never round and round
     [gBars addObject:bar];
+    if ([seg respondsToSelector:@selector(_setSelectedSegmentVibrancyEffect:)]) [seg _setSelectedSegmentVibrancyEffect:nil];
     seg.selectedSegmentTintColor = Pill();
     for (NSNumber *s in @[ @(UIControlStateNormal), @(UIControlStateSelected) ])
         [seg setTitleTextAttributes:[seg titleTextAttributesForState:s.unsignedIntegerValue] forState:s.unsignedIntegerValue];
+}
+
+static CGRect Above(UIView *seg) {   // the bar these choices are in
+    for (UIView *v = seg.superview; v; v = v.superview) if ([gBars containsObject:v]) return v.bounds;
+    return CGRectZero;
 }
 
 %group Photos
@@ -174,7 +205,7 @@ static void FirstTime(UIView *bar) {
 - (CGSize)sizeThatFits:(CGSize)fits {
     CGSize z = %orig;
     if (On() && z.height > 30 && z.height < kBarH) z.height = kBarH;
-    CGFloat room = UIScreen.mainScreen.bounds.size.width - 2 * kBarMargin;
+    CGFloat room = Room();
     if (On() && z.width > room && z.width < room + 30) z.width = room;
     return z;
 }
@@ -188,6 +219,18 @@ static void FirstTime(UIView *bar) {
 %hook UISegmentedControl
 - (void)setTitleTextAttributes:(NSDictionary *)a forState:(UIControlState)s { if (On() && Floating(self)) %orig(Plain(a, s), s); else %orig; }
 - (void)setSelectedSegmentTintColor:(UIColor *)c { if (On() && Floating(self)) %orig(Pill()); else %orig; }
+// The widths Photos worked out for its wider bar.
+- (void)setWidth:(CGFloat)w forSegmentAtIndex:(NSUInteger)i {
+    NSUInteger n = self.numberOfSegments;
+    CGFloat over = !gExact && On() && w > 30 && n > 1 && Floating(self) ? Above(self).size.width - Room() : 0;
+    %orig(over > 0 && over < 30 ? w - over / n : w, i);
+}
+%end
+%end
+
+%group PhotosMix
+%hook UISegmentedControl
+- (void)_setSelectedSegmentVibrancyEffect:(UIVisualEffect *)e { %orig(On() && Floating(self) ? nil : e); }
 %end
 %end
 
@@ -249,7 +292,7 @@ void RGStartChoices(void) {
     if (Asks(any, radius) && Asks(any, inset) && Owns(any, @"layoutSubviews") && Owns(any, @"sizeThatFits:") && Owns(any, @"_intrinsicSizeWithinSize:") && Takes(any, @"_intrinsicSizeWithinSize:", 2, "{CGSize=dd}")
         && Takes(kinds, picture, 3, "q") && Takes(kinds, picture, 4, "{CGSize=dd}") && Takes(kinds, picture, 8, "i")) %init(Pages);
     if (class_getInstanceVariable(bar, "_segmentedControl") && class_getInstanceVariable(bar, "_backgroundEffectView") && Owns(bar, @"sizeThatFits:") && Owns(bar, @"layoutSubviews")
-        && Asks(seg, radius) && Owns(object_getClass(seg), radius) && Owns(any, @"setTitleTextAttributes:forState:") && Owns(any, @"setSelectedSegmentTintColor:")) { %init(Photos); WiderTouches(bar); WatchBars(); }
+        && Asks(seg, radius) && Owns(object_getClass(seg), radius) && Owns(any, @"setTitleTextAttributes:forState:") && Owns(any, @"setSelectedSegmentTintColor:") && Owns(any, @"setWidth:forSegmentAtIndex:")) { %init(Photos); if (Owns(any, @"_setSelectedSegmentVibrancyEffect:")) %init(PhotosMix); WiderTouches(bar); WatchBars(); }
 }
 
 void RGRefreshChoices(UIView *v) {
@@ -261,6 +304,7 @@ NSString *RGChoiceNote(UISegmentedControl *s) {
     Class c = object_getClass(s);
     NSMutableString *o = [NSMutableString stringWithFormat:@"choices: on %d usual %d floating %d high %.1f fits %.1f round %.1f drawn for %.1f/%.1f", On(), Usual(c), Floating(s),
         s.bounds.size.height, [s sizeThatFits:CGSizeZero].height, s.layer.cornerRadius, gSeen[0], gSeen[1]];
+    for (NSUInteger i = 0; i < s.numberOfSegments; i++) [o appendFormat:@" w%.1f", [s widthForSegmentAtIndex:i]];
     for (UIView *v in s.subviews) if ([v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image) {
         UIImage *i = ((UIImageView *)v).image;
         [o appendFormat:@" [%@ %.0fx%.1f picture %.1fx%.1f caps %.1f %.1f]", NSStringFromClass(v.class), v.bounds.size.width, v.bounds.size.height, i.size.width, i.size.height, i.capInsets.top, i.capInsets.left];
