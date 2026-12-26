@@ -82,6 +82,17 @@ static NSArray<UIView *> *Rows(UIView *collection, CGFloat width) {
     return a;
 }
 
+// How wide the words really are: without a symbol next to them their box fills the whole row.
+static CGFloat Words(UIView *v) {
+    CGFloat w = 0;
+    for (UIView *k in v.subviews) {
+        if (k.hidden) continue;
+        if ([k isKindOfClass:UILabel.class]) { if (((UILabel *)k).text.length) w = MAX(w, MIN(k.bounds.size.width, ceil(((UILabel *)k).intrinsicContentSize.width))); }
+        else w = MAX(w, Words(k));
+    }
+    return w;
+}
+
 static void PlaceRows(UIView *list, UIView *collection) {
     CGFloat width = list.bounds.size.width;
     NSArray<UIView *> *rows = Rows(collection, width);
@@ -92,7 +103,7 @@ static void PlaceRows(UIView *list, UIView *collection) {
         if (!Parts(c, &r)) { ok = NO; break; }
         if (r.icon) icons = YES;
         if (r.state && !r.arrow) checks = YES;
-        widest = MAX(widest, r.text.bounds.size.width + (r.arrow ? 26 : 0));
+        widest = MAX(widest, Words(r.text) + (r.arrow ? 26 : 0));
     }
     CGFloat icon = kIcon, text = icons ? kText : kPlainText, shift = checks ? 16 : 0;
     if (text + shift + widest > width - 14) { icon = kTightIcon; text = icons ? kTightText : 16; shift = checks ? 14 : 0; }
@@ -129,6 +140,14 @@ static void Lines(UIView *collection, CGFloat width) {
 
 // ------------------------------------------------------------------- menu ---
 
+// GlassKit 27 draws its own bright edge on menus, on the list and along the shape the rows are cut to.
+static void NoOtherEdge(CALayer *l, int depth) {
+    for (CALayer *k in l.sublayers) {
+        if ([k.name hasPrefix:@"GK27"]) { if (k.opacity > 0) k.opacity = 0; }
+        else if (depth > 0) NoOtherEdge(k, depth - 1);
+    }
+}
+
 static void DressMenu(UIView *list) {
     if (!On() || !list.window || list.bounds.size.width < 120 || list.bounds.size.height < 30) return;
     UIView *collection = Find(list, UICollectionView.class, 3), *clip = collection.superview;
@@ -150,7 +169,7 @@ static void DressMenu(UIView *list) {
         [CATransaction begin]; [CATransaction setDisableActions:YES];
         if (!blur.hidden) blur.hidden = YES;
         for (UIView *k in list.subviews) if (Named(k, @"_UICutoutShadowView") && !k.hidden) k.hidden = YES;   // cut out for the old corners
-        for (CALayer *l in list.layer.sublayers) if ([l.name hasPrefix:@"GK27"] && l.opacity > 0) l.opacity = 0;   // GlassKit 27's edge
+        NoOtherEdge(list.layer, 5);
         // What a finger lights up stays inside the corners.
         CAShapeLayer *m = [clip.layer.mask isKindOfClass:CAShapeLayer.class] ? (CAShapeLayer *)clip.layer.mask : nil;
         if (!m) { m = [CAShapeLayer layer]; clip.layer.mask = m; }
