@@ -8,7 +8,7 @@
 #import <notify.h>
 #import <sys/utsname.h>
 
-static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey;
+static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey;
 
 #define TRY(code) @try { code; } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
 
@@ -391,6 +391,26 @@ static BOOL Selected(UIView *v, int depth) {
 
 static CGRect Glyphs(UIView *v, UIView *root, BOOL *text);
 
+// Where something is really drawn in a tab. The views around the symbol are bigger than the symbol
+// (and other tweaks move it), so this looks at the picture itself.
+static CGRect Drawn(UIView *v) {
+    CGSize z = v.bounds.size;
+    if (z.width < 8 || z.height < 8 || z.width > 220 || z.height > 120) return CGRectNull;
+    const int pad = 12; int w = (int)z.width + 2 * pad, h = (int)z.height + 2 * pad;
+    uint8_t *px = calloc((size_t)w * h, 1);
+    if (!px) return CGRectNull;
+    CGContextRef c = CGBitmapContextCreate(px, w, h, 8, w, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+    if (!c) { free(px); return CGRectNull; }
+    CGContextTranslateCTM(c, pad, h - pad); CGContextScaleCTM(c, 1, -1);   // as on screen: y goes down
+    [v.layer renderInContext:c];
+    CGContextRelease(c);
+    int x0 = w, x1 = -1, y0 = h, y1 = -1;
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (px[y * w + x] > 110) { x0 = MIN(x0, x); x1 = MAX(x1, x); y0 = MIN(y0, y); y1 = MAX(y1, y); }
+    free(px);
+    if (x1 < x0 || y1 < y0 || y1 - y0 > z.height + pad || (x1 - x0 > z.width - 2 && y1 - y0 > z.height - 2)) return CGRectNull;
+    return CGRectMake(x0 - pad, y0 - pad, x1 - x0 + 1, y1 - y0 + 1);
+}
+
 static void ClearPivot(UIView *v, RGPivotState *s) {
     if (v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor) > .01) { [s.colours setObject:v.backgroundColor forKey:v]; v.backgroundColor = UIColor.clearColor; }
 }
@@ -439,8 +459,7 @@ static void LayoutPivot(UIView *b) {
     NSInteger sel = -1, picked = 0;
     for (NSInteger i = 0; i < n; i++) {
         UIView *v = items[i], *host = v.superview;
-        BOOL text = NO;
-        CGRect g = Glyphs(v, v, &text);
+        CGRect g = Drawn(v);
         CGPoint c = [host convertPoint:v.center toView:b];
         CGFloat x = CGRectGetMinX(r) + kTabInset + slot * (i + .5), y = CGRectIsNull(g) ? c.y : c.y + CGRectGetMidY(g) - v.bounds.size.height / 2;
         CGFloat dx = x - c.x, dy = CGRectGetMidY(r) - y;
@@ -451,7 +470,12 @@ static void LayoutPivot(UIView *b) {
     if (picked == 1) {
         CGFloat bw = MIN(kTabBubble, slot + 12);
         CGFloat bx = MIN(MAX(CGRectGetMinX(r) + kTabInset + slot * (sel + .5) - bw / 2, CGRectGetMinX(r) + kTabInset), CGRectGetMaxX(r) - kTabInset - bw);
-        Place(s.bubble, CGRectMake(bx, CGRectGetMinY(r) + kTabInset, bw, kTabHeight - 2 * kTabInset));
+        CGRect to = CGRectMake(bx, CGRectGetMinY(r) + kTabInset, bw, kTabHeight - 2 * kTabInset);
+        if (s.bubble.bounds.size.width > 1 && b.window && !Same(to.origin.x, s.bubble.frame.origin.x))
+            [UIView animateWithDuration:.42 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:0
+                                options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                             animations:^{ s.bubble.frame = to; } completion:nil];
+        else Place(s.bubble, to);
         s.bubble.layer.cornerRadius = kTabHeight / 2 - kTabInset;
     }
 }
@@ -459,6 +483,16 @@ static void LayoutPivot(UIView *b) {
 %group Pivot
 %hook YTPivotBarView
 - (void)layoutSubviews { %orig; Work((UIView *)self, ^{ LayoutPivot((UIView *)self); }); }
+%end
+// Picking a tab only changes its button; the bar itself isn't laid out again.
+%hook UIButton
+- (void)setSelected:(BOOL)on {
+    BOOL change = on != self.selected;
+    %orig;
+    if (!change) return;
+    UIView *bar = Ancestor(self, NSClassFromString(@"YTPivotBarView"), 5);
+    if (bar) dispatch_async(dispatch_get_main_queue(), ^{ [bar setNeedsLayout]; });
+}
 %end
 %end
 
@@ -576,13 +610,24 @@ static BOOL PillLook(UIView *v, NSMutableArray<UIView *> *out) {
     return YES;
 }
 
+// Photos blurs its pills again whenever the picture behind them changes. Once a pill stands on
+// glass, a blur that is set on it or put into it is refused (see BarButtons below).
+static BOOL gPills;
+static BOOL InPill(UIView *v) {
+    if (!gPills) return NO;
+    int depth = 6;
+    for (UIView *s = v; s && depth-- > 0; s = s.superview) if (objc_getAssociatedObject(s, &kPillKey)) return YES;
+    return NO;
+}
+
 static BOOL TakePill(UIView *v) {
-    if (v.bounds.size.height > 46 || v.bounds.size.width > 160) return NO;
+    BOOL taken = objc_getAssociatedObject(v, &kPillKey) != nil;
+    if (!taken && (v.bounds.size.height > 46 || v.bounds.size.width > 160)) return NO;
     NSMutableArray<UIView *> *look = [NSMutableArray new];
-    if (!PillLook(v, look) || !look.count) return NO;
-    int times = [objc_getAssociatedObject(v, &kPillKey) intValue];
-    if (times > 6) return NO;   // the app keeps putting it back
-    objc_setAssociatedObject(v, &kPillKey, @(times + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!PillLook(v, look)) return NO;
+    if (!look.count) return taken;
+    gPills = YES;
+    objc_setAssociatedObject(v, &kPillKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     for (UIView *k in look) {
         if ([k isKindOfClass:UIVisualEffectView.class]) ((UIVisualEffectView *)k).effect = nil;
         if (k.backgroundColor) k.backgroundColor = UIColor.clearColor;
@@ -739,6 +784,35 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
 
 static CGFloat ToolbarLift(UIToolbar *t) { return t.window && t.window.safeAreaInsets.bottom < 1 ? 12 : 0; }
 
+static void ShiftTitle(UIView *content, UINavigationBar *bar) {
+    if (!content || !IsClass(content, @"_UINavigationBarContentView")) return;
+    BOOL on = NavOn(bar);
+    if (content.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft) on = NO;
+    CGFloat width = content.bounds.size.width, end = 0, limit = width - kBarMargin;
+    for (UIView *v in content.subviews) {
+        if (v.hidden || v.alpha < .01) continue;
+        for (RGGlassView *g in objc_getAssociatedObject(v, &kGlassKey)) {
+            if (g.hidden || !g.superview) continue;
+            CGRect r = [g convertRect:g.bounds toView:content];
+            if (CGRectGetMidX(r) < width * .4) end = MAX(end, CGRectGetMaxX(r)); else limit = MIN(limit, CGRectGetMinX(r) - 8);
+        }
+    }
+    for (UIView *v in content.subviews) {
+        BOOL text = NO, moved = objc_getAssociatedObject(v, &kTitleKey) != nil;
+        if (IsClass(v, @"_UIButtonBarStackView") || IsClass(v, @"_UIButtonBarButton") || [v isKindOfClass:RGGlassView.class] || v.hidden) continue;
+        CGRect g = Glyphs(v, v, &text);
+        CGFloat dx = 0;
+        if (on && end > 0 && text && !CGRectIsNull(g)) {
+            CGRect r = CGRectOffset([v convertRect:g toView:content], -v.transform.tx, 0);
+            CGFloat need = end + 10 - CGRectGetMinX(r);
+            if (need > 0 && need < 60 && CGRectGetMinX(r) > 0) dx = MAX(0, MIN(need, limit - CGRectGetMaxX(r)));
+        }
+        if (!dx && !moved) continue;
+        Move(v, dx, 0);
+        objc_setAssociatedObject(v, &kTitleKey, dx ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
 static void LayoutStack(UIStackView *stack) {
     UIView *bar = ButtonBar(stack, 6);
     if (!bar) return;
@@ -746,6 +820,7 @@ static void LayoutStack(UIStackView *stack) {
     BOOL on = nav ? NavOn((UINavigationBar *)bar) : ToolbarOn((UIToolbar *)bar);
     BOOL all = GlassButtons(stack, stack.arrangedSubviews, bar, on, nav ? 0 : ToolbarLift((UIToolbar *)bar));
     for (UIView *v in stack.arrangedSubviews) if (IsClass(v, @"_UIButtonBarButton") || (v.subviews.count && !HasOwnLook(v))) TintButton(v, bar, on);
+    if (nav) ShiftTitle(stack.superview, (UINavigationBar *)bar);
     if (!nav) {
         // The bar itself only goes away once every button on it has glass to stand on.
         objc_setAssociatedObject(bar, &kAllKey, all ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -783,6 +858,7 @@ static void LayoutBackButton(UIView *content) {
         Hide(g, NO);
         if (fresh) [UIView performWithoutAnimation:^{ g.frame = r; [g layoutIfNeeded]; }]; else Place(g, r);
     }
+    ShiftTitle(content, bar);
 }
 
 %group BarButtons
@@ -813,6 +889,11 @@ static void LayoutBackButton(UIView *content) {
     if (!bar || !Ancestor(me, NSClassFromString(@"_UIButtonBarButton"), 3)) return;
     Work(me, ^{ TintButton(me, bar, BarOn(bar)); });
 }
+%end
+%hook UIVisualEffectView
+- (void)setEffect:(UIVisualEffect *)e { %orig(e && InPill(self) ? nil : e); }
+- (void)didMoveToWindow { %orig; if (self.effect && InPill(self)) self.effect = nil; }
+- (void)layoutSubviews { %orig; if (self.effect && InPill(self)) self.effect = nil; }
 %end
 %hook _UITAMICAdaptorView
 - (void)layoutSubviews {
@@ -890,7 +971,11 @@ static void LayoutChatBar(UIView *c) {
 
 %group NavBars
 %hook _UINavigationBarContentView
-- (void)layoutSubviews { %orig; Work((UIView *)self, ^{ LayoutBackButton((UIView *)self); }); }
+- (void)layoutSubviews {
+    for (UIView *v in ((UIView *)self).subviews) if (objc_getAssociatedObject(v, &kTitleKey)) Move(v, 0, 0);
+    %orig;
+    Work((UIView *)self, ^{ LayoutBackButton((UIView *)self); });
+}
 %end
 %hook _UIBarBackground
 - (void)layoutSubviews { %orig; Work((UIView *)self, ^{ LayoutStrip((UIView *)self); }); }
@@ -947,8 +1032,9 @@ static void LayoutSearchField(UITextField *f) {
     CGFloat room = MAX(0, (bar.bounds.size.height - f.bounds.size.height) / 2 - 2), grow = f.clipsToBounds ? 0 : MIN(MAX((44 - f.bounds.size.height) / 2, 0), room);
     // Moved together with a Cancel button next to it.
     UIView *row = IsClass(f.superview, @"_UISearchBarSearchContainerView") ? f.superview : f;
-    CGFloat shift = bar.bounds.size.height / 2 + 2 - [f.superview convertPoint:f.center toView:bar].y + row.transform.ty * (row == f.superview);
-    Move(row, 0, shift > 0 && shift <= 10 ? shift : 0);
+    CGFloat at = [f.superview convertPoint:f.center toView:bar].y + (row == f ? f.transform.ty : 0);
+    CGFloat shift = row.transform.ty + bar.bounds.size.height / 2 + 2 - at;
+    Move(row, 0, shift > 0 && shift <= 24 ? shift : 0);
     Hide(mine, NO);
     if (!Same(mine.alpha * 100, theirs.alpha * 100)) mine.alpha = theirs.alpha;
     Place(mine, CGRectInset(f.bounds, 0, -grow));
@@ -961,6 +1047,22 @@ static void LayoutSearchField(UITextField *f) {
 %hook UISearchTextField
 - (void)layoutSubviews { %orig; Work(self, ^{ LayoutSearchField(self); }); }
 %end
+// Files gives the bar its final height after the field was laid out.
+%hook UISearchBar
+- (void)layoutSubviews {
+    // iOS places the row by its frame; with our shift still on it, that would cancel the shift.
+    UITextField *f = self.searchTextField;
+    UIView *row = f.superview;
+    if (objc_getAssociatedObject(f, &kFieldKey) && IsClass(row, @"_UISearchBarSearchContainerView")) Move(row, 0, 0);
+    %orig;
+    if (f.window) Work(f, ^{ LayoutSearchField(f); });
+}
+- (void)setFrame:(CGRect)r {
+    BOOL grew = !Same(r.size.height, self.frame.size.height);
+    %orig;
+    if (grew) [self setNeedsLayout];
+}
+%end
 %end
 
 // ------------------------------------------------------------ rounder lists ---
@@ -968,12 +1070,45 @@ static void LayoutSearchField(UITextField *f) {
 // The cards in Settings and other lists: 26 points on iOS 27, 10 before.
 static BOOL RoundLists(void) { return RG.enabled && RG.appOn && RG.lists; }
 
+// 22 is as round as a card with a single row of 44 can be; RoundCell gives taller ones their 26.
+static double Rounder(double r) { return RoundLists() && r > 8 && r < 22 ? 22 : r; }
+
+static void RoundCell(UITableViewCell *c) {
+    CALayer *l = c.layer;
+    CGFloat r = l.cornerRadius, h = c.bounds.size.height;
+    if (!RoundLists() || !l.masksToBounds || h < 30 || c.bounds.size.width < 200 || !(Same(r, 10) || (r >= 15 && r <= 26))) return;
+    UITableView *t = (UITableView *)Ancestor(c, UITableView.class, 4);
+    if (!t || t.style == UITableViewStylePlain) return;
+    CACornerMask top = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner, bottom = kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+    CGFloat want = MIN(26, (l.maskedCorners & top) && (l.maskedCorners & bottom) ? h / 2 : h);
+    if (!Same(r, want)) l.cornerRadius = want;
+}
+
 %group Lists
 %hook UITableConstants_IOS
 - (double)defaultCellCornerRadiusForTableViewStyle:(long long)style isSidebarStyle:(BOOL)sidebar isHeaderFooter:(BOOL)header traitCollection:(id)t {
     double r = %orig;
-    return RoundLists() && (style == 1 || style == 2) && !sidebar && r > 8 && r < 26 ? 26 : r;
+    return sidebar || style == 0 ? r : Rounder(r);
 }
+%end
+%end
+
+%group ListCells
+%hook UITableViewCell
+- (double)_roundedGroupCornerRadius { return Rounder(%orig); }
+%end
+%end
+
+%group ListLayout
+%hook _UICollectionViewListLayoutSection
+- (double)_effectiveCornerRadius { return Rounder(%orig); }
+%end
+%end
+
+%group ListLast   // whatever set it, before it shows
+%hook UITableViewCell
+- (void)layoutSubviews { %orig; TRY(RoundCell(self)); }
+- (void)didMoveToWindow { %orig; TRY(RoundCell(self)); }
 %end
 %end
 
@@ -1067,6 +1202,8 @@ static BOOL WantedHere(void) {
     return uname(&device) != 0 || strncmp(device.machine, "iPad", 4) != 0;
 }
 
+static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(NSClassFromString(cls), NSSelectorFromString(sel)) != NULL; }
+
 %ctor {
     @autoreleasepool {
         NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
@@ -1087,8 +1224,12 @@ static BOOL WantedHere(void) {
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.MobileSMS"] && NSClassFromString(@"CKNavigationBarCanvasView")) %init(ChatBar);
         if (RG.toolbars) %init(Toolbars);
         if (RG.searchBars) %init(SearchFields);
-        Class lists = NSClassFromString(@"UITableConstants_IOS");
-        if (RG.lists && class_getInstanceMethod(lists, NSSelectorFromString(@"defaultCellCornerRadiusForTableViewStyle:isSidebarStyle:isHeaderFooter:traitCollection:"))) %init(Lists);
+        if (RG.lists) {
+            if (Has(@"UITableConstants_IOS", @"defaultCellCornerRadiusForTableViewStyle:isSidebarStyle:isHeaderFooter:traitCollection:")) %init(Lists);
+            if (Has(@"UITableViewCell", @"_roundedGroupCornerRadius")) %init(ListCells);
+            if (Has(@"_UICollectionViewListLayoutSection", @"_effectiveCornerRadius")) %init(ListLayout);
+            %init(ListLast);
+        }
 
         int token;
         notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) {

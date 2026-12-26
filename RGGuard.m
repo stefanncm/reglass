@@ -1,7 +1,7 @@
 // Safe mode for apps. Each launch on screen is counted before the app has drawn anything and
 // uncounted once it has run for a while or was left normally. Two launches in a row that did
 // neither mean the app keeps crashing or freezing: Reglass then stays out of it, until "Try paused apps
-// again" is tapped in Settings.
+// again" is tapped in Settings, or a new version of Reglass is installed.
 #import "RGShared.h"
 
 #define kMaxCrashes 2
@@ -13,14 +13,14 @@ static NSString *File(void) {
 
 static int Count(void) {
     NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:File()];
-    if (![d[@"count"] isKindOfClass:NSNumber.class] || ![d[@"retry"] isKindOfClass:NSNumber.class]) return 0;
+    if (![d[@"count"] isKindOfClass:NSNumber.class] || ![d[@"retry"] isKindOfClass:NSNumber.class] || ![@RG_VERSION isEqual:d[@"version"]]) return 0;
     return [d[@"retry"] intValue] == RG.retry ? [d[@"count"] intValue] : 0;
 }
 
 static void SetCount(int n) {
     if (n) {
         [NSFileManager.defaultManager createDirectoryAtPath:File().stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-        [@{ @"count": @(n), @"retry": @(RG.retry) } writeToFile:File() atomically:YES];
+        [@{ @"count": @(n), @"retry": @(RG.retry), @"version": @RG_VERSION } writeToFile:File() atomically:YES];
     } else [NSFileManager.defaultManager removeItemAtPath:File() error:nil];
 }
 
