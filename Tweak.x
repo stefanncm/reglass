@@ -1746,6 +1746,10 @@ static void LayoutSky(void) {
         RGGlassView *g = gSkyGlass[i];
         // Only its layer: SwiftUI counts the views in there.
         if (g.layer.superlayer != host.layer) { g.frame = at[i]; [g refresh]; [g layoutIfNeeded]; [host.layer insertSublayer:g.layer above:bar.layer]; }
+        // The order in there isn't kept: SwiftUI puts its parts back in by number, and a layer it doesn't
+        // know about ends up on top of them (0.1.12 to 0.1.15 hid the symbols that way).
+        if (g.layer.zPosition != .5) g.layer.zPosition = .5;
+        if (part[i].layer.zPosition != 1) part[i].layer.zPosition = 1;
         Place(g, at[i]);
         [g layoutIfNeeded];
         CGFloat alpha = bar.alpha * part[i].alpha;
