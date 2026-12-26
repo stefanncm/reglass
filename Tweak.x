@@ -345,6 +345,13 @@ static void SetTint(UIView *v, BOOL on) {
     objc_setAssociatedObject(v, &kTintKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+// iOS gives every bar button the app's colour by itself; iOS 27 shows them black or white. A button
+// with a colour of its own (a red Delete) keeps it.
+static void TintButton(UIView *v, UIView *bar, BOOL on) {
+    if (on) { if ([v.tintColor isEqual:bar.tintColor] && ![v.tintColor isEqual:UIColor.labelColor]) { v.tintColor = UIColor.labelColor; objc_setAssociatedObject(v, &kTintKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); } }
+    else if (objc_getAssociatedObject(v, &kTintKey)) { v.tintColor = bar.tintColor; objc_setAssociatedObject(v, &kTintKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+}
+
 // Puts glass behind the bar buttons in `host` and moves them so the glass keeps iOS 27's margins.
 // Neighbouring buttons share one piece.
 static void GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BOOL on, CGFloat lift) {
@@ -404,7 +411,7 @@ static void LayoutStack(UIStackView *stack) {
     BOOL nav = [bar isKindOfClass:UINavigationBar.class];
     BOOL on = nav ? NavOn((UINavigationBar *)bar) : ToolbarOn((UIToolbar *)bar);
     GlassButtons(stack, stack.arrangedSubviews, bar, on, nav ? 0 : ToolbarLift((UIToolbar *)bar));
-    SetTint(stack, on);
+    for (UIView *v in stack.arrangedSubviews) if (IsClass(v, @"_UIButtonBarButton")) TintButton(v, bar, on);
 }
 
 // The back button isn't in a stack: it sits in the bar's content view. Its glass goes inside the
@@ -416,7 +423,7 @@ static void LayoutBackButton(UIView *content) {
     for (UIView *v in content.subviews) {
         if (!IsClass(v, @"_UIButtonBarButton") || v.hidden || v.alpha < .01) continue;
         NSMutableArray<RGGlassView *> *pool = objc_getAssociatedObject(v, &kGlassKey);
-        SetTint(v, on);
+        TintButton(v, bar, on);
         if (!on) { if (pool) { Move(v, 0, 0); Hide(pool.firstObject, YES); } continue; }
         pool = GlassPool(v);
         BOOL text = NO;
@@ -433,6 +440,7 @@ static void LayoutBackButton(UIView *content) {
         BOOL fresh = !g;
         if (fresh) [pool addObject:g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]];
         if (g.superview != v) [v insertSubview:g atIndex:0];
+        g.layer.zPosition = -1;   // iOS adds the arrow below what is already there
         Hide(g, NO);
         if (fresh) [UIView performWithoutAnimation:^{ g.frame = r; [g layoutIfNeeded]; }]; else Place(g, r);
     }
