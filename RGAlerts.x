@@ -152,7 +152,9 @@ static UIColor *FieldFill(void) {
     }];
 }
 
-static void DressField(UIView *field) {   // a round one without a border; its size comes from iOS
+// A round one without a border. Its size is iOS's and stays so: "textFieldContentInset" is the room
+// around all fields, not inside one, and with more of it iOS hides the field altogether (0.2.13).
+static void DressField(UIView *field) {
     NSMutableArray<UIView *> *borders = [NSMutableArray new];
     Collect(field, nil, @"_UIInterfaceActionVibrantBorderView", 3, borders);
     for (UIView *b in borders) {
@@ -162,6 +164,8 @@ static void DressField(UIView *field) {   // a round one without a border; its s
             CGFloat round = MIN(k.bounds.size.height / 2, 24);
             if (round > 8 && k.layer.cornerRadius != round) { k.layer.cornerCurve = kCACornerCurveContinuous; k.layer.cornerRadius = round; }
             if (!Alike(k.backgroundColor, FieldFill(), k.traitCollection)) k.backgroundColor = FieldFill();
+            // The words a little further from the round end; there is as much room on the other side.
+            for (UIView *t in k.subviews) if ([t isKindOfClass:UITextField.class] && fabs(t.transform.tx - 5) > .25 && t.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionLeftToRight) t.transform = CGAffineTransformMakeTranslation(5, 0);
         }
     }
 }
@@ -352,17 +356,6 @@ static CGFloat Grown(CGFloat v) { return [[UIFontMetrics metricsForTextStyle:UIF
 %end
 %end
 
-%group Fields
-%hook UIAlertControllerVisualStyle
-- (UIEdgeInsets)textFieldContentInset {   // 48 high like the buttons, and away from the round ends
-    UIEdgeInsets i = %orig;
-    if (!Ours(self)) return i;
-    CGFloat line = Scaled(15, UIFontWeightRegular, UIFontTextStyleSubheadline).lineHeight, up = MAX(i.top, (kButton - line) / 2);
-    return UIEdgeInsetsMake(up, 16, up, 16);
-}
-%end
-%end
-
 // The colour of a button's words, where iOS decides it. A finger on it and greyed out: as iOS says.
 %group Colours
 %hook UIInterfaceActionConcreteVisualStyle_iOS
@@ -414,7 +407,6 @@ void RGStartAlerts(void) {
     if (Owns(@"UIAlertControllerVisualStyleActionSheet", [margins arrayByAddingObjectsFromArray:@[ @"contentInsetsForContainerView:", @"_spacingBetweenDismissButtonAndContent", @"titleLabelFont", @"titleLabelColor", @"vibrancyEffectForTitleAndMessageLabel" ]])) %init(SheetNumbers);
     if (Owns(@"UIAlertControllerVisualStyle", @[ @"_labelHorizontalInsets" ])) %init(Insets);
     if (Owns(@"UIAlertControllerVisualStyle", @[ @"_scaledMarginAboveTitleLabelFirstBaselineInAlertControllerView:titleText:", @"_scaledMarginAboveMessageLabelFirstBaseline", @"_scaledMarginBelowTitleLabelLastBaseline", @"_scaledMarginBelowMessageLabelLastBaseline", @"_scaledMarginBelowLastLabelLastBaseline" ])) %init(Margins);
-    if (Owns(@"UIAlertControllerVisualStyle", @[ @"textFieldContentInset" ])) %init(Fields);
     if (Owns(@"UIInterfaceActionConcreteVisualStyle_iOS", @[ @"actionTitleLabelColorForViewState:" ])) %init(Colours);
     if (Owns(@"UIInterfaceActionConcreteVisualStyle_iOSAlert", @[ @"minimumActionContentSize", @"_regularActionFont", @"_preferredActionFont" ])) %init(AlertButtons);
     if (Owns(@"UIInterfaceActionConcreteVisualStyle_iOSSheet", @[ @"_regularActionFont", @"_preferredActionFont" ])) %init(SheetButtons);
