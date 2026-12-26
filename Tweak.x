@@ -465,6 +465,8 @@ static void LayoutBackButton(UIView *content) {
 %group BarButtons
 // A button lays its symbol out after the bar has been laid out; the glass is measured then.
 %hook _UIButtonBarButton
+// The app's colour often arrives after the layout.
+- (void)tintColorDidChange { %orig; [(UIView *)self setNeedsLayout]; }
 - (void)layoutSubviews {
     %orig;
     UIView *me = (UIView *)self, *host = me.superview;
