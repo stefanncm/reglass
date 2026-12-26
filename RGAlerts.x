@@ -7,7 +7,7 @@
 #import "RGShared.h"
 #import <objc/runtime.h>
 
-static char kGlassKey, kFillKey;
+static char kGlassKey, kFillKey, kTriesKey;
 static NSHashTable<UIView *> *gAlerts;
 
 // Measured on iOS 27.0.1, in points.
@@ -60,6 +60,20 @@ static UIColor *Red(void) {
     }];
 }
 
+// The colour an app gave a button itself. Asked straight: the method also gives iOS's own colour.
+static UIColor *Own(UIAlertAction *a) {
+    Ivar i = a ? class_getInstanceVariable(object_getClass(a), "_titleTextColor") : NULL;
+    id c = i ? object_getIvar(a, i) : nil;
+    return [c isKindOfClass:UIColor.class] ? c : nil;
+}
+
+static BOOL Alike(UIColor *a, UIColor *b, UITraitCollection *t) {
+    CGFloat p[4], q[4];
+    if (!a || !b || ![[a resolvedColorWithTraitCollection:t] getRed:p green:p + 1 blue:p + 2 alpha:p + 3] || ![[b resolvedColorWithTraitCollection:t] getRed:q green:q + 1 blue:q + 2 alpha:q + 3]) return NO;
+    for (int i = 0; i < 4; i++) if (fabs(p[i] - q[i]) > .02) return NO;
+    return YES;
+}
+
 static BOOL Pressed(RGActionRow *r) {
     return ([r respondsToSelector:@selector(isHighlighted)] && [r isHighlighted]) || ([r respondsToSelector:@selector(isPressed)] && [r isPressed]);
 }
@@ -106,19 +120,20 @@ static void DressRow(UIView *row, UIView *group) {
     UIView *v = views.firstObject;
     if (!v) return;
     UILabel *l = Value(v, @"_label");
+    if (![l isKindOfClass:UILabel.class]) return;
+    // The words themselves are moved: iOS places the view around them by its frame, and that takes a
+    // move of that view back again (0.2.10).
     CGFloat dx = (left - right) / 2, scale = 1;
-    if ([l isKindOfClass:UILabel.class]) {
-        CGFloat words = MIN(l.bounds.size.width, ceil(l.intrinsicContentSize.width)), room = at.size.width - 24;
-        if (words > room && room > 20) scale = MAX(.6, room / words);
-        UIAlertAction *a = [v respondsToSelector:@selector(action)] ? [(RGActionView *)v action] : nil;
-        // Greyed out buttons, and those an app gave a colour of its own, keep it.
-        if (a.enabled && !Value(a, @"_titleTextColor")) {
-            UIColor *c = a.style == UIAlertActionStyleDestructive ? Red() : UIColor.labelColor;
-            if (![[l.textColor resolvedColorWithTraitCollection:l.traitCollection] isEqual:[c resolvedColorWithTraitCollection:l.traitCollection]]) l.textColor = c;
-        }
-    }
+    CGFloat words = MIN(l.bounds.size.width, ceil(l.intrinsicContentSize.width)), room = at.size.width - 24;
+    if (words > room && room > 20) scale = MAX(.6, room / words);
     CGAffineTransform t = CGAffineTransformMake(scale, 0, 0, scale, dx, 0);
-    if (fabs(v.transform.a - t.a) > .005 || fabs(v.transform.tx - t.tx) > .25) v.transform = t;
+    if (fabs(l.transform.a - t.a) > .005 || fabs(l.transform.tx - t.tx) > .25) l.transform = t;
+    UIAlertAction *a = [v respondsToSelector:@selector(action)] ? [(RGActionView *)v action] : nil;
+    // Greyed out buttons, and those an app gave a colour of its own, keep it.
+    UIColor *own = Own(a);
+    if (!a.enabled || (own && !Alike(own, v.tintColor, v.traitCollection))) return;
+    UIColor *c = a.style == UIAlertActionStyleDestructive ? Red() : UIColor.labelColor;
+    if (!Alike(l.textColor, c, l.traitCollection)) l.textColor = c;
 }
 
 // ----------------------------------------------------------------- panel ---
@@ -164,11 +179,31 @@ static void DressAlert(UIView *alert) {
         if (!CGRectEqualToRect(glass.frame, f)) { glass.frame = f; [glass layoutIfNeeded]; }
         for (NSString *k in @[ @"_titleLabel", @"_messageLabel", @"_detailMessageLabel" ]) {
             UILabel *l = Value(alert, k);
-            if ([l isKindOfClass:UILabel.class] && l.textAlignment == NSTextAlignmentCenter) l.textAlignment = NSTextAlignmentNatural;
+            if (![l isKindOfClass:UILabel.class] || !l.superview) continue;
+            if (l.textAlignment == NSTextAlignmentCenter) l.textAlignment = NSTextAlignmentNatural;
+            // iOS works out how high the text is for a narrower pop-up, and leaves room for one line more.
+            CGFloat w = l.bounds.size.width;
+            int tries = [objc_getAssociatedObject(l, &kTriesKey) intValue];
+            if (w > 100 && fabs(l.preferredMaxLayoutWidth - w) > 1 && tries < 4) {
+                objc_setAssociatedObject(l, &kTriesKey, @(tries + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                l.preferredMaxLayoutWidth = w;
+                [l invalidateIntrinsicContentSize];
+            }
         }
         NoOtherEdge(alert.layer, 7);
         [CATransaction commit];
     }];
+}
+
+NSString *RGAlertNote(UIView *alert) {   // for the diagnostics: no text, only sizes
+    NSMutableString *o = [NSMutableString stringWithString:@"  texts:"];
+    for (NSString *k in @[ @"_titleLabel", @"_messageLabel" ]) {
+        UILabel *l = Value(alert, k);
+        if (![l isKindOfClass:UILabel.class] || !l.superview) continue;
+        CGRect r = [l convertRect:l.bounds toView:alert];
+        [o appendFormat:@" %@ {%.1f %.1f %.1f %.1f} font %.1f line %.1f for width %.1f needs %.1f;", k, r.origin.x, r.origin.y, r.size.width, r.size.height, l.font.pointSize, l.font.lineHeight, l.preferredMaxLayoutWidth, [l sizeThatFits:CGSizeMake(l.bounds.size.width, 9999)].height];
+    }
+    return o;
 }
 
 static void Watch(void) {   // before each frame while a pop-up is there: iOS colours the buttons anew when touched
@@ -216,6 +251,12 @@ static UIFont *Button(void) { return Scaled(17, UIFontWeightSemibold, UIFontText
 %end
 %end
 
+// A sheet with only one text: it reads like a message, not like a title.
+static BOOL OnlyTitle(id style) {
+    id has = Value(Value(style, @"descriptor"), @"hasMessage");
+    return [has respondsToSelector:@selector(boolValue)] && ![has boolValue];
+}
+
 %group SheetNumbers
 %hook UIAlertControllerVisualStyleActionSheet
 - (UIEdgeInsets)contentInsetsForContainerView:(UIView *)v {
@@ -230,9 +271,9 @@ static UIFont *Button(void) { return Scaled(17, UIFontWeightSemibold, UIFontText
 - (double)marginAboveTitleLabelFirstBaseline { return On() ? 37.5 : %orig; }
 - (double)marginAboveMessageLabelFirstBaseline { return On() ? 26.5 : %orig; }
 - (double)marginBelowLastLabelLastBaseline { return On() ? 23.5 - kGap / 2 : %orig; }
-- (id)titleLabelFont { return On() ? Scaled(17, UIFontWeightSemibold, UIFontTextStyleHeadline) : %orig; }
+- (id)titleLabelFont { return !On() ? %orig : OnlyTitle(self) ? Scaled(15, UIFontWeightRegular, UIFontTextStyleSubheadline) : Scaled(17, UIFontWeightSemibold, UIFontTextStyleHeadline); }
 - (id)messageLabelFont { return On() ? Scaled(15, UIFontWeightRegular, UIFontTextStyleSubheadline) : %orig; }
-- (id)titleLabelColor { return On() ? UIColor.labelColor : %orig; }
+- (id)titleLabelColor { return !On() ? %orig : OnlyTitle(self) ? UIColor.secondaryLabelColor : UIColor.labelColor; }
 - (id)messageLabelColor { return On() ? UIColor.secondaryLabelColor : %orig; }
 - (id)vibrancyEffectForTitleAndMessageLabel { return On() ? nil : %orig; }
 %end

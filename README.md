@@ -4,8 +4,8 @@ The bars of **iOS 27** (Liquid Glass) inside the apps of jailbroken iPhones on *
 for Dopamine rootless and Dopamine RootHide. Every size and shade was measured on an iPhone SE 3
 running iOS 27.0.1.
 
-**Status: early test version, not tested on a device yet.** Planned test versions: 15.6, 16.2, 16.5.1
-and 17.3.1.
+**Status: early test version, so far only tested on iOS 17.3.1.** Still to be tested: 15.6, 16.2
+and 16.5.1.
 
 ## Phase 1: bars in apps
 - **Tab bars** float, with a bubble that glides to the selected tab. They can shrink to one round
