@@ -454,6 +454,7 @@ static UIColor *NotGrey(UIView *v, UIColor *c) {
 @property (nonatomic, strong) UIView *bubble;
 @property (nonatomic, strong) NSMapTable<UIView *, id> *colours;   // backgrounds taken away, to give back
 @property (nonatomic, strong) NSHashTable<UIView *> *hidden;
+@property (nonatomic) int tries;
 @end
 @implementation RGPivotState
 @end
@@ -568,6 +569,9 @@ static void LayoutPivot(UIView *b) {
         s.bubble.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
             return [UIColor colorWithWhite:0 alpha:t.userInterfaceStyle == UIUserInterfaceStyleDark ? .75 : .058];
         }];
+        // On a slow first start the symbols are drawn after this: measured again a few times.
+        __weak UIView *weakBar = b;
+        for (NSNumber *t in @[ @.15, @.4, @.8, @1.5, @3, @6 ]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(t.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakBar setNeedsLayout]; });
         s.colours = [NSMapTable weakToStrongObjectsMapTable];
         s.hidden = [NSHashTable weakObjectsHashTable];
         objc_setAssociatedObject(b, &kStateKey, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -596,6 +600,10 @@ static void LayoutPivot(UIView *b) {
     CGRect r = CGRectMake((z.width - w) / 2, MAX(z.height - kTabMargin - kTabHeight, 0), w, kTabHeight);
     Place(s.glass, r);
     NSInteger sel = -1, picked = 0;
+    // A tab that can't be measured yet goes by the others.
+    NSNumber *usual = nil;
+    for (UIView *v in items) { NSNumber *k = objc_getAssociatedObject(v, &kLowKey); if (k.doubleValue > usual.doubleValue || !usual) usual = k ?: usual; }
+    BOOL unknown = NO;
     for (NSInteger i = 0; i < n; i++) {
         UIView *v = items[i], *host = v.superview;
         // The symbol and label views say where they are. In YouTube the symbol sits a few points
@@ -607,13 +615,20 @@ static void LayoutPivot(UIView *b) {
             CGRect d = Drawn(v);
             CGFloat low = CGRectIsNull(d) ? -99 : CGRectGetMidY(d) - CGRectGetMidY(g);
             if (low > -2 && low < 12) objc_setAssociatedObject(v, &kLowKey, @(low > 3 ? low : 0), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            g.origin.y += [objc_getAssociatedObject(v, &kLowKey) doubleValue];
+            NSNumber *known = objc_getAssociatedObject(v, &kLowKey);
+            if (!known) unknown = YES;
+            g.origin.y += [known ?: usual doubleValue];
         }
         CGPoint c = [host convertPoint:v.center toView:b];
         CGFloat x = CGRectGetMinX(r) + kTabInset + slot * (i + .5), y = CGRectIsNull(g) ? c.y : c.y + CGRectGetMidY(g) - v.bounds.size.height / 2;
         CGFloat dx = x - c.x, dy = CGRectGetMidY(r) - y;
         [UIView performWithoutAnimation:^{ Move(v, fabs(dx) < z.width / 2 ? dx : 0, fabs(dy) < 24 ? dy : 0); }];
         if (Selected(v, 2)) { sel = i; picked++; }
+    }
+    if (unknown && s.tries < 20) {   // still not drawn: soon again
+        s.tries++;
+        __weak UIView *weakBar = b;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakBar setNeedsLayout]; });
     }
     s.bubble.alpha = picked == 1 ? 1 : 0;
     if (picked == 1) {
