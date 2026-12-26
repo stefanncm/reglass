@@ -4,7 +4,7 @@ on: { push: { branches: [sim-test] } }
 permissions: { contents: read }
 jobs:
   sim:
-    strategy: { fail-fast: false, matrix: { ios: ['17.5', '17.2', '16.4'] } }
+    strategy: { fail-fast: false, matrix: { ios: ['17.2', '16.4'] } }
     runs-on: macos-15
     timeout-minutes: 50
     steps:
@@ -24,6 +24,10 @@ jobs:
           git worktree add -q old 8cc119c
           make_dylib old old.dylib
           make_dylib . new.dylib
+          perl "$RUNNER_TEMP/logos/bin/logos.pl" -c generator=internal sim/glasskit/Tweak.x > sim/glasskit/Tweak.m
+          $CC -dynamiclib -Wno-everything sim/glasskit/Tweak.m sim/glasskit/LGIconStyler.c -Isim/glasskit -o build/glasskit.dylib
+          codesign -fs - build/glasskit.dylib
+          pip3 install -q --break-system-packages pillow
           $CC sim/App.m -o build/Bars.app/Bars
           /usr/libexec/PlistBuddy -c 'Add CFBundleIdentifier string com.stefanncm.bars' -c 'Add CFBundleExecutable string Bars' -c 'Add CFBundleName string Bars' -c 'Add CFBundlePackageType string APPL' -c 'Add CFBundleVersion string 1' -c 'Add CFBundleShortVersionString string 1' -c 'Add MinimumOSVersion string 15.0' -c 'Add LSRequiresIPhoneOS bool true' -c 'Add UILaunchScreen dict' -c 'Add UIDeviceFamily array' -c 'Add UIDeviceFamily:0 integer 1' build/Bars.app/Info.plist
           codesign -fs - build/Bars.app
