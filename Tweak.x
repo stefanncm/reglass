@@ -478,6 +478,53 @@ static void ClearPivot(UIView *v, RGPivotState *s) {
     if (v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor) > .01) { [s.colours setObject:v.backgroundColor forKey:v]; v.backgroundColor = UIColor.clearColor; }
 }
 
+// The apps' own touch effect is a big grey circle that grows out of the tab, made for a bar as wide
+// as the screen. In this bar anything drawn that is bigger than a tab's symbol and label goes, and
+// so does a line across the whole bar. Hidden, not removed: the apps go on using it.
+static BOOL Draws(CALayer *l, CGSize *size) {
+    *size = l.bounds.size;
+    if ([l isKindOfClass:CAShapeLayer.class]) {
+        CAShapeLayer *s = (CAShapeLayer *)l;
+        if (s.path) { CGSize z = CGPathGetBoundingBox(s.path).size; if (z.width > size->width) *size = z; }
+        if (s.path && ((s.fillColor && CGColorGetAlpha(s.fillColor) > .005) || (s.strokeColor && CGColorGetAlpha(s.strokeColor) > .005))) return YES;
+    }
+    if ([l isKindOfClass:CAGradientLayer.class]) return YES;
+    return (l.backgroundColor && CGColorGetAlpha(l.backgroundColor) > .005) || l.contents || (l.borderWidth > 0 && l.borderColor && CGColorGetAlpha(l.borderColor) > .005);
+}
+
+static void HideEffects(CALayer *l, CGFloat barWidth, int depth) {
+    if (l.hidden) return;
+    id v = l.delegate;
+    if ([v isKindOfClass:RGGlassView.class] || [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class]) return;
+    CGSize z;
+    if (depth > 0 && Draws(l, &z)) {
+        BOOL circle = z.width > 56 && z.height > 56, line = z.height <= 1.5 && z.width > barWidth * .9;
+        BOOL text = NO;
+        if ((circle || line) && !([v isKindOfClass:UIView.class] && !CGRectIsNull(Glyphs(v, v, &text)))) { l.hidden = YES; return; }
+    }
+    if (depth < 9) for (CALayer *k in [l.sublayers copy]) HideEffects(k, barWidth, depth + 1);
+}
+
+static __weak UIView *gPivot;
+static CFTimeInterval gPivotUntil;   // after a touch: looked at before every frame, so the circle never shows
+
+static void CleanPivot(UIView *b) {
+    RGPivotState *s = objc_getAssociatedObject(b, &kStateKey);
+    if (!s) return;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    for (CALayer *k in [b.layer.sublayers copy]) if (k != s.bubble.layer && k != s.glass.layer) HideEffects(k, b.bounds.size.width, 1);
+    [CATransaction commit];
+}
+
+static void WatchPivot(void) {
+    CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1000000, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {   // just before Core Animation draws (2000000)
+        UIView *b = gPivot;
+        if (b.window && CACurrentMediaTime() < gPivotUntil) TRY(CleanPivot(b));
+    });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
+    CFRelease(o);
+}
+
 static void LayoutPivot(UIView *b) {
     RGPivotState *s = objc_getAssociatedObject(b, &kStateKey);
     NSMutableArray<UIView *> *items = [NSMutableArray new];
@@ -515,8 +562,16 @@ static void LayoutPivot(UIView *b) {
         if (holds) ClearPivot(v, s);
         else if (v.bounds.size.width > z.width * .9) { [s.hidden addObject:v]; v.hidden = YES; }
     }
-    for (CALayer *l in b.layer.sublayers)   // the thin line on top, where it isn't a view
-        if (![l.delegate isKindOfClass:UIView.class] && l.bounds.size.height <= 1.5 && l.bounds.size.width > z.width * .9) l.hidden = YES;
+    CleanPivot(b);
+    // The line above the bar can also belong to its neighbour, the small player.
+    CGFloat edge = [b convertPoint:CGPointZero toView:b.superview].y;
+    for (UIView *k in b.superview.subviews) {
+        if (k == b || k.hidden) continue;
+        for (UIView *l in [@[ k ] arrayByAddingObjectsFromArray:k.subviews]) {
+            CGRect q = [l convertRect:l.bounds toView:b.superview];
+            if (q.size.height > 0 && q.size.height <= 1.5 && q.size.width > z.width * .9 && fabs(CGRectGetMidY(q) - edge) < 3) l.hidden = YES;
+        }
+    }
     [items sortUsingComparator:^NSComparisonResult(UIView *x, UIView *y) { return [@(x.center.x) compare:@(y.center.x)]; }];
     CGFloat w = MIN(z.width - 2 * kTabMargin, 2 * kTabInset + kTabBubble + 86 * (n - 1)), slot = (w - 2 * kTabInset) / n;
     CGRect r = CGRectMake((z.width - w) / 2, MAX(z.height - kTabMargin - kTabHeight, 0), w, kTabHeight);
@@ -574,6 +629,11 @@ static void LayoutPivot(UIView *b) {
     }
     %orig;
     Work((UIView *)self, ^{ LayoutPivot((UIView *)self); }); }
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
+    UIView *v = %orig;
+    if (v && objc_getAssociatedObject(self, &kStateKey)) { gPivot = (UIView *)self; gPivotUntil = CACurrentMediaTime() + 6; }
+    return v;
+}
 %end
 // Picking a tab only changes its button; the bar itself isn't laid out again.
 %hook UIButton
@@ -1652,7 +1712,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
 
         if (RG.tabBars) %init(TabBars);
         if (RG.tabBars && RG.shrink) %init(Shrink);
-        if (RG.tabBars && NSClassFromString(@"YTPivotBarView")) %init(Pivot);
+        if (RG.tabBars && NSClassFromString(@"YTPivotBarView")) { %init(Pivot); WatchPivot(); }
         if ((RG.navBars || RG.toolbars) && NSClassFromString(@"_UIButtonBarStackView")) %init(BarButtons);
         if ((RG.navBars || RG.toolbars) && NSClassFromString(@"_UIButtonBarButton")) %init(Touches);
         if (RG.navBars && NSClassFromString(@"_UINavigationBarContentView") && NSClassFromString(@"_UIBarBackground")) %init(NavBars);
