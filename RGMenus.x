@@ -171,12 +171,11 @@ static void DressMenu(UIView *list) {
         for (UIView *k in list.subviews) if (Named(k, @"_UICutoutShadowView") && !k.hidden) k.hidden = YES;   // cut out for the old corners
         NoOtherEdge(list.layer, 5);
         // What a finger lights up stays inside the corners.
-        CAShapeLayer *m = [clip.layer.mask isKindOfClass:CAShapeLayer.class] ? (CAShapeLayer *)clip.layer.mask : nil;
-        if (!m) { m = [CAShapeLayer layer]; clip.layer.mask = m; }
-        if (!CGRectEqualToRect(m.frame, clip.bounds)) {
-            m.frame = clip.bounds;
-            m.path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(clip.bounds, 0, -kMore) cornerRadius:kCorner].CGPath;
-        }
+        // Not an outline: GlassKit 27 draws its edge along any outline a blur is cut to.
+        CALayer *m = [clip.layer.mask.name isEqualToString:@"RGMenu"] ? clip.layer.mask : nil;
+        if (!m) { m = [CALayer layer]; m.name = @"RGMenu"; m.backgroundColor = UIColor.blackColor.CGColor; m.cornerRadius = kCorner; clip.layer.mask = m; }
+        CGRect shape = CGRectInset(clip.bounds, 0, -kMore);
+        if (!CGRectEqualToRect(m.frame, shape)) m.frame = shape;
         PlaceRows(list, collection);
         Lines(collection, list.bounds.size.width);
         [CATransaction commit];
