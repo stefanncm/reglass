@@ -253,6 +253,9 @@ static void WhiteTab(UIView *v, UITraitCollection *t, BOOL any) {
     } else if (IsClass(v, @"UITabBarSwappableImageView")) {
         if (Grey(v.tintColor, t) && !SameColour(v.tintColor, UIColor.labelColor, t)) v.tintColor = UIColor.labelColor;
     }
+    // Over a page that shines through, iOS draws the tabs inside a "vibrant" effect, which is grey
+    // whatever colour they have (Photos' Library).
+    if ([v isKindOfClass:UIVisualEffectView.class] && ((UIVisualEffectView *)v).effect) ((UIVisualEffectView *)v).effect = nil;
     for (UIView *k in v.subviews) WhiteTab(k, t, any);
 }
 
@@ -436,8 +439,21 @@ static UIColor *NotGrey(UIView *v, UIColor *c) {
 %hook UITabBarSwappableImageView
 - (void)setTintColor:(UIColor *)c { %orig(NotGrey((UIView *)self, c)); }
 %end
+%hook UIVisualEffectView
+- (void)setEffect:(UIVisualEffect *)e { %orig(e && IsClass(self.superview, @"UITabBarButton") && objc_getAssociatedObject(self.superview, &kDullKey) ? nil : e); }
+%end
 // Apps that place the tabs once more, later, would pull them off the glass.
 %hook UITabBarButton
+- (void)layoutSubviews {   // iOS builds a tab anew when the page behind it changes
+    %orig;
+    UIView *me = (UIView *)self;
+    if (objc_getAssociatedObject(me, &kDullKey)) Work(me, ^{ WhiteTab(me, me.traitCollection, NO); });
+}
+- (void)didAddSubview:(UIView *)v {
+    %orig;
+    UIView *me = (UIView *)self;
+    if (objc_getAssociatedObject(me, &kDullKey)) TRY(WhiteTab(v, me.traitCollection, NO));
+}
 - (void)setFrame:(CGRect)f {
     UIView *me = (UIView *)self, *bar = me.superview;
     NSValue *want = objc_getAssociatedObject(me, &kWantKey);
@@ -826,6 +842,18 @@ static CGRect Glyphs(UIView *v, UIView *root, BOOL *text) {
 
 // Small grey or blurred pills, like Select in a Photos album: their background gives way to the
 // glass. Anything colourful, or with a picture in it, stays as it is.
+static NSArray *BackEffects(UIVisualEffectView *e) {
+    SEL get = NSSelectorFromString(@"backgroundEffects");
+    id l = [e respondsToSelector:get] ? ((id (*)(id, SEL))[e methodForSelector:get])(e, get) : nil;
+    return [l isKindOfClass:NSArray.class] ? l : nil;
+}
+static BOOL Blurs(UIVisualEffectView *e) { return e.effect || BackEffects(e).count; }
+static void StopBlur(UIVisualEffectView *e) {
+    if (e.effect) e.effect = nil;
+    SEL set = NSSelectorFromString(@"setBackgroundEffects:");
+    if (BackEffects(e).count && [e respondsToSelector:set]) ((void (*)(id, SEL, id))[e methodForSelector:set])(e, set, @[]);
+}
+
 static BOOL PillLook(UIView *v, NSMutableArray<UIView *> *out) {
     if (v.hidden || v.alpha < .01 || [v isKindOfClass:RGGlassView.class]) return YES;
     if ([v isKindOfClass:UITextField.class] || [v isKindOfClass:UISwitch.class] || [v isKindOfClass:UISegmentedControl.class]) return NO;
@@ -835,7 +863,7 @@ static BOOL PillLook(UIView *v, NSMutableArray<UIView *> *out) {
     }
     BOOL filled = v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor) > .04 && v.bounds.size.width > 2;
     if (filled && !Grey(v.backgroundColor, v.traitCollection)) return NO;
-    if (filled || ([v isKindOfClass:UIVisualEffectView.class] && ((UIVisualEffectView *)v).effect)) [out addObject:v];
+    if (filled || ([v isKindOfClass:UIVisualEffectView.class] && Blurs((UIVisualEffectView *)v))) [out addObject:v];
     for (UIView *s in v.subviews) if (!PillLook(s, out)) return NO;
     return YES;
 }
@@ -859,7 +887,7 @@ static BOOL TakePill(UIView *v) {
     gPills = YES;
     objc_setAssociatedObject(v, &kPillKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     for (UIView *k in look) {
-        if ([k isKindOfClass:UIVisualEffectView.class]) ((UIVisualEffectView *)k).effect = nil;
+        if ([k isKindOfClass:UIVisualEffectView.class]) StopBlur((UIVisualEffectView *)k);
         if (k.backgroundColor) k.backgroundColor = UIColor.clearColor;
         k.layer.borderWidth = 0;
     }
@@ -1397,17 +1425,44 @@ static CGRect LooseGlass(UIView *v) {   // where its glass is seen, in the pill
     return g && !g.hidden ? CGRectOffset(g.frame, v.layer.sublayerTransform.m41, 0) : CGRectNull;
 }
 
+static CGRect LooseGlyphs(UIView *v, BOOL *text) {
+    CGRect q = Glyphs(v, v, text);
+    if (CGRectIsNull(q)) { q = Drawn(v); *text = !CGRectIsNull(q) && q.size.width > 32; }
+    return q;
+}
+
+static CGPoint LooseAt(UIView *v) { return [v convertPoint:CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds)) toView:nil]; }
+
 static void LayoutLoose(UIWindow *w) {
-    NSMutableArray<UIView *> *all = [NSMutableArray new];
-    for (UIView *v in gLoose) if (v.window == w && !v.hidden && v.alpha > .01) [all addObject:v];
-    [all sortUsingComparator:^NSComparisonResult(UIView *x, UIView *y) {
-        return [@([y.superview convertPoint:y.center toView:nil].x) compare:@([x.superview convertPoint:x.center toView:nil].x)]; }];
+    // Of all small blurred pills only those in the top right corner, on one line with a word
+    // (Select, Cancel): the "..." on the cards of the Months and Days pages stay as they are.
+    NSMutableArray<UIView *> *near = [NSMutableArray new], *all = [NSMutableArray new];
+    CGFloat line = -1;
+    for (UIView *v in gLoose) {
+        if (v.window != w || v.hidden || v.alpha < .01) continue;
+        CGPoint c = LooseAt(v);
+        if (c.x < w.bounds.size.width / 2 || c.x > w.bounds.size.width || c.y < 30 || c.y > 150) continue;
+        [near addObject:v];
+        BOOL text = NO;
+        if (!CGRectIsNull(LooseGlyphs(v, &text)) && text) line = c.y;
+    }
+    if (line < 0) return;
+    for (UIView *v in near) if (fabs(LooseAt(v).y - line) < 5) [all addObject:v];
+    [all sortUsingComparator:^NSComparisonResult(UIView *x, UIView *y) { return [@(LooseAt(y).x) compare:@(LooseAt(x).x)]; }];
     CGFloat edge = w.bounds.size.width - kBarMargin;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     for (UIView *v in all) {
+        if (!TakePill(v)) continue;
+        if (!objc_getAssociatedObject(v, &kLooseKey)) {
+            objc_setAssociatedObject(v, &kLooseKey, @1, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            // The views around it may end where the small pill ended; touches on the glass must get through them.
+            int up = 0;
+            for (UIView *k = v.superview; k && k != w && up < 8 && (k.bounds.size.height < 120 || k.bounds.size.width < w.bounds.size.width - 1); k = k.superview, up++)
+                if (!objc_getAssociatedObject(k, &kLooseKey)) objc_setAssociatedObject(k, &kLooseKey, @2, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
         v.layer.sublayerTransform = CATransform3DIdentity;
         BOOL text = NO;
-        CGRect g = Glyphs(v, v, &text);
+        CGRect g = LooseGlyphs(v, &text);
         if (CGRectIsNull(g)) continue;
         CGFloat wide = text ? g.size.width + 2 * kTextPad : kGlassButton, x = edge - wide / 2;
         CGFloat dx = x - [v convertPoint:CGPointMake(CGRectGetMidX(g), 0) toView:nil].x;
@@ -1417,7 +1472,7 @@ static void LayoutLoose(UIWindow *w) {
         RGGlassView *glass = pool[0];
         glass.layer.zPosition = -1;
         if (glass.superview != v) [v insertSubview:glass atIndex:0];
-        if (v.clipsToBounds) v.clipsToBounds = NO;
+        for (UIView *k = v; k && k != w && k.bounds.size.height < 60; k = k.superview) if (k.clipsToBounds) k.clipsToBounds = NO;
         CGRect to = CGRectMake(CGRectGetMidX(g) - wide / 2, CGRectGetMidY(v.bounds) - kGlassButton / 2, wide, kGlassButton);
         [UIView performWithoutAnimation:^{ Place(glass, to); [glass layoutIfNeeded]; }];
         v.layer.sublayerTransform = CATransform3DMakeTranslation(dx, 0, 0);
@@ -1429,24 +1484,36 @@ static void LayoutLoose(UIWindow *w) {
 static void LoosePill(UIVisualEffectView *e) {
     UIWindow *w = e.window;
     CGSize z = e.bounds.size;
-    if (!w || gLooseBusy || !RG.enabled || !RG.appOn || !RG.navBars || z.height < 22 || z.height > 36 || z.width < 22 || z.width > 150) return;
+    if (!w || gLooseBusy || !RG.enabled || !RG.appOn || !RG.navBars || z.height < 22 || z.height > 40 || z.width < 22 || z.width > 150) return;
     UIView *v = e;   // the whole pill: as far up as it stays the same size
     while (v.superview && fabs(v.superview.bounds.size.height - z.height) < 4 && fabs(v.superview.bounds.size.width - z.width) < 4) v = v.superview;
     if (![gLoose containsObject:v]) {
-        if (!e.effect || Ancestor(v, UINavigationBar.class, 14) || Ancestor(v, UIToolbar.class, 14) || Ancestor(v, UITabBar.class, 14) || Ancestor(v, UIScrollView.class, 14)) return;
-        CGPoint c = [v convertPoint:CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds)) toView:nil];
-        if (c.x < w.bounds.size.width / 2 || c.y < 30 || c.y > 150 || !TakePill(v)) return;
+        if (!Blurs(e) || Ancestor(v, UINavigationBar.class, 14) || Ancestor(v, UIToolbar.class, 14) || Ancestor(v, UITabBar.class, 14) || Ancestor(v, UICollectionViewCell.class, 14)) return;
         if (!gLoose) gLoose = [NSHashTable weakObjectsHashTable];
         [gLoose addObject:v];
-        objc_setAssociatedObject(v, &kLooseKey, @1, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        // The views around it may end where the small pill ended; touches on the glass must get through them.
-        int up = 0;
-        for (UIView *k = v.superview; k && k != w && up < 8 && (k.bounds.size.height < 120 || k.bounds.size.width < w.bounds.size.width - 1); k = k.superview, up++)
-            if (!objc_getAssociatedObject(k, &kLooseKey)) objc_setAssociatedObject(k, &kLooseKey, @2, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    } else TakePill(v);
+    }
     gLooseBusy++;
     Work(v, ^{ LayoutLoose(w); });
     gLooseBusy--;
+}
+
+// Photos also moves and swaps these without laying them out again: looked at now and then, only
+// while something happens on screen.
+static void WatchLoose(void) {
+    CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000002, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
+        static CFTimeInterval last;
+        CFTimeInterval now = CACurrentMediaTime();
+        if (!gLoose.count || now - last < .2 || gLooseBusy) return;
+        last = now;
+        UIWindow *w = nil;
+        for (UIView *v in gLoose) if (v.window) { w = v.window; break; }
+        if (!w) return;
+        gLooseBusy++;
+        TRY(LayoutLoose(w));
+        gLooseBusy--;
+    });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
+    CFRelease(o);
 }
 
 static UIView *AControl(UIView *v, int depth) {
@@ -1454,6 +1521,12 @@ static UIView *AControl(UIView *v, int depth) {
     if (depth > 0) for (UIView *k in v.subviews) { UIView *c = AControl(k, depth - 1); if (c) return c; }
     return nil;
 }
+
+%group BackEffectsGroup
+%hook UIVisualEffectView
+- (void)setBackgroundEffects:(NSArray *)e { %orig(e.count && InPill(self) ? @[] : e); }
+%end
+%end
 
 %group PhotosPills
 %hook UIView
@@ -1511,8 +1584,8 @@ static UIView *AControl(UIView *v, int depth) {
 %end
 %hook UIVisualEffectView
 - (void)setEffect:(UIVisualEffect *)e { %orig(e && InPill(self) ? nil : e); }
-- (void)didMoveToWindow { %orig; if (gPhotos) TRY(LoosePill(self)); if (self.effect && InPill(self)) self.effect = nil; }
-- (void)layoutSubviews { %orig; if (gPhotos) TRY(LoosePill(self)); if (self.effect && InPill(self)) self.effect = nil; }
+- (void)didMoveToWindow { %orig; if (gPhotos) TRY(LoosePill(self)); if (gPills && Blurs(self) && InPill(self)) StopBlur(self); }
+- (void)layoutSubviews { %orig; if (gPhotos) TRY(LoosePill(self)); if (gPills && Blurs(self) && InPill(self)) StopBlur(self); }
 %end
 %hook _UITAMICAdaptorView
 - (void)layoutSubviews {
@@ -1911,6 +1984,22 @@ static void CollectBars(UIView *v, NSMutableString *out) {
     for (UIView *s in v.subviews) CollectBars(s, out);
 }
 
+// Small blurred views near the top, wherever they are, with the views around them.
+static void CollectPills(UIView *v, NSMutableString *out, int *left) {
+    if (v.hidden || *left < 1) return;
+    CGRect r = [v convertRect:v.bounds toView:nil];
+    if ([v isKindOfClass:UIVisualEffectView.class] && r.size.height > 18 && r.size.height < 50 && r.size.width < 200 && r.origin.y > 0 && CGRectGetMaxY(r) < 170) {
+        (*left)--;
+        [out appendFormat:@"\n-- pill at {%.0f %.0f %.0f %.0f} blur %d/%d taken %d in", r.origin.x, r.origin.y, r.size.width, r.size.height, ((UIVisualEffectView *)v).effect != nil, (int)BackEffects((UIVisualEffectView *)v).count, InPill(v)];
+        UIView *k = v.superview, *root = v;
+        for (int i = 0; k && i < 12; i++, k = k.superview) { [out appendFormat:@" %@{%.0f %.0f}", NSStringFromClass(k.class), k.bounds.size.width, k.bounds.size.height]; if (i < 2 && k.bounds.size.height < 60) root = k; }
+        [out appendString:@"\n"];
+        Describe(root, 0, out);
+        return;
+    }
+    for (UIView *s in v.subviews) CollectPills(s, out, left);
+}
+
 static NSArray<UIWindow *> *Windows(void) {
     NSMutableArray *a = [NSMutableArray new];
     for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
@@ -1925,6 +2014,8 @@ static void CopyDiagnostics(void) {
         UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, RG.glass, RG.highlights, RG.shrink];
     if (gBraked.count) [out appendFormat:@"BRAKED: %@\n", [gBraked componentsJoinedByString:@", "]];
     for (UIWindow *w in Windows()) if (!w.hidden) CollectBars(w, out);
+    int left = 8;
+    for (UIWindow *w in Windows()) if (!w.hidden) CollectPills(w, out, &left);
     UIPasteboard.generalPasteboard.string = out;
 }
 
@@ -1982,7 +2073,8 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.MobileSMS"] && NSClassFromString(@"CKNavigationBarCanvasView")) %init(ChatBar);
         if (RG.toolbars) %init(Toolbars);
         gPhotos = RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"];
-        if (gPhotos) %init(PhotosPills);
+        if (gPhotos) { %init(PhotosPills); WatchLoose(); }
+        if (RG.navBars && Has(@"UIVisualEffectView", @"setBackgroundEffects:")) %init(BackEffectsGroup);
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.google.ios.youtube"]) { %init(Headers); WatchHeader(); }
         if (RG.searchBars) %init(SearchFields);
         if (RG.searchBars && NSClassFromString(@"_UISearchBarSearchContainerView")) %init(SearchRow);
