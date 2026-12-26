@@ -1,6 +1,6 @@
 import sys,glob,os,io,base64
 from PIL import Image,ImageDraw
-d=sys.argv[1]; fs=sorted(glob.glob(d+'/*.png'),key=os.path.getmtime); W,H,n=300,534,6
+d=sys.argv[1]; fs=sorted(glob.glob(d+'/*.png'),key=os.path.getmtime); W=300;n=6;z=Image.open(fs[0]).size;H=W*z[1]//z[0]
 for k in range(0,len(fs),12):
     g=fs[k:k+12]; im=Image.new('RGB',(n*(W+6),2*(H+18)),(90,90,90)); dr=ImageDraw.Draw(im)
     for i,f in enumerate(g):
