@@ -8,7 +8,7 @@
 #import <notify.h>
 #import <sys/utsname.h>
 
-static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey, kWantKey, kPaintKey, kDullKey, kLooseKey, kHeadKey;
+static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey, kWantKey, kPaintKey, kDullKey, kLooseKey;
 
 #define TRY(code) @try { code; } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
 
@@ -1329,36 +1329,65 @@ static void FindHeader(CALayer *l, CALayer *top, RGHeader *h, int depth) {
 // The page's glass, its symbol and its title. YouTube places the last two again whenever it likes, so
 // they are measured against the glass before every frame and brought back if they moved.
 static __weak CALayer *gCross, *gTitle;
-static __weak RGGlassView *gHeadGlass;
+static RGGlassView *gHeadGlass;
 static CFTimeInterval gHeadLooked;
+static int gHeadMoves;   // for the diagnostics
 
 static BOOL Inside(CALayer *l, CALayer *top) { for (; l; l = l.superlayer) if (l == top) return YES; return NO; }
 
-static void Bring(CALayer *l, CGFloat dx) {
-    if (fabs(dx) <= .3 || fabs(dx) >= 60) return;
-    // If YouTube answers every correction by placing it again, it wins: no tug-of-war.
-    static CFTimeInterval since; static int times;
-    CFTimeInterval now = CACurrentMediaTime();
-    if (now - since > 2) { since = now; times = 0; }
-    if (++times > 60) { gHeadGlass = nil; return; }
-    l.transform = CATransform3DConcat(l.transform, CATransform3DMakeTranslation(dx, 0, 0));
+// The part of a small layer where something is really drawn, in its own coordinates. Remembered
+// while the layer shows the same thing.
+static BOOL LayerInk(CALayer *l, CGRect *box) {
+    CGRect b = l.bounds;
+    if (!Shows(l, box) || b.size.width < 4 || b.size.height < 4 || b.size.width > 420 || b.size.height > 80) return NO;
+    NSString *now = [NSString stringWithFormat:@"%p %@ %.1f %.1f", l.contents, [l.delegate isKindOfClass:UILabel.class] ? ((UILabel *)l.delegate).text : [l.delegate isKindOfClass:UIImageView.class] ? [NSString stringWithFormat:@"%p", ((UIImageView *)l.delegate).image] : @"", b.size.width, b.size.height];
+    NSArray *known = objc_getAssociatedObject(l, &kInkKey);
+    if (known && [known[0] isEqual:now]) { *box = [known[1] CGRectValue]; return YES; }
+    const int k = 2; int w = (int)ceil(b.size.width) * k, h = (int)ceil(b.size.height) * k;
+    uint8_t *px = calloc((size_t)w * h, 1);
+    CGContextRef c = px ? CGBitmapContextCreate(px, w, h, 8, w, NULL, (CGBitmapInfo)kCGImageAlphaOnly) : NULL;
+    if (c) {
+        CGContextTranslateCTM(c, 0, h); CGContextScaleCTM(c, k, -k); CGContextTranslateCTM(c, -b.origin.x, -b.origin.y);
+        [l renderInContext:c];
+        CGContextRelease(c);
+        int x0 = w, x1 = -1, y0 = h, y1 = -1;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (px[y * w + x] > 90) { x0 = MIN(x0, x); x1 = MAX(x1, x); y0 = MIN(y0, y); y1 = MAX(y1, y); }
+        if (x1 > x0 && y1 > y0 && !(x0 == 0 && y0 == 0 && x1 == w - 1 && y1 == h - 1)) {
+            *box = CGRectMake(b.origin.x + (CGFloat)x0 / k, b.origin.y + (CGFloat)y0 / k, (CGFloat)(x1 - x0 + 1) / k, (CGFloat)(y1 - y0 + 1) / k);
+            objc_setAssociatedObject(l, &kInkKey, @[ now, [NSValue valueWithCGRect:*box] ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+    free(px);
+    return YES;
+}
+
+// By its position, not by a transform: when YouTube sets the frame again, nothing of it is left over.
+static void Bring(CALayer *l, CGFloat dx, CGFloat dy) {
+    if (fabs(dx) >= 60 || fabs(dy) >= 20 || (fabs(dx) <= .3 && fabs(dy) <= .3)) return;
+    gHeadMoves++;
+    CGPoint p = l.position;
+    l.position = CGPointMake(p.x + dx, p.y + dy);
 }
 
 static void HoldHeader(void) {
-    RGGlassView *g = gHeadGlass; CALayer *x = gCross, *t = gTitle;
-    if (!g || !x || !g.layer.superlayer) return;
-    CALayer *top = x; while (top.superlayer) top = top.superlayer;
-    if (![top.delegate isKindOfClass:UIWindow.class]) return;   // the page is gone
-    CGRect box;
-    [CATransaction begin]; [CATransaction setDisableActions:YES];
-    CGRect at = [g.layer convertRect:g.layer.bounds toLayer:top];
-    if (Shows(x, &box)) Bring(x, CGRectGetMidX(at) - CGRectGetMidX([x convertRect:box toLayer:top]));
-    if (t && Inside(t, top)) {
-        if (Shows(t, &box)) Bring(t, CGRectGetMaxX(at) + 10 - CGRectGetMinX([t convertRect:box toLayer:top]));
-    } else if (CACurrentMediaTime() - gHeadLooked > .25) {   // drawn anew: look for it
-        gHeadLooked = CACurrentMediaTime();
-        dispatch_async(dispatch_get_main_queue(), ^{ TRY(LayoutHeader()); });
+    RGGlassView *g = gHeadGlass;
+    if (!g) return;
+    CALayer *top = g.layer; while (top.superlayer) top = top.superlayer;
+    if (![top.delegate isKindOfClass:UIWindow.class]) { gHeadGlass = nil; return; }   // the page is gone
+    CALayer *x = gCross, *t = gTitle;
+    if (!x || !Inside(x, top) || !t || !Inside(t, top)) {   // drawn anew: look for them again
+        if (CACurrentMediaTime() - gHeadLooked > .2) {
+            gHeadLooked = CACurrentMediaTime();
+            dispatch_async(dispatch_get_main_queue(), ^{ TRY(LayoutHeader()); });
+        }
     }
+    CGRect box, at = [g.layer convertRect:g.layer.bounds toLayer:top];
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    if (x && Inside(x, top) && LayerInk(x, &box)) {
+        CGRect r = [x convertRect:box toLayer:top];
+        Bring(x, CGRectGetMidX(at) - CGRectGetMidX(r), CGRectGetMidY(at) - CGRectGetMidY(r));
+    }
+    if (t && Inside(t, top) && LayerInk(t, &box)) Bring(t, CGRectGetMaxX(at) + 10 - CGRectGetMinX([t convertRect:box toLayer:top]), 0);
     [CATransaction commit];
 }
 
@@ -1383,7 +1412,10 @@ static void LayoutHeader(void) {
     CALayer *home = h.cross.superlayer;
     if (!home) return;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    RGGlassView *g = objc_getAssociatedObject(h.cross, &kHeadKey);
+    RGGlassView *g = gHeadGlass;   // one page at a time
+    if (g && Inside(g.layer, w.layer) && Inside(g.layer, c.view.layer)) {
+        if (g.layer.superlayer != home) { g.frame = [home convertRect:g.layer.bounds fromLayer:g.layer]; [home insertSublayer:g.layer below:h.cross]; }
+    } else g = nil;
     if (!g) {
         g = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
         g.overrideUserInterfaceStyle = RGIsDark(w) ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
@@ -1391,7 +1423,6 @@ static void LayoutHeader(void) {
         g.frame = [home convertRect:at fromLayer:w.layer];
         [g refresh]; [g setNeedsLayout]; [g layoutIfNeeded];
         [home insertSublayer:g.layer below:h.cross];
-        objc_setAssociatedObject(h.cross, &kHeadKey, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     // Room for the glass, and for the title a little further right.
     for (CALayer *k = home; k && k != w.layer && k.bounds.size.height < 60; k = k.superlayer) k.masksToBounds = NO;
@@ -2014,6 +2045,16 @@ static void CopyDiagnostics(void) {
         UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, RG.glass, RG.highlights, RG.shrink];
     if (gBraked.count) [out appendFormat:@"BRAKED: %@\n", [gBraked componentsJoinedByString:@", "]];
     for (UIWindow *w in Windows()) if (!w.hidden) CollectBars(w, out);
+    if (gHeadGlass || [NSBundle.mainBundle.bundleIdentifier hasPrefix:@"com.google"]) {
+        [out appendFormat:@"\n-- header: glass %d moves %d\n", gHeadGlass != nil, gHeadMoves];
+        for (CALayer *l in @[ gCross ?: (id)NSNull.null, gTitle ?: (id)NSNull.null ]) {
+            if (![l isKindOfClass:CALayer.class]) { [out appendString:@"gone\n"]; continue; }
+            CGRect k = CGRectZero; BOOL ok = LayerInk(l, &k);
+            [out appendFormat:@"shown %d drawn {%.1f %.1f %.1f %.1f}", ok, k.origin.x, k.origin.y, k.size.width, k.size.height];
+            int i = 0; for (CALayer *q = l; q && i < 9; q = q.superlayer, i++) [out appendFormat:@" < %@/%@ {%.1f %.1f %.1f %.1f}%@", NSStringFromClass(q.class), NSStringFromClass([q.delegate class]), q.frame.origin.x, q.frame.origin.y, q.frame.size.width, q.frame.size.height, q.masksToBounds ? @"c" : @""];
+            [out appendString:@"\n"];
+        }
+    }
     int left = 8;
     for (UIWindow *w in Windows()) if (!w.hidden) CollectPills(w, out, &left);
     UIPasteboard.generalPasteboard.string = out;
