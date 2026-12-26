@@ -1,0 +1,289 @@
+// Reglass, Phase 2: iOS 27's pop-ups (questions, "Delete?" sheets).
+//
+// iOS lays a pop-up out itself, from numbers a "visual style" gives it: those numbers are iOS 27's here,
+// so long texts, text fields and touches stay iOS's. On top of that the panel is glass, and each button
+// gets a capsule behind it, placed by where iOS put the button. If iOS doesn't follow a number, the
+// capsules still fit. iPads keep their own look.
+#import "RGShared.h"
+#import <objc/runtime.h>
+
+static char kGlassKey, kFillKey;
+static NSHashTable<UIView *> *gAlerts;
+
+// Measured on iOS 27.0.1, in points.
+static const CGFloat kWide = 320, kCorner = 34, kPad = 16, kGap = 8, kButton = 48, kText = 30;
+static const CGFloat kRow = kButton + kGap, kBelow = kPad - kGap / 2;   // a button with half the gap above and below
+
+static BOOL Phone(void) { CGSize z = UIScreen.mainScreen.bounds.size; return MIN(z.width, z.height) < 500; }
+static BOOL On(void) { return RG.enabled && RG.appOn && RG.alerts && Phone(); }
+static BOOL Named(UIView *v, NSString *n) { return [NSStringFromClass(v.class) isEqualToString:n]; }
+static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); } }
+
+@interface RGActionRow : UIView   // UIInterfaceActionRepresentationView
+- (UIView *)backgroundHighlightView;
+- (BOOL)isHighlighted;
+- (BOOL)isPressed;
+@end
+@interface RGActionView : UIView   // _UIAlertControllerActionView
+- (UIAlertAction *)action;
+@end
+
+static id Value(id o, NSString *key) { @try { return [o valueForKey:key]; } @catch (NSException *e) { return nil; } }
+
+static void Collect(UIView *v, Class c, NSString *name, int depth, NSMutableArray<UIView *> *out) {
+    for (UIView *k in v.subviews) {
+        if (c ? [k isKindOfClass:c] : Named(k, name)) [out addObject:k];
+        else if (depth > 0) Collect(k, c, name, depth - 1, out);
+    }
+}
+
+// GlassKit 27 draws an edge of its own around every blur with round corners (see RGMenus.x).
+static void NoOtherEdge(CALayer *l, int depth) {
+    for (CALayer *k in l.sublayers) {
+        if ([k.name hasPrefix:@"GK27"]) { if (k.opacity > 0) k.opacity = 0; }
+        else if (depth > 0) NoOtherEdge(k, depth - 1);
+    }
+}
+
+// ---------------------------------------------------------------- buttons ---
+
+static UIColor *Fill(BOOL pressed) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+        BOOL dark = t.userInterfaceStyle == UIUserInterfaceStyleDark;
+        return [UIColor colorWithWhite:dark ? 1 : 0 alpha:dark ? (pressed ? .26 : .13) : (pressed ? .16 : .07)];
+    }];
+}
+
+static UIColor *Red(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+        return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithRed:.965 green:.56 blue:.55 alpha:1] : [UIColor.systemRedColor resolvedColorWithTraitCollection:t];
+    }];
+}
+
+static BOOL Pressed(RGActionRow *r) {
+    return ([r respondsToSelector:@selector(isHighlighted)] && [r isHighlighted]) || ([r respondsToSelector:@selector(isPressed)] && [r isPressed]);
+}
+
+static void Press(UIView *row) {
+    UIView *f = objc_getAssociatedObject(row, &kFillKey);
+    if (!f) return;
+    BOOL down = Pressed((RGActionRow *)row);
+    if (f.tag == down) return;
+    f.tag = down;
+    [UIView animateWithDuration:down ? .08 : .3 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{ f.backgroundColor = Fill(down); } completion:nil];
+}
+
+static void DressRow(UIView *row, UIView *group) {
+    CGSize z = row.bounds.size;
+    if (z.width < 40 || z.height < 24) return;
+    CGRect r = [row convertRect:row.bounds toView:group];
+    CGFloat width = group.bounds.size.width;
+    // Full rows, or two side by side: the outer sides keep away from the panel's edge, the inner ones share the gap.
+    CGFloat left = CGRectGetMinX(r) < 8 ? kPad - MAX(0, CGRectGetMinX(r)) : kGap / 2, right = CGRectGetMaxX(r) > width - 8 ? kPad - MAX(0, width - CGRectGetMaxX(r)) : kGap / 2;
+    CGFloat up = z.height >= kButton + 4 && z.height < kRow + 6 ? (z.height - kButton) / 2 : z.height < kButton + 4 ? 2 : kGap / 2;
+    CGRect at = CGRectMake(left, up, z.width - left - right, z.height - 2 * up);
+    if (at.size.width < 30) return;
+    UIView *f = objc_getAssociatedObject(row, &kFillKey);
+    if (!f) {
+        f = [UIView new];
+        f.userInteractionEnabled = NO;
+        f.isAccessibilityElement = NO;
+        f.backgroundColor = Fill(NO);
+        f.layer.cornerCurve = kCACornerCurveContinuous;
+        objc_setAssociatedObject(row, &kFillKey, f, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (f.superview != row) [row insertSubview:f atIndex:0]; else if (row.subviews.firstObject != f) [row sendSubviewToBack:f];
+    if (!CGRectEqualToRect(f.frame, at)) f.frame = at;
+    CGFloat round = MIN(at.size.height / 2, kButton / 2);
+    if (f.layer.cornerRadius != round) f.layer.cornerRadius = round;
+    // iOS's own way of showing a finger, and the plate under Cancel: square, over the whole row.
+    if ([row respondsToSelector:@selector(backgroundHighlightView)]) {
+        UIView *b = [(RGActionRow *)row backgroundHighlightView];
+        if (b && b != row && !b.hidden) b.hidden = YES;
+    }
+    NSMutableArray *views = [NSMutableArray new];
+    Collect(row, nil, @"_UIAlertControllerActionView", 3, views);
+    UIView *v = views.firstObject;
+    if (!v) return;
+    UILabel *l = Value(v, @"_label");
+    CGFloat dx = (left - right) / 2, scale = 1;
+    if ([l isKindOfClass:UILabel.class]) {
+        CGFloat words = MIN(l.bounds.size.width, ceil(l.intrinsicContentSize.width)), room = at.size.width - 24;
+        if (words > room && room > 20) scale = MAX(.6, room / words);
+        UIAlertAction *a = [v respondsToSelector:@selector(action)] ? [(RGActionView *)v action] : nil;
+        // Greyed out buttons, and those an app gave a colour of its own, keep it.
+        if (a.enabled && !Value(a, @"_titleTextColor")) {
+            UIColor *c = a.style == UIAlertActionStyleDestructive ? Red() : UIColor.labelColor;
+            if (![[l.textColor resolvedColorWithTraitCollection:l.traitCollection] isEqual:[c resolvedColorWithTraitCollection:l.traitCollection]]) l.textColor = c;
+        }
+    }
+    CGAffineTransform t = CGAffineTransformMake(scale, 0, 0, scale, dx, 0);
+    if (fabs(v.transform.a - t.a) > .005 || fabs(v.transform.tx - t.tx) > .25) v.transform = t;
+}
+
+// ----------------------------------------------------------------- panel ---
+
+static void DressAlert(UIView *alert) {
+    if (!On() || !alert.window) return;
+    NSMutableArray<UIView *> *groups = [NSMutableArray new];
+    Collect(alert, nil, @"_UIAlertControllerInterfaceActionGroupView", 3, groups);
+    UIView *panel = groups.firstObject.superview;
+    NSMutableArray<UIView *> *backs = [NSMutableArray new];
+    CGRect all = CGRectNull;
+    for (UIView *g in groups) {
+        if (g.superview != panel) return;   // built differently: iOS's own look
+        UIView *back = nil;
+        for (UIView *k in g.subviews) if ([NSStringFromClass(k.class) containsString:@"KnockoutBackdrop"]) back = k;
+        if (!back) return;
+        [backs addObject:back];
+        if (!g.hidden && g.bounds.size.height > 1) all = CGRectUnion(all, g.frame);
+    }
+    if (!panel || CGRectIsNull(all) || all.size.width < 120 || all.size.height < 30) return;
+    [UIView performWithoutAnimation:^{
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        for (UIView *b in backs) if (!b.hidden) b.hidden = YES;
+        RGGlassView *glass = objc_getAssociatedObject(alert, &kGlassKey);
+        if (!glass) {
+            glass = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+            glass.corner = kCorner;
+            objc_setAssociatedObject(alert, &kGlassKey, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (glass.superview != panel) [panel insertSubview:glass atIndex:0]; else if (panel.subviews.firstObject != glass) [panel sendSubviewToBack:glass];
+        NSMutableArray<UIView *> *rows = [NSMutableArray new];
+        Class row = NSClassFromString(@"UIInterfaceActionRepresentationView");
+        for (UIView *g in groups) {
+            NSUInteger from = rows.count;
+            Collect(g, row, nil, 8, rows);
+            for (NSUInteger i = from; i < rows.count; i++) DressRow(rows[i], g);
+            NSMutableArray<UIView *> *lines = [NSMutableArray new];
+            Collect(g, nil, @"_UIInterfaceActionVibrantSeparatorView", 8, lines);
+            for (UIView *l in lines) if (l.alpha > 0) l.alpha = 0;
+        }
+        CGRect f = all;
+        if (rows.count) f.size.height += kBelow;   // the space under the last button
+        if (!CGRectEqualToRect(glass.frame, f)) { glass.frame = f; [glass layoutIfNeeded]; }
+        for (NSString *k in @[ @"_titleLabel", @"_messageLabel", @"_detailMessageLabel" ]) {
+            UILabel *l = Value(alert, k);
+            if ([l isKindOfClass:UILabel.class] && l.textAlignment == NSTextAlignmentCenter) l.textAlignment = NSTextAlignmentNatural;
+        }
+        NoOtherEdge(alert.layer, 7);
+        [CATransaction commit];
+    }];
+}
+
+static void Watch(void) {   // before each frame while a pop-up is there: iOS colours the buttons anew when touched
+    CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000006, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
+        if (!gAlerts.count) return;
+        for (UIView *v in gAlerts.allObjects) if (v.window) Safe(^{ DressAlert(v); });
+    });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
+    CFRelease(o);
+}
+
+%group Panel
+%hook _UIAlertControllerPhoneTVMacView
+- (void)layoutSubviews {
+    %orig;
+    UIView *me = (UIView *)self;
+    if (!gAlerts) gAlerts = [NSHashTable weakObjectsHashTable];
+    [gAlerts addObject:me];
+    Safe(^{ DressAlert(me); });
+}
+%end
+%hook _UIInterfaceActionCustomViewRepresentationView
+- (void)setHighlighted:(BOOL)h {
+    %orig;
+    UIView *me = (UIView *)self;
+    Safe(^{ Press(me); });
+}
+%end
+%end
+
+// --------------------------------------------------------------- numbers ---
+
+static CGFloat Wide(void) { CGSize z = UIScreen.mainScreen.bounds.size; return MIN(kWide, MIN(z.width, z.height) - 32); }
+static UIFont *Scaled(CGFloat size, UIFontWeight w, UIFontTextStyle s) { return [[UIFontMetrics metricsForTextStyle:s] scaledFontForFont:[UIFont systemFontOfSize:size weight:w]]; }
+static UIFont *Button(void) { return Scaled(17, UIFontWeightSemibold, UIFontTextStyleBody); }
+
+%group AlertNumbers
+%hook UIAlertControllerVisualStyleAlert
+- (double)maximumWidth { return On() ? Wide() : %orig; }
+- (double)marginAboveTitleLabelFirstBaseline { return On() ? 37.5 : %orig; }
+- (double)marginAboveMessageLabelFirstBaseline { return On() ? 26.5 : %orig; }
+- (double)marginBelowLastLabelLastBaseline { return On() ? 23.5 - kGap / 2 : %orig; }
+- (id)messageLabelFont { return On() ? Scaled(15, UIFontWeightRegular, UIFontTextStyleSubheadline) : %orig; }
+- (id)messageLabelColor { return On() ? UIColor.secondaryLabelColor : %orig; }
+%end
+%end
+
+%group SheetNumbers
+%hook UIAlertControllerVisualStyleActionSheet
+- (UIEdgeInsets)contentInsetsForContainerView:(UIView *)v {
+    UIEdgeInsets i = %orig;
+    if (!On()) return i;
+    CGFloat w = v.bounds.size.width;
+    if (w > Wide() && w < 500) i.left = i.right = MAX(i.left, (w - Wide()) / 2);
+    i.bottom += kBelow;   // the panel goes on under the last button
+    return i;
+}
+- (double)_spacingBetweenDismissButtonAndContent { return On() ? 0 : %orig; }
+- (double)marginAboveTitleLabelFirstBaseline { return On() ? 37.5 : %orig; }
+- (double)marginAboveMessageLabelFirstBaseline { return On() ? 26.5 : %orig; }
+- (double)marginBelowLastLabelLastBaseline { return On() ? 23.5 - kGap / 2 : %orig; }
+- (id)titleLabelFont { return On() ? Scaled(17, UIFontWeightSemibold, UIFontTextStyleHeadline) : %orig; }
+- (id)messageLabelFont { return On() ? Scaled(15, UIFontWeightRegular, UIFontTextStyleSubheadline) : %orig; }
+- (id)titleLabelColor { return On() ? UIColor.labelColor : %orig; }
+- (id)messageLabelColor { return On() ? UIColor.secondaryLabelColor : %orig; }
+- (id)vibrancyEffectForTitleAndMessageLabel { return On() ? nil : %orig; }
+%end
+%end
+
+%group Insets
+%hook UIAlertControllerVisualStyle
+- (double)_labelHorizontalInsets {
+    static Class alert, sheet;
+    if (!alert) { alert = NSClassFromString(@"UIAlertControllerVisualStyleAlert"); sheet = NSClassFromString(@"UIAlertControllerVisualStyleActionSheet"); }
+    return On() && ([(NSObject *)self isMemberOfClass:alert] || [(NSObject *)self isMemberOfClass:sheet]) ? kText : %orig;
+}
+%end
+%end
+
+%group AlertButtons
+%hook UIInterfaceActionConcreteVisualStyle_iOSAlert
+- (CGSize)minimumActionContentSize { CGSize z = %orig; if (On()) z.height = MAX(z.height, kRow); return z; }
+- (id)_regularActionFont { return On() ? Button() : %orig; }
+- (id)_preferredActionFont { return On() ? Button() : %orig; }
+%end
+%end
+
+%group SheetButtons
+%hook UIInterfaceActionConcreteVisualStyle_iOSSheet
+- (id)_regularActionFont { return On() ? Button() : %orig; }
+- (id)_preferredActionFont { return On() ? Button() : %orig; }
+%end
+%end
+
+// Only what a class has itself: hooking something it inherits would change the other styles too.
+static BOOL Owns(NSString *name, NSArray<NSString *> *wanted) {
+    Class c = NSClassFromString(name);
+    if (!c) return NO;
+    unsigned n = 0; Method *m = class_copyMethodList(c, &n);
+    NSMutableSet *has = [NSMutableSet new];
+    for (unsigned i = 0; i < n; i++) [has addObject:NSStringFromSelector(method_getName(m[i]))];
+    free(m);
+    for (NSString *w in wanted) if (![has containsObject:w]) return NO;
+    return YES;
+}
+
+// Called while the app is loading: nothing here may ask UIKit anything.
+void RGStartAlerts(void) {
+    if (!Owns(@"_UIAlertControllerPhoneTVMacView", @[]) || !Owns(@"_UIInterfaceActionCustomViewRepresentationView", @[ @"setHighlighted:" ])) return;
+    %init(Panel);
+    Watch();
+    NSArray *margins = @[ @"marginAboveTitleLabelFirstBaseline", @"marginAboveMessageLabelFirstBaseline", @"marginBelowLastLabelLastBaseline", @"messageLabelFont", @"messageLabelColor" ];
+    if (Owns(@"UIAlertControllerVisualStyleAlert", [margins arrayByAddingObject:@"maximumWidth"])) %init(AlertNumbers);
+    if (Owns(@"UIAlertControllerVisualStyleActionSheet", [margins arrayByAddingObjectsFromArray:@[ @"contentInsetsForContainerView:", @"_spacingBetweenDismissButtonAndContent", @"titleLabelFont", @"titleLabelColor", @"vibrancyEffectForTitleAndMessageLabel" ]])) %init(SheetNumbers);
+    if (Owns(@"UIAlertControllerVisualStyle", @[ @"_labelHorizontalInsets" ])) %init(Insets);
+    if (Owns(@"UIInterfaceActionConcreteVisualStyle_iOSAlert", @[ @"minimumActionContentSize", @"_regularActionFont", @"_preferredActionFont" ])) %init(AlertButtons);
+    if (Owns(@"UIInterfaceActionConcreteVisualStyle_iOSSheet", @[ @"_regularActionFont", @"_preferredActionFont" ])) %init(SheetButtons);
+}

@@ -7,7 +7,7 @@
 #define kRGState   "com.stefanncm.reglass.state"
 
 typedef struct {
-    BOOL  enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, diagnostics;
+    BOOL  enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, diagnostics;
     float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
     float highlights;   // 0 - 1; 0.7 is what iOS 27 shows
     int   retry;        // goes up when "Try paused apps again" is tapped
@@ -34,6 +34,9 @@ void RGRefreshControls(UIView *v);   // after a settings change
 // RGMenus.x
 void RGStartMenus(void);
 NSString *RGMenuRowNote(void);   // for the diagnostics
+
+// RGAlerts.x
+void RGStartAlerts(void);
 
 // RGGlass.m
 BOOL RGIsDark(UIView *v);
