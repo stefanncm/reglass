@@ -39,12 +39,10 @@ static uint64_t PackGlobal(NSDictionary *p) {
     return s;
 }
 
-static BOOL ShrinkDefault(NSString *bundleID) { return [bundleID isEqualToString:@"com.apple.Music"]; }
-
 static uint64_t PackApp(NSDictionary *p, NSString *bundleID) {
     uint64_t s = VALID;
     if (B(p, [@"on." stringByAppendingString:bundleID], YES)) s |= 1;
-    if (B(p, [@"shrink." stringByAppendingString:bundleID], ShrinkDefault(bundleID))) s |= 2;
+    if (B(p, [@"shrink." stringByAppendingString:bundleID], NO)) s |= 2;
     return s;
 }
 

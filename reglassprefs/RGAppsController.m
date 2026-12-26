@@ -44,7 +44,7 @@ static PSSpecifier *Group(NSString *title, NSString *footer) {
         Group(nil, @"Turn this off if the app looks wrong or misbehaves. Close and reopen the app after a change."),
         Switch(self, @"Use Reglass", [@"on." stringByAppendingString:app], YES),
         Group(nil, @"The tab bar becomes one round button while you scroll down, and comes back when you scroll up or tap it."),
-        Switch(self, @"Shrink Tab Bar on Scroll", [@"shrink." stringByAppendingString:app], [app isEqualToString:@"com.apple.Music"]),
+        Switch(self, @"Shrink Tab Bar on Scroll", [@"shrink." stringByAppendingString:app], NO),
     ] mutableCopy];
 }
 @end

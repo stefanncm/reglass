@@ -100,10 +100,11 @@ static UIView *Ancestor(UIView *v, Class c, int depth) {
 }
 
 // A bar with a colour or picture of the app's own (say, a green title bar) keeps its look.
+static BOOL gWeather;
 static BOOL HasOwnColour(UIBarAppearance *a, UIColor *barTint, UIView *bar) {
     if (a.backgroundImage) return YES;
     UIColor *c = a.backgroundColor ?: barTint;
-    if (!c) return NO;
+    if (!c || gWeather) return NO;   // Weather colours its bar like the sky behind it
     CGFloat h, s = 0, b = 0, al = 1;
     if (![[c resolvedColorWithTraitCollection:bar.traitCollection] getHue:&h saturation:&s brightness:&b alpha:&al]) return NO;
     return al > .3 && ((s > .25 && b > .2) || (RGIsDark(bar) ? b > .5 : b < .5));   // colourful, or light in dark mode, or dark in light mode
@@ -1464,6 +1465,9 @@ static CGRect LooseGlyphs(UIView *v, BOOL *text) {
 
 static CGPoint LooseAt(UIView *v) { return [v convertPoint:CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds)) toView:nil]; }
 
+// iOS allows nothing directly inside an effect view, only in its content.
+static UIView *Host(UIView *v) { return [v isKindOfClass:UIVisualEffectView.class] ? ((UIVisualEffectView *)v).contentView : v; }
+
 static void LayoutLoose(UIWindow *w) {
     // Of all small blurred pills only those in the top right corner, on one line with a word
     // (Select, Cancel): the "..." on the cards of the Months and Days pages stay as they are.
@@ -1502,7 +1506,7 @@ static void LayoutLoose(UIWindow *w) {
         if (!pool.count) [pool addObject:[[RGGlassView alloc] initWithStyle:RGStyleGlass]];
         RGGlassView *glass = pool[0];
         glass.layer.zPosition = -1;
-        if (glass.superview != v) [v insertSubview:glass atIndex:0];
+        if (glass.superview != Host(v)) [Host(v) insertSubview:glass atIndex:0];
         for (UIView *k = v; k && k != w && k.bounds.size.height < 60; k = k.superview) if (k.clipsToBounds) k.clipsToBounds = NO;
         CGRect to = CGRectMake(CGRectGetMidX(g) - wide / 2, CGRectGetMidY(v.bounds) - kGlassButton / 2, wide, kGlassButton);
         [UIView performWithoutAnimation:^{ Place(glass, to); [glass layoutIfNeeded]; }];
@@ -1545,6 +1549,63 @@ static void WatchLoose(void) {
     });
     CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
     CFRelease(o);
+}
+
+// ------------------------------------------------- buttons on a map ---
+
+// Find My and Maps: the squares over the right edge of the map. On iOS 27 a pair is one standing
+// capsule without a line in it, a single one is a circle, and their symbols are white (or black).
+static BOOL gMap;
+static char kMapKey;
+
+static void MapInk(UIView *v) {
+    if ([v isKindOfClass:RGGlassView.class]) return;
+    UITraitCollection *t = v.traitCollection;
+    CGSize z = v.bounds.size;
+    if (MIN(z.width, z.height) <= 1.5 && MAX(z.width, z.height) > 20) { if (v.alpha > 0) v.alpha = 0; return; }   // the line between two
+    if ([v isKindOfClass:UILabel.class]) { UILabel *l = (UILabel *)v; if (!Grey(l.textColor, t)) l.textColor = UIColor.labelColor; }
+    else if (!Grey(v.tintColor, t)) v.tintColor = UIColor.labelColor;
+    if ([v isKindOfClass:UIButton.class]) { UIButton *b = (UIButton *)v; UIColor *c = [b titleColorForState:UIControlStateNormal]; if (c && b.currentTitle.length && !Grey(c, t)) [b setTitleColor:UIColor.labelColor forState:UIControlStateNormal]; }
+    for (UIView *k in v.subviews) MapInk(k);
+}
+
+static void MapPill(UIVisualEffectView *e) {
+    UIWindow *w = e.window;
+    CGSize z = e.bounds.size;
+    if (!w || !RG.enabled || !RG.appOn || !RG.navBars || z.width < 36 || z.width > 54 || z.height < 36 || z.height > 110) return;
+    CGPoint c = [e convertPoint:CGPointMake(z.width / 2, z.height / 2) toView:nil];
+    if (c.x < w.bounds.size.width * .75 || c.x > w.bounds.size.width) return;
+    if (Ancestor(e, UINavigationBar.class, 14) || Ancestor(e, UIToolbar.class, 14) || Ancestor(e, UITabBar.class, 14) || Ancestor(e, UIScrollView.class, 14)) return;
+    UIView *v = e, *old = objc_getAssociatedObject(e, &kMapKey);   // all the buttons that stand together
+    while (v.superview && fabs(v.superview.bounds.size.width - z.width) < 3 && v.superview.bounds.size.height >= v.bounds.size.height - 1 && v.superview.bounds.size.height <= 110) v = v.superview;
+    if (!old && !Blurs(e)) return;
+    if (old && old != v) for (RGGlassView *g in GlassPool(old)) g.hidden = YES;
+    NSMutableArray<UIView *> *look = [NSMutableArray new];
+    if (!PillLook(v, look)) return;
+    gPills = YES;
+    objc_setAssociatedObject(v, &kPillKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (old != v) objc_setAssociatedObject(e, &kMapKey, v, OBJC_ASSOCIATION_ASSIGN);
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    for (UIView *k in look) {
+        if ([k isKindOfClass:UIVisualEffectView.class]) StopBlur((UIVisualEffectView *)k);
+        if (k.backgroundColor) k.backgroundColor = UIColor.clearColor;
+        k.layer.borderWidth = 0;
+    }
+    for (UIView *k = e; k; k = k.superview) {
+        CGFloat r = MIN(k.bounds.size.width, k.bounds.size.height) / 2;
+        if (k.layer.cornerRadius > 0 && !Same(k.layer.cornerRadius, r)) k.layer.cornerRadius = r;
+        k.layer.shadowOpacity = 0;
+        if (k == v) break;
+    }
+    MapInk(v);
+    NSMutableArray<RGGlassView *> *pool = GlassPool(v);
+    if (!pool.count) [pool addObject:[[RGGlassView alloc] initWithStyle:RGStyleGlass]];
+    RGGlassView *g = pool[0];
+    g.hidden = NO;
+    g.layer.zPosition = -1;
+    if (g.superview != Host(v)) [Host(v) insertSubview:g atIndex:0];
+    [UIView performWithoutAnimation:^{ Place(g, v.bounds); [g layoutIfNeeded]; }];
+    [CATransaction commit];
 }
 
 static UIView *AControl(UIView *v, int depth) {
@@ -1615,8 +1676,8 @@ static UIView *AControl(UIView *v, int depth) {
 %end
 %hook UIVisualEffectView
 - (void)setEffect:(UIVisualEffect *)e { %orig(e && InPill(self) ? nil : e); }
-- (void)didMoveToWindow { %orig; if (gPhotos) TRY(LoosePill(self)); if (gPills && Blurs(self) && InPill(self)) StopBlur(self); }
-- (void)layoutSubviews { %orig; if (gPhotos) TRY(LoosePill(self)); if (gPills && Blurs(self) && InPill(self)) StopBlur(self); }
+- (void)didMoveToWindow { %orig; if (gPhotos) TRY(LoosePill(self)); if (gMap) Work(self, ^{ MapPill(self); }); if (gPills && Blurs(self) && InPill(self)) StopBlur(self); }
+- (void)layoutSubviews { %orig; if (gPhotos) TRY(LoosePill(self)); if (gMap) Work(self, ^{ MapPill(self); }); if (gPills && Blurs(self) && InPill(self)) StopBlur(self); }
 %end
 %hook _UITAMICAdaptorView
 - (void)layoutSubviews {
@@ -2019,7 +2080,7 @@ static void CollectBars(UIView *v, NSMutableString *out) {
 static void CollectPills(UIView *v, NSMutableString *out, int *left) {
     if (v.hidden || *left < 1) return;
     CGRect r = [v convertRect:v.bounds toView:nil];
-    if ([v isKindOfClass:UIVisualEffectView.class] && r.size.height > 18 && r.size.height < 50 && r.size.width < 200 && r.origin.y > 0 && CGRectGetMaxY(r) < 170) {
+    if ([v isKindOfClass:UIVisualEffectView.class] && r.size.height > 18 && r.size.height < 115 && r.size.width < 200 && r.origin.y > 0 && CGRectGetMaxY(r) < 260) {
         (*left)--;
         [out appendFormat:@"\n-- pill at {%.0f %.0f %.0f %.0f} blur %d/%d taken %d in", r.origin.x, r.origin.y, r.size.width, r.size.height, ((UIVisualEffectView *)v).effect != nil, (int)BackEffects((UIVisualEffectView *)v).count, InPill(v)];
         UIView *k = v.superview, *root = v;
@@ -2113,6 +2174,8 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.navBars && NSClassFromString(@"_UINavigationBarContentView") && NSClassFromString(@"_UIBarBackground")) %init(NavBars);
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.MobileSMS"] && NSClassFromString(@"CKNavigationBarCanvasView")) %init(ChatBar);
         if (RG.toolbars) %init(Toolbars);
+        gWeather = [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.weather"];
+        gMap = RG.navBars && [@[ @"com.apple.findmy", @"com.apple.Maps" ] containsObject:NSBundle.mainBundle.bundleIdentifier];
         gPhotos = RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"];
         if (gPhotos) { %init(PhotosPills); WatchLoose(); }
         if (RG.navBars && Has(@"UIVisualEffectView", @"setBackgroundEffects:")) %init(BackEffectsGroup);

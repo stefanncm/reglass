@@ -166,10 +166,12 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
         _edge.backgroundColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.1].CGColor;
     } else {
         _backdrop.layer.cornerRadius = MIN(b.size.width, b.size.height) / 2;
-        UIImage *img = b.size.width > 1 ? EdgeImage(b.size.height, dark) : nil;
+        BOOL tall = b.size.height > b.size.width + 1;   // the map buttons: a capsule standing up
+        UIImage *img = b.size.width > 1 ? EdgeImage(tall ? b.size.width : b.size.height, dark) : nil;
         _edge.contents = (__bridge id)img.CGImage;
         _edge.contentsScale = img ? img.scale : 1;
         _edge.contentsCenter = img ? CGRectMake((img.size.width * img.scale / 2 - .5) / (img.size.width * img.scale), 0, 1 / (img.size.width * img.scale), 1) : CGRectMake(0, 0, 1, 1);
+        if (img && tall) _edge.contentsCenter = CGRectMake(0, (img.size.height * img.scale / 2 - .5) / (img.size.height * img.scale), 1, 1 / (img.size.height * img.scale));
         _edge.frame = CGRectInset(b, -kPad, -kPad);
         self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:b cornerRadius:MIN(b.size.width, b.size.height) / 2].CGPath;
     }
