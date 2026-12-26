@@ -8,7 +8,7 @@
 #import <notify.h>
 #import <sys/utsname.h>
 
-static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey, kWantKey, kPaintKey;
+static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey, kWantKey, kPaintKey, kDullKey, kLooseKey;
 
 #define TRY(code) @try { code; } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
 
@@ -267,6 +267,7 @@ static void ResetTabBar(UITabBar *b, RGTabState *s) {
     for (UIView *v in b.subviews) if (IsClass(v, @"UITabBarButton")) {
         v.alpha = 1; v.transform = CGAffineTransformIdentity; FindLabel(v).alpha = 1;
         objc_setAssociatedObject(v, &kWantKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(v, &kDullKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [b setNeedsLayout];   // iOS's own places again
 }
@@ -370,7 +371,9 @@ static void LayoutTabBar(UITabBar *b) {
         if (!Same(v.alpha * 100, al * 100)) v.alpha = al;
         UILabel *l = FindLabel(v);
         if (!Same(l.alpha * 100, ll * 100)) l.alpha = ll;
-        if (sel >= 0 && i != sel) WhiteTab(v, b.traitCollection, NO);
+        BOOL dull = sel >= 0 && i != sel;
+        objc_setAssociatedObject(v, &kDullKey, dull ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (dull) WhiteTab(v, b.traitCollection, NO);
     }
 
     // The bubble glides to the tab that was picked.
@@ -388,6 +391,14 @@ static void LayoutTabBar(UITabBar *b) {
     }
     Place(s.expand, r);
     Hide(s.expand, !s.mini);
+}
+
+static UIColor *NotGrey(UIView *v, UIColor *c) {
+    if (!c) return c;
+    UIView *b = v.superview;
+    for (int i = 0; b && i < 4 && !IsClass(b, @"UITabBarButton"); i++) b = b.superview;
+    if (!b || !objc_getAssociatedObject(b, &kDullKey) || !Grey(c, v.traitCollection)) return c;
+    return UIColor.labelColor;
 }
 
 %group TabBars
@@ -416,6 +427,14 @@ static void LayoutTabBar(UITabBar *b) {
     if (other && TabState(self, NO).on) { SetMini(self, NO); [self setNeedsLayout]; }
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)old { %orig; [self setNeedsLayout]; }
+%end
+// iOS colours the tabs again after the bar was laid out; a grey for a tab that isn't picked turns
+// into white (or black) right there.
+%hook UITabBarButtonLabel
+- (void)setTextColor:(UIColor *)c { %orig(NotGrey((UIView *)self, c)); }
+%end
+%hook UITabBarSwappableImageView
+- (void)setTintColor:(UIColor *)c { %orig(NotGrey((UIView *)self, c)); }
 %end
 // Apps that place the tabs once more, later, would pull them off the glass.
 %hook UITabBarButton
@@ -1226,6 +1245,101 @@ static void LayoutBackButton(UIView *content) {
     ShiftTitle(content, bar);
 }
 
+// ------------------------------------------------ Select and "..." in Photos ---
+
+// In the Library these two float over the pictures, in no bar at all. They get the size and the
+// places they have in an album. What is inside them moves, not they themselves: Photos places them.
+static BOOL gPhotos;
+static NSHashTable<UIView *> *gLoose;
+static int gLooseBusy;
+
+static CGRect LooseGlass(UIView *v) {   // where its glass is seen, in the pill
+    RGGlassView *g = [objc_getAssociatedObject(v, &kGlassKey) firstObject];
+    return g && !g.hidden ? CGRectOffset(g.frame, v.layer.sublayerTransform.m41, 0) : CGRectNull;
+}
+
+static void LayoutLoose(UIWindow *w) {
+    NSMutableArray<UIView *> *all = [NSMutableArray new];
+    for (UIView *v in gLoose) if (v.window == w && !v.hidden && v.alpha > .01) [all addObject:v];
+    [all sortUsingComparator:^NSComparisonResult(UIView *x, UIView *y) {
+        return [@([y.superview convertPoint:y.center toView:nil].x) compare:@([x.superview convertPoint:x.center toView:nil].x)]; }];
+    CGFloat edge = w.bounds.size.width - kBarMargin;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    for (UIView *v in all) {
+        v.layer.sublayerTransform = CATransform3DIdentity;
+        BOOL text = NO;
+        CGRect g = Glyphs(v, v, &text);
+        if (CGRectIsNull(g)) continue;
+        CGFloat wide = text ? g.size.width + 2 * kTextPad : kGlassButton, x = edge - wide / 2;
+        CGFloat dx = x - [v convertPoint:CGPointMake(CGRectGetMidX(g), 0) toView:nil].x;
+        if (fabs(dx) > 70) continue;
+        NSMutableArray<RGGlassView *> *pool = GlassPool(v);
+        if (!pool.count) [pool addObject:[[RGGlassView alloc] initWithStyle:RGStyleGlass]];
+        RGGlassView *glass = pool[0];
+        glass.layer.zPosition = -1;
+        if (glass.superview != v) [v insertSubview:glass atIndex:0];
+        if (v.clipsToBounds) v.clipsToBounds = NO;
+        CGRect to = CGRectMake(CGRectGetMidX(g) - wide / 2, CGRectGetMidY(v.bounds) - kGlassButton / 2, wide, kGlassButton);
+        [UIView performWithoutAnimation:^{ Place(glass, to); [glass layoutIfNeeded]; }];
+        v.layer.sublayerTransform = CATransform3DMakeTranslation(dx, 0, 0);
+        edge = x - wide / 2 - 10;
+    }
+    [CATransaction commit];
+}
+
+static void LoosePill(UIVisualEffectView *e) {
+    UIWindow *w = e.window;
+    CGSize z = e.bounds.size;
+    if (!w || gLooseBusy || !RG.enabled || !RG.appOn || !RG.navBars || z.height < 22 || z.height > 36 || z.width < 22 || z.width > 150) return;
+    UIView *v = e;   // the whole pill: as far up as it stays the same size
+    while (v.superview && fabs(v.superview.bounds.size.height - z.height) < 4 && fabs(v.superview.bounds.size.width - z.width) < 4) v = v.superview;
+    if (![gLoose containsObject:v]) {
+        if (!e.effect || Ancestor(v, UINavigationBar.class, 14) || Ancestor(v, UIToolbar.class, 14) || Ancestor(v, UITabBar.class, 14) || Ancestor(v, UIScrollView.class, 14)) return;
+        CGPoint c = [v convertPoint:CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds)) toView:nil];
+        if (c.x < w.bounds.size.width / 2 || c.y < 30 || c.y > 150 || !TakePill(v)) return;
+        if (!gLoose) gLoose = [NSHashTable weakObjectsHashTable];
+        [gLoose addObject:v];
+        objc_setAssociatedObject(v, &kLooseKey, @1, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        // The views around it may end where the small pill ended; touches on the glass must get through them.
+        int up = 0;
+        for (UIView *k = v.superview; k && k != w && up < 8 && (k.bounds.size.height < 120 || k.bounds.size.width < w.bounds.size.width - 1); k = k.superview, up++)
+            if (!objc_getAssociatedObject(k, &kLooseKey)) objc_setAssociatedObject(k, &kLooseKey, @2, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else TakePill(v);
+    gLooseBusy++;
+    Work(v, ^{ LayoutLoose(w); });
+    gLooseBusy--;
+}
+
+static UIView *AControl(UIView *v, int depth) {
+    if ([v isKindOfClass:UIControl.class] && v.userInteractionEnabled && !v.hidden) return v;
+    if (depth > 0) for (UIView *k in v.subviews) { UIView *c = AControl(k, depth - 1); if (c) return c; }
+    return nil;
+}
+
+%group PhotosPills
+%hook UIView
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
+    if (!gLoose.count) return %orig;
+    int kind = [objc_getAssociatedObject(self, &kLooseKey) intValue];
+    if (!kind) return %orig;
+    if (kind == 2) {
+        if (!self.hidden && self.alpha > .01 && self.userInteractionEnabled) for (UIView *v in gLoose) {
+            if (v.hidden || v.alpha < .01 || ![v isDescendantOfView:self]) continue;
+            CGPoint q = [self convertPoint:p toView:v];
+            if (CGRectContainsPoint(LooseGlass(v), q)) { UIView *hit = [v hitTest:q withEvent:e]; if (hit) return hit; }
+        }
+        return %orig;
+    }
+    CGRect r = LooseGlass(self);
+    if (CGRectIsNull(r) || self.hidden || self.alpha < .01 || !self.userInteractionEnabled) return %orig;
+    if (!CGRectContainsPoint(r, p)) return nil;
+    CGPoint mid = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+    UIView *hit = %orig(mid, e);
+    return [hit isKindOfClass:UIControl.class] ? hit : AControl(self, 5) ?: hit;
+}
+%end
+%end
+
 %group BarButtons
 %hook UIBarButtonItem
 - (UIImage *)image { UIImage *i = %orig; return i ? PlainSymbol(i) : i; }
@@ -1258,8 +1372,8 @@ static void LayoutBackButton(UIView *content) {
 %end
 %hook UIVisualEffectView
 - (void)setEffect:(UIVisualEffect *)e { %orig(e && InPill(self) ? nil : e); }
-- (void)didMoveToWindow { %orig; if (self.effect && InPill(self)) self.effect = nil; }
-- (void)layoutSubviews { %orig; if (self.effect && InPill(self)) self.effect = nil; }
+- (void)didMoveToWindow { %orig; if (gPhotos) TRY(LoosePill(self)); if (self.effect && InPill(self)) self.effect = nil; }
+- (void)layoutSubviews { %orig; if (gPhotos) TRY(LoosePill(self)); if (self.effect && InPill(self)) self.effect = nil; }
 %end
 %hook _UITAMICAdaptorView
 - (void)layoutSubviews {
@@ -1728,6 +1842,8 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.navBars && NSClassFromString(@"_UINavigationBarContentView") && NSClassFromString(@"_UIBarBackground")) %init(NavBars);
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.MobileSMS"] && NSClassFromString(@"CKNavigationBarCanvasView")) %init(ChatBar);
         if (RG.toolbars) %init(Toolbars);
+        gPhotos = RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"];
+        if (gPhotos) %init(PhotosPills);
         if (RG.searchBars) %init(SearchFields);
         if (RG.searchBars && NSClassFromString(@"_UISearchBarSearchContainerView")) %init(SearchRow);
         if (RG.lists) {
