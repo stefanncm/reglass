@@ -1589,15 +1589,20 @@ static void MapPill(UIVisualEffectView *e) {
     CGPoint c = [e convertPoint:CGPointMake(z.width / 2, z.height / 2) toView:nil];
     if (c.x < w.bounds.size.width * .75 || c.x > w.bounds.size.width) return;
     if (Ancestor(e, UINavigationBar.class, 14) || Ancestor(e, UIToolbar.class, 14) || Ancestor(e, UITabBar.class, 14) || Ancestor(e, UIScrollView.class, 14)) return;
-    UIView *v = e, *old = objc_getAssociatedObject(e, &kMapKey);   // all the buttons that stand together
+    UIView *v = e, *old = [(NSHashTable *)objc_getAssociatedObject(e, &kMapKey) anyObject];   // all the buttons that stand together
     while (v.superview && fabs(v.superview.bounds.size.width - z.width) < 3 && v.superview.bounds.size.height >= v.bounds.size.height - 1 && v.superview.bounds.size.height <= 110) v = v.superview;
-    if (!old && !Blurs(e)) return;
+    // 3D shows up later, in the same column: by then its blur was already refused as part of the pair's
+    // glass, so being in there counts as well.
+    if (!old && !Blurs(e) && !InPill(e)) return;
     if (old && old != v) for (RGGlassView *g in GlassPool(old)) g.hidden = YES;
     NSMutableArray<UIView *> *look = [NSMutableArray new];
     if (!PillLook(v, look)) return;
     gPills = YES;
     objc_setAssociatedObject(v, &kPillKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (old != v) objc_setAssociatedObject(e, &kMapKey, v, OBJC_ASSOCIATION_ASSIGN);
+    if (old != v) {   // remembered without holding on to it
+        NSHashTable *box = [NSHashTable weakObjectsHashTable]; [box addObject:v];
+        objc_setAssociatedObject(e, &kMapKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     for (UIView *k in look) {
         if ([k isKindOfClass:UIVisualEffectView.class]) StopBlur((UIVisualEffectView *)k);
