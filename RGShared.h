@@ -28,6 +28,7 @@ void RGGuardWorking(void);   // called just before Reglass changes something on 
 
 // RGGlass.m
 BOOL RGIsDark(UIView *v);
+NSArray *RGOneColour(float white);   // layer filters: everything in one grey, only the shape stays
 typedef NS_ENUM(int, RGStyle) { RGStyleGlass, RGStyleStrip };
 @interface RGGlassView : UIView
 - (instancetype)initWithStyle:(RGStyle)style;

@@ -50,6 +50,17 @@ static NSArray *FiltersFor(RGMaterial k) {
     return @[ blur, mat ];
 }
 
+NSArray *RGOneColour(float white) {
+    Class F = NSClassFromString(@"CAFilter");
+    SEL make = NSSelectorFromString(@"filterWithType:"), wrap = NSSelectorFromString(@"valueWithCAColorMatrix:");
+    if (![F respondsToSelector:make] || ![NSValue respondsToSelector:wrap]) return nil;
+    id mat = ((id (*)(Class, SEL, NSString *))objc_msgSend)(F, make, @"colorMatrix");
+    if (!mat) return nil;
+    RGColorMatrix m = {{ 0, 0, 0, 0, white,  0, 0, 0, 0, white,  0, 0, 0, 0, white,  0, 0, 0, 1, 0 }};
+    [mat setValue:((NSValue *(*)(Class, SEL, RGColorMatrix))objc_msgSend)(NSValue.class, wrap, m) forKey:@"inputColorMatrix"];
+    return @[ mat ];
+}
+
 @interface RGBackdropView : UIView
 @end
 @implementation RGBackdropView

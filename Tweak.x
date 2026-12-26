@@ -8,7 +8,7 @@
 #import <notify.h>
 #import <sys/utsname.h>
 
-static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey, kWantKey;
+static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey, kWantKey, kPaintKey;
 
 #define TRY(code) @try { code; } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
 
@@ -778,6 +778,84 @@ static BOOL HasControl(UIView *v, int depth) {
     return NO;
 }
 
+// SwiftUI paints its buttons: there is no picture or label to ask, only what is drawn.
+static BOOL Painted(UIView *v, int depth) {
+    NSString *k = NSStringFromClass(v.class);
+    if ([k containsString:@"SwiftUI"] || [k containsString:@"HostingView"]) return YES;
+    if (depth > 0) for (UIView *s in v.subviews) if (Painted(s, depth - 1)) return YES;
+    return NO;
+}
+
+typedef struct { CGRect rect; BOOL ring; } RGPaint;
+
+// What a small painted button shows: where, in which colour, and whether it is a symbol in a circle.
+static RGPaint LookAt(UIView *v, UIColor *__strong *keep) {
+    RGPaint out = { CGRectNull, NO };
+    CGSize z = v.bounds.size;
+    if (z.width < 8 || z.height < 8 || z.width > 64 || z.height > 64) return out;
+    const int k = 2; int w = (int)ceil(z.width) * k, h = (int)ceil(z.height) * k;
+    uint8_t *px = calloc((size_t)w * h, 4);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef c = px ? CGBitmapContextCreate(px, w, h, 8, w * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast) : NULL;
+    CGColorSpaceRelease(cs);
+    if (c) {
+        CGContextTranslateCTM(c, 0, h); CGContextScaleCTM(c, k, -k);
+        CALayer *mask = v.layer.mask; if (mask) v.layer.mask = nil;
+        [v.layer renderInContext:c];
+        if (mask) v.layer.mask = mask;
+        CGContextRelease(c);
+        int x0 = w, x1 = -1, y0 = h, y1 = -1; double r = 0, g = 0, b = 0, a = 0;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            uint8_t *q = px + 4 * ((size_t)y * w + x);
+            if (q[3] < 100) continue;
+            x0 = MIN(x0, x); x1 = MAX(x1, x); y0 = MIN(y0, y); y1 = MAX(y1, y);
+            r += q[0]; g += q[1]; b += q[2]; a += q[3];
+        }
+        if (x1 > x0 && y1 > y0 && a > 0) {
+            out.rect = CGRectMake((CGFloat)x0 / k, (CGFloat)y0 / k, (CGFloat)(x1 - x0 + 1) / k, (CGFloat)(y1 - y0 + 1) / k);
+            *keep = [UIColor colorWithRed:MIN(r / a, 1) green:MIN(g / a, 1) blue:MIN(b / a, 1) alpha:1];
+            CGSize d = out.rect.size;
+            if (fabs(d.width - d.height) < 2.5 && d.width > 17 && d.width < 36) {
+                int edge = 0, in = 0; double cx = (x0 + x1) / 2., cy = (y0 + y1) / 2., R = (x1 - x0 + 1) / 2.;
+                for (int i = 0; i < 24; i++) {
+                    double t = i * M_PI / 12;
+                    int ex = (int)lround(cx + cos(t) * (R - 2)), ey = (int)lround(cy + sin(t) * (R - 2)), ix = (int)lround(cx + cos(t) * R * .7), iy = (int)lround(cy + sin(t) * R * .7);
+                    if (px[4 * ((size_t)MIN(MAX(ey, 0), h - 1) * w + MIN(MAX(ex, 0), w - 1)) + 3] > 90) edge++;
+                    if (px[4 * ((size_t)MIN(MAX(iy, 0), h - 1) * w + MIN(MAX(ix, 0), w - 1)) + 3] > 90) in++;
+                }
+                out.ring = edge > 21 && in < 16;   // a circle around a symbol, not a filled one or a photo
+            }
+        }
+    }
+    free(px);
+    return out;
+}
+
+// White or black instead of the app's colour, and without the circle: the glass is the circle now.
+// Both are done to the finished picture, so the button can still change by itself.
+static void Repaint(UIView *v, UIView *bar, BOOL on) {
+    BOOL was = objc_getAssociatedObject(v, &kPaintKey) != nil;
+    if (!on) {
+        if (was) { v.layer.filters = nil; v.layer.mask = nil; objc_setAssociatedObject(v, &kPaintKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        return;
+    }
+    UIColor *keep = nil;
+    RGPaint p = LookAt(v, &keep);
+    if (CGRectIsNull(p.rect)) return;
+    BOOL paint = Accent(keep, bar.tintColor, bar.traitCollection);
+    if (paint) v.layer.filters = RGOneColour(RGIsDark(bar) ? 1 : 0); else if (was) v.layer.filters = nil;
+    if (p.ring) {
+        CAShapeLayer *m = [v.layer.mask isKindOfClass:CAShapeLayer.class] ? (CAShapeLayer *)v.layer.mask : [CAShapeLayer layer];
+        CGFloat r = p.rect.size.width / 2 - 2.4;
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        m.frame = v.bounds;
+        m.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(CGRectGetMidX(p.rect) - r, CGRectGetMidY(p.rect) - r, 2 * r, 2 * r)].CGPath;
+        if (v.layer.mask != m) v.layer.mask = m;
+        [CATransaction commit];
+    } else if (was && v.layer.mask) v.layer.mask = nil;
+    objc_setAssociatedObject(v, &kPaintKey, paint || p.ring ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 // The symbols and text of a bar button; a small button that draws itself some other way counts as
 // one symbol in its middle.
 static CGRect ButtonGlyphs(UIView *v, BOOL *text) {
@@ -785,6 +863,10 @@ static CGRect ButtonGlyphs(UIView *v, BOOL *text) {
     CGSize z = v.bounds.size;
     if (CGRectIsNull(q) && z.width > 14 && z.width <= 50 && z.height > 14 && z.height <= 50 && !IsClass(v, @"_UIButtonBarButton") && HasControl(v, 3))
         q = CGRectMake(z.width / 2 - 11, z.height / 2 - 11, 22, 22);
+    if (CGRectIsNull(q) && z.width > 14 && z.width <= 60 && z.height > 14 && z.height <= 60 && !IsClass(v, @"_UIButtonBarButton") && Painted(v, 4)) {
+        UIColor *keep = nil;
+        q = LookAt(v, &keep).rect;
+    }
     return q;
 }
 
@@ -1025,7 +1107,12 @@ static void LayoutStack(UIStackView *stack) {
     BOOL nav = [bar isKindOfClass:UINavigationBar.class];
     BOOL on = nav ? NavOn((UINavigationBar *)bar) : ToolbarOn((UIToolbar *)bar);
     BOOL all = GlassButtons(stack, stack.arrangedSubviews, bar, on, nav ? 0 : ToolbarLift((UIToolbar *)bar));
-    for (UIView *v in stack.arrangedSubviews) if (IsClass(v, @"_UIButtonBarButton") || (v.subviews.count && !HasOwnLook(v))) TintButton(v, bar, on);
+    for (UIView *v in stack.arrangedSubviews) {
+        if (IsClass(v, @"_UIButtonBarButton") || (v.subviews.count && !HasOwnLook(v))) TintButton(v, bar, on);
+        BOOL text = NO;
+        CGSize z = v.bounds.size;
+        if (!IsClass(v, @"_UIButtonBarButton") && z.width > 14 && z.width <= 60 && z.height <= 60 && Painted(v, 4) && CGRectIsNull(Glyphs(v, v, &text))) Repaint(v, bar, on);
+    }
     if (nav) ShiftTitle(stack.superview, (UINavigationBar *)bar);
     if (!nav) {
         // The bar itself only goes away once every button on it has glass to stand on.
@@ -1354,11 +1441,18 @@ static void LayoutSearchField(UITextField *f) {
         objc_setAssociatedObject(f, &kFieldKey, mine, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (mine.superview != f) [f insertSubview:mine atIndex:0];
-    CGFloat room = MAX(0, (bar.bounds.size.height - f.bounds.size.height) / 2 - 2), grow = f.clipsToBounds ? 0 : MIN(MAX((44 - f.bounds.size.height) / 2, 0), room);
+    // With a row of choices under the field (TrollFools), the bar is taller than the field's own row.
+    BOOL inRow = IsClass(f.superview, @"_UISearchBarSearchContainerView");
+    CGFloat tall = inRow && f.superview.bounds.size.height > f.bounds.size.height ? MIN(f.superview.bounds.size.height, bar.bounds.size.height) : bar.bounds.size.height;
+    BOOL more = bar.bounds.size.height > tall + 20;
+    CGFloat room = MAX(0, (tall - f.bounds.size.height) / 2 - 2), grow = f.clipsToBounds ? 0 : MIN(MAX((44 - f.bounds.size.height) / 2, 0), room);
     // Moved together with a Cancel button next to it.
     UIView *row = IsClass(f.superview, @"_UISearchBarSearchContainerView") ? f.superview : f;
     CGFloat at = [f.superview convertPoint:f.center toView:bar].y + (row == f ? f.transform.ty : 0);
-    CGFloat shift = row.transform.ty + bar.bounds.size.height / 2 + 2 - at;
+    CGFloat top = inRow ? [f.superview.superview convertPoint:CGPointMake(0, f.superview.center.y - f.superview.bounds.size.height / 2) toView:bar].y : 0;
+    CGFloat placed = at - row.transform.ty;   // where iOS put the field
+    if (tall > 70 && placed > 14 && placed < 26) { tall = 52; top = 0; more = YES; }   // the choices share the field's row
+    CGFloat shift = row.transform.ty + top + tall / 2 + (more ? 0 : 2) - at;
     Move(row, 0, shift > 0 && shift <= 24 ? shift : 0);
     Hide(mine, NO);
     if (!Same(mine.alpha * 100, theirs.alpha * 100)) mine.alpha = theirs.alpha;
