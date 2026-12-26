@@ -379,7 +379,7 @@ static void DressMenu(UIView *list) {
 // ------------------------------------------- the row that was held down ---
 
 // iOS keeps the row a menu was opened on grey until its whole closing animation is over, half a second
-// after the menu can be seen. It goes together with the menu here.
+// after the menu can be seen. Here the grey goes while the menu opens.
 @interface UICollectionViewCell (RGMenuRow)
 - (long long)_contextMenuGroupLocation;
 - (void)_setContextMenuGroupLocation:(long long)location;
@@ -401,7 +401,7 @@ static BOOL Ending(UIView *cell, Class c) {
 // background is taken to the colour of the rows around it, whatever made it grey.
 static __weak UIView *gRowList;
 static NSIndexPath *gRowPath;
-static BOOL gRowEnding, gRowOwn;
+static BOOL gRowPlain, gRowOwn;
 static UIColor *gRowColour;
 static NSString *gRowNote;   // for the diagnostics
 
@@ -427,18 +427,16 @@ static NSString *ColourName(UIColor *c, UIView *v) {
     return p[3] < .01 ? @"none" : [NSString stringWithFormat:@"%.2f %.2f %.2f %.2f", p[0], p[1], p[2], p[3]];
 }
 
-// The background most of the other rows have.
+// The background the other rows have, if it is the same for all of them.
 static UIColor *Usual(UIView *list, UIView *cell) {
-    NSCountedSet *names = [NSCountedSet new]; NSMutableDictionary *colours = [NSMutableDictionary new];
+    NSMutableSet *names = [NSMutableSet new]; NSMutableDictionary *colours = [NSMutableDictionary new];
     for (UIView *c in ((UICollectionView *)list).visibleCells) {
         UIView *k = c == cell || c.class != cell.class ? nil : Backing(c);
         if (!k) continue;
         NSString *n = ColourName(k.backgroundColor, k);
         [names addObject:n]; colours[n] = k.backgroundColor ?: UIColor.clearColor;
     }
-    NSString *best = nil;
-    for (NSString *n in names) if (!best || [names countForObject:n] > [names countForObject:best]) best = n;
-    return best ? colours[best] : nil;
+    return names.count == 1 ? colours[names.anyObject] : nil;
 }
 
 static NSString *RowState(UIView *cell) {
@@ -449,7 +447,7 @@ static NSString *RowState(UIView *cell) {
 
 static void RowHeld(UIView *view, CGPoint (^where)(UIView *list)) {
     if (gRowList) SetEnding(gRowList, NO);
-    gRowEnding = NO; gRowColour = nil; gRowPath = nil; gRowList = nil;
+    gRowPlain = NO; gRowColour = nil; gRowPath = nil; gRowList = nil;
     if (!On()) return;
     UIView *list = view;
     for (int i = 0; list && i < 12 && ![list isKindOfClass:UICollectionView.class] && ![list isKindOfClass:UITableView.class]; i++) list = list.superview;
@@ -464,27 +462,21 @@ static void RowHeld(UIView *view, CGPoint (^where)(UIView *list)) {
 
 // Before every frame until it is over: Files puts its grey back in between.
 static void KeepRow(void) {
-    if (!gRowEnding || !gRowColour) return;
+    if (!gRowPlain || !gRowColour) return;
     UIView *cell = RowAt(gRowList, gRowPath), *k = cell ? Backing(cell) : nil;
     if (!k || [ColourName(k.backgroundColor, k) isEqualToString:ColourName(gRowColour, k)]) return;
     [UIView performWithoutAnimation:^{ k.backgroundColor = gRowColour; }];
 }
 
-static void RowLetGo(id animator) {
+static void RowPlain(void) {   // while the menu opens
     UIView *list = gRowList, *cell = RowAt(list, gRowPath);
-    if (!On() || !cell || gRowEnding) return;
-    gRowEnding = YES;
-    SetEnding(list, YES);
-    NSString *before = RowState(cell), *was = Backing(cell) ? ColourName(Backing(cell).backgroundColor, cell) : nil;
-    NSIndexPath *path = gRowPath;
-    __weak UIView *weak = list;
-    void (^over)(void) = ^{ if (gRowEnding && gRowPath == path) { gRowEnding = NO; gRowColour = nil; if (weak) SetEnding(weak, NO); } };
-    if ([animator respondsToSelector:@selector(addCompletion:)]) [(id<UIContextMenuInteractionAnimating>)animator addCompletion:^{ over(); }];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), over);   // if nobody says so
     // A row that is chosen, or a button in a row with a menu of its own, keeps its colour.
-    BOOL own = gRowOwn && ![(UICollectionViewCell *)cell isSelected];
-    UIColor *usual = own ? Usual(list, cell) : nil;
-    __block UIColor *to = nil;
+    if (!On() || !cell || !gRowOwn || gRowPlain || [(UICollectionViewCell *)cell isSelected]) return;
+    gRowPlain = YES;
+    SetEnding(list, YES);
+    NSString *was = Backing(cell) ? ColourName(Backing(cell).backgroundColor, cell) : nil;
+    UIColor *usual = Usual(list, cell);
+    __block UIColor *to = usual;
     [UIView animateWithDuration:.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         UICollectionViewCell *c = (UICollectionViewCell *)cell;   // a table's rows have the same names
         if (c.highlighted) c.highlighted = NO;
@@ -493,13 +485,23 @@ static void RowLetGo(id animator) {
         if ([t respondsToSelector:@selector(_isShowingCompactContextMenu)] && [t respondsToSelector:@selector(_setShowingCompactContextMenu:)] && [t _isShowingCompactContextMenu]) [t _setShowingCompactContextMenu:NO];
         [cell layoutIfNeeded];
         UIView *k = Backing(cell);
-        // Went back by itself: that is its colour. Still grey: the app paints it, and puts its own colour
-        // back when the menu is over.
-        if (k && was && ![ColourName(k.backgroundColor, k) isEqualToString:was]) to = k.backgroundColor ?: UIColor.clearColor;
-        else if (k && usual) k.backgroundColor = to = usual;
+        if (k && usual) k.backgroundColor = usual;
+        else if (k && was && ![ColourName(k.backgroundColor, k) isEqualToString:was]) to = k.backgroundColor ?: UIColor.clearColor;   // went back by itself
     } completion:nil];
-    gRowColour = own ? to : nil;
-    gRowNote = [NSString stringWithFormat:@"%@\n  closing: %@\n  usual %@, after: %@", gRowNote, before, usual ? ColourName(usual, cell) : @"unknown", RowState(cell)];
+    gRowColour = to;
+    gRowNote = [NSString stringWithFormat:@"%@\n  usual %@, after: %@", gRowNote, usual ? ColourName(usual, cell) : @"unknown", RowState(cell)];
+}
+
+static void RowLetGo(id animator) {   // when iOS and the app have cleared up after the menu
+    if (!gRowPlain) return;
+    UIView *list = gRowList, *cell = RowAt(list, gRowPath);
+    if (cell) gRowNote = [NSString stringWithFormat:@"%@\n  closing: %@", gRowNote, RowState(cell)];
+    NSIndexPath *path = gRowPath;
+    __weak UIView *weak = list;
+    void (^over)(void) = ^{ if (gRowPlain && gRowPath == path) { gRowPlain = NO; gRowColour = nil; if (weak) SetEnding(weak, NO); } };
+    BOOL says = [animator respondsToSelector:@selector(addCompletion:)];
+    if (says) [(id<UIContextMenuInteractionAnimating>)animator addCompletion:^{ dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), over); }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((says ? 2.5 : 1.2) * NSEC_PER_SEC)), dispatch_get_main_queue(), over);   // if nobody says so
 }
 
 NSString *RGMenuRowNote(void) { return gRowNote; }
@@ -514,7 +516,9 @@ NSString *RGMenuRowNote(void) { return gRowNote; }
 - (id)_delegate_contextMenuInteractionWillDisplayForConfiguration:(id)c {
     UIContextMenuInteraction *me = self;
     Safe(^{ RowHeld(me.view, ^CGPoint(UIView *list) { return [me locationInView:list]; }); });
-    return %orig;
+    id a = %orig;
+    Safe(^{ RowPlain(); });
+    return a;
 }
 - (id)_delegate_contextMenuInteractionWillEndForConfiguration:(id)c presentation:(id)p {
     id a = %orig;
@@ -539,7 +543,7 @@ NSString *RGMenuRowNote(void) { return gRowNote; }
 // Before each frame while a menu is open: iOS puts rows and lines in without laying the menu out.
 static void WatchMenus(void) {
     CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000005, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
-        if (gRowEnding) Safe(^{ KeepRow(); });
+        if (gRowPlain) Safe(^{ KeepRow(); });
         if (!gMenus.count) return;
         for (UIView *m in gMenus.allObjects) if (m.window) Safe(^{ DressMenu(m); });
         Safe(^{ OneTitle(); });
