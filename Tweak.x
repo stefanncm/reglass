@@ -11,6 +11,55 @@ static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey;
 
 #define TRY(code) @try { code; } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
 
+// The brake. iOS lays a view out again whenever something in it changes, so a change made here on
+// every pass would go round forever and freeze the app before it shows. Each view may be worked on
+// a limited number of times before the app gets to breathe (one turn of its run loop); after that
+// Reglass leaves the view alone for good.
+static NSUInteger gTurn = 1;
+static NSMutableArray<NSString *> *gBraked;   // for the diagnostics
+static char kBrakeKey;
+
+@interface RGBrake : NSObject { @public NSUInteger turn, count; BOOL off, busy; }
+@end
+@implementation RGBrake
+@end
+
+static void StartTurnCounter(void) {
+    CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopAfterWaiting | kCFRunLoopEntry, true, 0, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) { gTurn++; });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
+    CFRelease(o);
+}
+
+static void Work(UIView *v, void (^work)(void)) {
+    RGBrake *b = objc_getAssociatedObject(v, &kBrakeKey);
+    if (!b) objc_setAssociatedObject(v, &kBrakeKey, b = [RGBrake new], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (b->off || b->busy) return;
+    if (b->turn != gTurn) { b->turn = gTurn; b->count = 0; }
+    if (++b->count > 40) {
+        b->off = YES;
+        if (!gBraked) gBraked = [NSMutableArray new];
+        [gBraked addObject:NSStringFromClass(v.class)];
+        NSLog(@"[Reglass] stopped working on %@: it kept laying itself out", v.class);
+        return;
+    }
+    RGGuardWorking();
+    b->busy = YES;
+    @try { work(); } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
+    b->busy = NO;
+}
+
+// Only real changes: setting the same value again can already make iOS lay out again.
+static BOOL Same(CGFloat a, CGFloat b) { return fabs(a - b) < .25; }
+static void Move(UIView *v, CGFloat x, CGFloat y) {
+    CGAffineTransform t = v.transform;
+    if (!Same(t.tx, x) || !Same(t.ty, y)) v.transform = CGAffineTransformMakeTranslation(x, y);
+}
+static void Place(UIView *v, CGRect f) {
+    CGRect o = v.frame;
+    if (!Same(o.origin.x, f.origin.x) || !Same(o.origin.y, f.origin.y) || !Same(o.size.width, f.size.width) || !Same(o.size.height, f.size.height)) v.frame = f;
+}
+static void Hide(UIView *v, BOOL hide) { if (v.hidden != hide) v.hidden = hide; }
+
 static BOOL IsClass(id o, NSString *name) { Class c = NSClassFromString(name); return c && [o isKindOfClass:c]; }
 
 static UIView *Ancestor(UIView *v, Class c, int depth) {
@@ -159,7 +208,7 @@ static void LayoutTabBar(UITabBar *b) {
             centre[i] = longLabel ? centre[i - 1] + label[i - 1] / 2 + gap + label[i] / 2 : centre[0] + span * i / (n - 1);
     }
 
-    void (^place)(void) = ^{ s.glass.frame = r; };
+    void (^place)(void) = ^{ Place(s.glass, r); };
     if (first) [UIView performWithoutAnimation:^{ place(); [s.glass layoutIfNeeded]; }]; else { place(); [s.glass layoutIfNeeded]; }
 
     for (NSInteger i = 0; i < n; i++) {
@@ -174,9 +223,11 @@ static void LayoutTabBar(UITabBar *b) {
             CGFloat half = MIN(left, right);
             f = CGRectMake(centre[i] - half, CGRectGetMinY(r) + kTabInset, 2 * half, kButtonHeight);
         }
-        v.frame = f;
-        v.alpha = !s.mini || i == MAX(sel, 0) ? 1 : 0;
-        FindLabel(v).alpha = s.mini ? 0 : 1;
+        Place(v, f);
+        CGFloat al = !s.mini || i == MAX(sel, 0) ? 1 : 0, ll = s.mini ? 0 : 1;
+        if (!Same(v.alpha * 100, al * 100)) v.alpha = al;
+        UILabel *l = FindLabel(v);
+        if (!Same(l.alpha * 100, ll * 100)) l.alpha = ll;
     }
 
     // The bubble glides to the tab that was picked.
@@ -192,13 +243,13 @@ static void LayoutTabBar(UITabBar *b) {
         else if (first) [UIView performWithoutAnimation:^{ s.bubble.frame = to; }];
         else if (!s.bubble.layer.animationKeys.count) s.bubble.frame = to;
     }
-    s.expand.frame = r;
-    s.expand.hidden = !s.mini;
+    Place(s.expand, r);
+    Hide(s.expand, !s.mini);
 }
 
 %group TabBars
 %hook UITabBar
-- (void)layoutSubviews { %orig; TRY(LayoutTabBar(self)); }
+- (void)layoutSubviews { %orig; Work(self, ^{ LayoutTabBar(self); }); }
 - (CGSize)sizeThatFits:(CGSize)size {
     CGSize z = %orig;
     if (ShouldFloat(self)) z.height = MAX(z.height, kTabHeight + kTabMargin);
@@ -318,9 +369,9 @@ static void GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
         for (NSArray<UIView *> *group in runs) {
             CGRect u = CGRectNull; BOOL text = NO; CGFloat mid = 0;
             for (UIView *v in group) {
-                v.transform = CGAffineTransformIdentity;
-                [v layoutIfNeeded];
-                u = CGRectUnion(u, [v convertRect:Glyphs(v, v, &text) toView:host]);
+                CGRect q = Glyphs(v, v, &text);
+                if (CGRectIsNull(q)) continue;   // not laid out yet: the button's own layout brings us back
+                u = CGRectUnion(u, CGRectOffset(q, v.center.x - v.bounds.size.width / 2, v.center.y - v.bounds.size.height / 2));
                 mid = v.center.y;
             }
             if (CGRectIsNull(u) || CGRectIsInfinite(u) || u.size.width < 2) continue;
@@ -331,18 +382,18 @@ static void GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             if (CGRectGetMinX(inBar) < kBarMargin) dx = kBarMargin - CGRectGetMinX(inBar);
             else if (CGRectGetMaxX(inBar) > barWidth - kBarMargin) dx = barWidth - kBarMargin - CGRectGetMaxX(inBar);
             if (fabs(dx) > 40) continue;   // mid-transition
-            for (UIView *v in group) v.transform = CGAffineTransformMakeTranslation(dx, -lift);
+            for (UIView *v in group) Move(v, dx, -lift);
             RGGlassView *g = used < pool.count ? pool[used] : nil;
             BOOL fresh = !g;
             if (fresh) { g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; [pool addObject:g]; }
             if (g.superview != host) [host insertSubview:g atIndex:0];
-            g.hidden = NO;
+            Hide(g, NO);
             CGRect to = CGRectOffset(r, dx, -lift);
-            if (fresh) [UIView performWithoutAnimation:^{ g.frame = to; [g layoutIfNeeded]; }]; else g.frame = to;
+            if (fresh) [UIView performWithoutAnimation:^{ g.frame = to; [g layoutIfNeeded]; }]; else Place(g, to);
             used++;
         }
-    } else for (UIView *v in views) v.transform = CGAffineTransformIdentity;
-    for (NSUInteger i = used; i < pool.count; i++) pool[i].hidden = YES;
+    } else for (UIView *v in views) Move(v, 0, 0);
+    for (NSUInteger i = used; i < pool.count; i++) Hide(pool[i], YES);
 }
 
 static CGFloat ToolbarLift(UIToolbar *t) { return t.window && t.window.safeAreaInsets.bottom < 1 ? 12 : 0; }
@@ -366,9 +417,8 @@ static void LayoutBackButton(UIView *content) {
         if (!IsClass(v, @"_UIButtonBarButton") || v.hidden || v.alpha < .01) continue;
         NSMutableArray<RGGlassView *> *pool = objc_getAssociatedObject(v, &kGlassKey);
         SetTint(v, on);
-        if (!on) { if (pool) { v.transform = CGAffineTransformIdentity; pool.firstObject.hidden = YES; } continue; }
+        if (!on) { if (pool) { Move(v, 0, 0); Hide(pool.firstObject, YES); } continue; }
         pool = GlassPool(v);
-        [v layoutIfNeeded];
         BOOL text = NO;
         CGRect u = Glyphs(v, v, &text);
         if (CGRectIsNull(u) || u.size.width < 2) continue;
@@ -378,19 +428,28 @@ static void LayoutBackButton(UIView *content) {
         BOOL rtl = v.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
         CGFloat dx = rtl ? content.bounds.size.width - kBarMargin - (x + CGRectGetMaxX(r)) : kBarMargin - (x + CGRectGetMinX(r));
         if (fabs(dx) > 40) dx = 0;
-        v.transform = CGAffineTransformMakeTranslation(dx, 0);
+        Move(v, dx, 0);
         RGGlassView *g = pool.firstObject;
         BOOL fresh = !g;
         if (fresh) [pool addObject:g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]];
         if (g.superview != v) [v insertSubview:g atIndex:0];
-        g.hidden = NO;
-        if (fresh) [UIView performWithoutAnimation:^{ g.frame = r; [g layoutIfNeeded]; }]; else g.frame = r;
+        Hide(g, NO);
+        if (fresh) [UIView performWithoutAnimation:^{ g.frame = r; [g layoutIfNeeded]; }]; else Place(g, r);
     }
 }
 
 %group BarButtons
+// A button lays its symbol out after the bar has been laid out; the glass is measured then.
+%hook _UIButtonBarButton
+- (void)layoutSubviews {
+    %orig;
+    UIView *me = (UIView *)self, *host = me.superview;
+    if ([host isKindOfClass:UIStackView.class]) Work(me, ^{ LayoutStack((UIStackView *)host); });
+    else if (host) Work(me, ^{ LayoutBackButton(host); });
+}
+%end
 %hook _UIButtonBarStackView
-- (void)layoutSubviews { %orig; TRY(LayoutStack((UIStackView *)self)); }
+- (void)layoutSubviews { %orig; Work((UIView *)self, ^{ LayoutStack((UIStackView *)self); }); }
 %end
 %end
 
@@ -412,21 +471,21 @@ static void LayoutStrip(UIView *background) {
             objc_setAssociatedObject(e, &kStripKey, strip, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             e.layer.allowsGroupOpacity = NO;
         }
-        strip.hidden = !here;
-        for (UIView *s in e.subviews) if (s != e.contentView) s.hidden = here;
+        Hide(strip, !here);
+        for (UIView *s in e.subviews) if (s != e.contentView) Hide(s, here);
         if (here) {
             if (strip.superview != e.contentView) [e.contentView insertSubview:strip atIndex:0];
-            strip.frame = e.contentView.bounds;
+            Place(strip, e.contentView.bounds);
         }
     }
 }
 
 %group NavBars
 %hook _UINavigationBarContentView
-- (void)layoutSubviews { %orig; TRY(LayoutBackButton((UIView *)self)); }
+- (void)layoutSubviews { %orig; Work((UIView *)self, ^{ LayoutBackButton((UIView *)self); }); }
 %end
 %hook _UIBarBackground
-- (void)layoutSubviews { %orig; TRY(LayoutStrip((UIView *)self)); }
+- (void)layoutSubviews { %orig; Work((UIView *)self, ^{ LayoutStrip((UIView *)self); }); }
 %end
 // iOS 27 shows only the arrow on back buttons.
 %hook UINavigationItem
@@ -444,10 +503,12 @@ static void LayoutStrip(UIView *background) {
 %hook UIToolbar
 - (void)layoutSubviews {
     %orig;
-    BOOL on = ToolbarOn(self);
-    if (!on && !objc_getAssociatedObject(self, &kStateKey)) return;
-    objc_setAssociatedObject(self, &kStateKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    HideBackground(self, on);
+    Work(self, ^{
+        BOOL on = ToolbarOn(self);
+        if (!on && !objc_getAssociatedObject(self, &kStateKey)) return;
+        objc_setAssociatedObject(self, &kStateKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        HideBackground(self, on);
+    });
 }
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
     if (%orig) return YES;
@@ -465,7 +526,7 @@ static void LayoutSearchField(UITextField *f) {
     UIView *mine = objc_getAssociatedObject(f, &kFieldKey), *theirs = nil;
     for (UIView *s in f.subviews) if (IsClass(s, @"_UISearchBarSearchFieldBackgroundView")) theirs = s;
     BOOL on = bar && theirs && RG.enabled && RG.appOn && RG.searchBars && f.bounds.size.height >= 28;
-    if (!on) { if (mine && !mine.hidden) { mine.hidden = YES; theirs.hidden = NO; f.leftView.tintColor = nil; } return; }
+    if (!on) { if (mine && !mine.hidden) { Hide(mine, YES); Hide(theirs, NO); SetTint(f.leftView, NO); } return; }
     if (!mine) {
         mine = [UIView new];
         mine.userInteractionEnabled = NO;
@@ -476,17 +537,17 @@ static void LayoutSearchField(UITextField *f) {
     }
     if (mine.superview != f) [f insertSubview:mine atIndex:0];
     CGFloat room = MAX(0, (bar.bounds.size.height - f.bounds.size.height) / 2 - 2), grow = f.clipsToBounds ? 0 : MIN(MAX((44 - f.bounds.size.height) / 2, 0), room);
-    mine.hidden = NO;
-    mine.alpha = theirs.alpha;
-    mine.frame = CGRectInset(f.bounds, 0, -grow);
+    Hide(mine, NO);
+    if (!Same(mine.alpha * 100, theirs.alpha * 100)) mine.alpha = theirs.alpha;
+    Place(mine, CGRectInset(f.bounds, 0, -grow));
     mine.layer.cornerRadius = mine.bounds.size.height / 2;
-    theirs.hidden = YES;
-    f.leftView.tintColor = UIColor.labelColor;
+    Hide(theirs, YES);
+    if (f.leftView && !objc_getAssociatedObject(f.leftView, &kTintKey)) SetTint(f.leftView, YES);
 }
 
 %group SearchFields
 %hook UISearchTextField
-- (void)layoutSubviews { %orig; TRY(LayoutSearchField(self)); }
+- (void)layoutSubviews { %orig; Work(self, ^{ LayoutSearchField(self); }); }
 %end
 %end
 
@@ -524,6 +585,7 @@ static void CopyDiagnostics(void) {
     NSMutableString *out = [NSMutableString stringWithFormat:@"Reglass %s, iOS %@, %@, screen %@ @%.0fx, dark %d\nglass %.2f highlights %.2f shrink %d\n",
         RG_VERSION, UIDevice.currentDevice.systemVersion, NSBundle.mainBundle.bundleIdentifier, NSStringFromCGSize(UIScreen.mainScreen.bounds.size), UIScreen.mainScreen.scale,
         UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, RG.glass, RG.highlights, RG.shrink];
+    if (gBraked.count) [out appendFormat:@"BRAKED: %@\n", [gBraked componentsJoinedByString:@", "]];
     for (UIWindow *w in Windows()) if (!w.hidden) CollectBars(w, out);
     UIPasteboard.generalPasteboard.string = out;
 }
@@ -539,13 +601,16 @@ static void Refresh(UIView *v) {
 
 static BOOL WantedHere(void) {
     NSBundle *b = NSBundle.mainBundle;
-    if (![b.bundlePath hasSuffix:@".app"] || !b.bundleIdentifier) return NO;   // no daemons, no extensions
-    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return NO;
-    id tags = b.infoDictionary[@"SBAppTags"];   // iOS's invisible helper apps
-    if ([tags isKindOfClass:NSArray.class] && [tags containsObject:@"hidden"]) return NO;
+    NSString *app = b.bundleIdentifier;
+    if (![b.bundlePath hasSuffix:@".app"] || !app) return NO;   // no daemons, no extensions
     // The apps needed to remove Reglass must work whatever Reglass does.
     NSArray *rescue = @[ @"org.coolstar.SileoStore", @"xyz.willy.Zebra", @"me.apptapp.installer", @"com.tigisoftware.Filza", @"com.opa334.Dopamine", @"com.opa334.Dopamine-roothide" ];
-    return ![rescue containsObject:b.bundleIdentifier];
+    if ([rescue containsObject:app]) return NO;
+    // iOS's helper apps (screenshots, sharing, calls...) that never show an icon.
+    if ([app hasPrefix:@"com.apple."] && [app rangeOfString:@"service" options:NSCaseInsensitiveSearch].location != NSNotFound) return NO;
+    id tags = b.infoDictionary[@"SBAppTags"];
+    if ([tags isKindOfClass:NSArray.class] && [tags containsObject:@"hidden"]) return NO;
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
 }
 
 %ctor {
@@ -558,6 +623,7 @@ static BOOL WantedHere(void) {
         RGLoadSettings();
         if (!RG.enabled || !RG.appOn || !RGGuardAllows()) return;
         RGGuardStart();
+        StartTurnCounter();
 
         if (RG.tabBars) %init(TabBars);
         if (RG.tabBars && RG.shrink) %init(Shrink);

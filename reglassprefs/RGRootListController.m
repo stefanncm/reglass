@@ -21,7 +21,7 @@ static UISlider *FindSlider(UIView *v) {
     return _specifiers;
 }
 
-// Apps that crashed three times in a row are paused; a new number here lets them try again.
+// Apps that crashed or froze twice in a row are paused; a new number here lets them try again.
 - (void)retryPaused {
     NSUserDefaults *d = [[NSUserDefaults alloc] initWithSuiteName:kDomain];
     [d setInteger:([d integerForKey:@"retry"] + 1) & 0xFFFF forKey:@"retry"];

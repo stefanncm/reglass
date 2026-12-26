@@ -146,6 +146,8 @@ jobs:
           command -v dpkg-scanpackages >/dev/null && command -v apt-ftparchive >/dev/null && command -v zstd >/dev/null || {
             sudo apt-get update -qq && sudo apt-get install -y -qq dpkg-dev apt-utils xz-utils bzip2 zstd >/dev/null; }
           mkdir -p site/debs
+          # 0.1.0 froze most apps on iOS 17.3.1: never offer it again
+          rm -f site/debs/Reglass_0.1.0_*.deb
           cp newdeb/*.deb site/debs/
           # keep the 5 newest versions of each build (rootless and roothide)
           for kind in rootless roothide; do

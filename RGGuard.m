@@ -1,10 +1,10 @@
 // Safe mode for apps. Each launch on screen is counted before the app has drawn anything and
-// uncounted once it has run for a while or was left normally. Three launches in a row that did
-// neither mean the app keeps crashing: Reglass then stays out of it, until "Try paused apps
+// uncounted once it has run for a while or was left normally. Two launches in a row that did
+// neither mean the app keeps crashing or freezing: Reglass then stays out of it, until "Try paused apps
 // again" is tapped in Settings.
 #import "RGShared.h"
 
-#define kMaxCrashes 3
+#define kMaxCrashes 2
 
 static NSString *File(void) {
     NSString *dir = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
@@ -26,16 +26,21 @@ static void SetCount(int n) {
 
 BOOL RGGuardAllows(void) { return Count() < kMaxCrashes; }
 
+static BOOL sCounted, sDone;
+
+static void Survived(void) { if (sCounted) { sCounted = NO; SetCount(0); } }
+
+// Counts the launch before the first change on screen, so an app that freezes or crashes while it
+// is still showing its launch picture counts too.
+void RGGuardWorking(void) {
+    if (sDone) return;
+    // Launches in the background may be ended by iOS at any time: they don't count.
+    if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
+    sDone = sCounted = YES;
+    SetCount(Count() + 1);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ Survived(); });
+}
+
 void RGGuardStart(void) {
-    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
-    __block BOOL counted = NO;
-    void (^ok)(void) = ^{ if (counted) { counted = NO; SetCount(0); } };
-    [nc addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
-        // Launches in the background may be ended by iOS at any time: they don't count.
-        if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
-        counted = YES;
-        SetCount(Count() + 1);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ok);
-    }];
-    [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { ok(); }];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { Survived(); }];
 }
