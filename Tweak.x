@@ -1065,6 +1065,19 @@ static void LayoutSearchField(UITextField *f) {
 %end
 %end
 
+// The same whenever the row is placed outside a layout pass, as when a page comes back.
+%group SearchRow
+%hook _UISearchBarSearchContainerView
+- (void)setFrame:(CGRect)r {
+    UIView *me = (UIView *)self;
+    BOOL moved = !CGAffineTransformIsIdentity(me.transform);
+    if (moved) Move(me, 0, 0);
+    %orig;
+    if (moved) for (UIView *f in me.subviews) if ([f isKindOfClass:UITextField.class]) [f setNeedsLayout];
+}
+%end
+%end
+
 // ------------------------------------------------------------ rounder lists ---
 
 // The cards in Settings and other lists: 26 points on iOS 27, 10 before.
@@ -1224,6 +1237,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.MobileSMS"] && NSClassFromString(@"CKNavigationBarCanvasView")) %init(ChatBar);
         if (RG.toolbars) %init(Toolbars);
         if (RG.searchBars) %init(SearchFields);
+        if (RG.searchBars && NSClassFromString(@"_UISearchBarSearchContainerView")) %init(SearchRow);
         if (RG.lists) {
             if (Has(@"UITableConstants_IOS", @"defaultCellCornerRadiusForTableViewStyle:isSidebarStyle:isHeaderFooter:traitCollection:")) %init(Lists);
             if (Has(@"UITableViewCell", @"_roundedGroupCornerRadius")) %init(ListCells);
