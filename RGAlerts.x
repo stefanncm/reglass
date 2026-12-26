@@ -118,7 +118,7 @@ static void DressRow(UIView *row, UIView *group) {
     // iOS's own way of showing a finger, and the plate under Cancel: square, over the whole row.
     if ([row respondsToSelector:@selector(backgroundHighlightView)]) {
         UIView *b = [(RGActionRow *)row backgroundHighlightView];
-        if (b && b != row && !b.hidden) b.hidden = YES;
+        if (b && b != row) { if (!b.hidden) b.hidden = YES; if (!b.layer.mask) b.layer.mask = [CALayer layer]; }
     }
     NSMutableArray *views = [NSMutableArray new];
     Collect(row, nil, @"_UIAlertControllerActionView", 3, views);
@@ -211,7 +211,8 @@ static void DressAlert(UIView *alert) {
             for (NSUInteger i = from; i < rows.count; i++) DressRow(rows[i], g);
             NSMutableArray<UIView *> *lines = [NSMutableArray new];
             Collect(g, nil, @"_UIInterfaceActionVibrantSeparatorView", 8, lines);
-            for (UIView *l in lines) if (l.alpha > 0) l.alpha = 0;
+            // iOS shows them again whenever a finger lets go, for one frame: an empty mask stays.
+            for (UIView *l in lines) { if (l.alpha > 0) l.alpha = 0; if (!l.layer.mask) l.layer.mask = [CALayer layer]; }
             NSMutableArray<UIView *> *fields = [NSMutableArray new];
             Collect(g, nil, @"_UIAlertControllerTextFieldView", 10, fields);
             for (UIView *t in fields) DressField(t);
