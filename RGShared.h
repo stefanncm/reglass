@@ -22,7 +22,7 @@ void RGLoadSettings(void);   // in apps
 // RGGuard.m
 BOOL RGGuardAllows(void);    // NO when this app crashed several times in a row with Reglass
 void RGGuardStart(void);     // while the app is loading
-void RGGuardLoaded(void);    // it got as far as running
+void RGGuardTurn(void);      // every turn of the run loop: the app isn't stuck
 void RGGuardWorking(void);   // called just before Reglass changes something on screen
 
 // RGGlass.m
