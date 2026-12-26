@@ -1,30 +1,30 @@
 Package: com.stefanncm.reglass
-Version: 0.1.0
-Architecture: iphoneos-arm64e
+Version: 0.1.1
+Architecture: iphoneos-arm64
 Maintainer: stefanncm
-Installed-Size: 440
+Installed-Size: 472
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
-Filename: debs/Reglass_0.1.0_roothide_iphoneos-arm64e.deb
-Size: 82102
-MD5sum: 5e83ce7f5c04e537a2acf433c617230a
-SHA1: 765cde522d160f7ec0894eadca93aeea7543d7b3
-SHA256: 29789260d27694005e6f6ccb089b99b8b682733f0815094597ebdfac9468bba6
+Filename: debs/Reglass_0.1.1_rootless_iphoneos-arm64.deb
+Size: 86384
+MD5sum: 88ee3ca49e62446176f1afb38efa0175
+SHA1: fc800f7c4649c15f91cb33eee44e859422c5a743
+SHA256: 2c84a425310f363ebabe9c64f937ffad2940498d9172b027c1466bbcd6f550fd
 Section: Tweaks
 Description: iOS 27's Liquid Glass bars inside apps: floating tab bars, glass bar buttons, toolbars and search fields. For iOS 15.0 - 17.3.1. Early test version, not yet tested on a device.
 Author: stefanncm
 Name: Reglass
 
 Package: com.stefanncm.reglass
-Version: 0.1.0
-Architecture: iphoneos-arm64
+Version: 0.1.1
+Architecture: iphoneos-arm64e
 Maintainer: stefanncm
-Installed-Size: 440
+Installed-Size: 472
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
-Filename: debs/Reglass_0.1.0_rootless_iphoneos-arm64.deb
-Size: 82334
-MD5sum: 3bf3867f854d38968b510c3ecf98ed99
-SHA1: d8331fc9879bc5b25fbebddeb2fa0be67dac658f
-SHA256: 292b115a5b55065f3c1d36e61df762164ca255d74fb627de22b6973c0511be0c
+Filename: debs/Reglass_0.1.1_roothide_iphoneos-arm64e.deb
+Size: 86164
+MD5sum: 61835ece8bfb8c1e6a130df164905628
+SHA1: b5b9445454a24263384616b0ca5f5b1f7b73deab
+SHA256: 3d00dc3288fe64dc24d43d7ccf147febb831ff7b355665b62e291e6b78766c87
 Section: Tweaks
 Description: iOS 27's Liquid Glass bars inside apps: floating tab bars, glass bar buttons, toolbars and search fields. For iOS 15.0 - 17.3.1. Early test version, not yet tested on a device.
 Author: stefanncm
