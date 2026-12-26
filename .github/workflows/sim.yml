@@ -4,7 +4,7 @@ on: { push: { branches: [sim-test] } }
 permissions: { contents: read }
 jobs:
   sim:
-    strategy: { fail-fast: false, matrix: { ios: ['17.2'], phone: ['iPhone-15-Pro', 'iPhone-13', 'iPhone-11'] } }
+    strategy: { fail-fast: false, matrix: { include: [ { ios: '17.2', phone: iPhone-15-Pro }, { ios: '16.4', phone: iPhone-SE-3rd-generation } ] } }
     runs-on: macos-15
     timeout-minutes: 50
     steps:
@@ -24,6 +24,7 @@ jobs:
           git worktree add -q old 8cc119c
           make_dylib old old.dylib
           make_dylib . new.dylib
+          $CC -dynamiclib sim/Loader.m -o build/loader.dylib; codesign -fs - build/loader.dylib
           perl "$RUNNER_TEMP/logos/bin/logos.pl" -c generator=internal sim/glasskit/Tweak.x > sim/glasskit/Tweak.m
           $CC -dynamiclib -Wno-everything sim/glasskit/Tweak.m sim/glasskit/LGIconStyler.c -Isim/glasskit -o build/glasskit.dylib
           codesign -fs - build/glasskit.dylib
