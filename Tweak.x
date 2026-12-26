@@ -479,7 +479,7 @@ static void LayoutPivot(UIView *b) {
         CGPoint c = [host convertPoint:v.center toView:b];
         CGFloat x = CGRectGetMinX(r) + kTabInset + slot * (i + .5), y = CGRectIsNull(g) ? c.y : c.y + CGRectGetMidY(g) - v.bounds.size.height / 2;
         CGFloat dx = x - c.x, dy = CGRectGetMidY(r) - y;
-        Move(v, fabs(dx) < z.width / 2 ? dx : 0, fabs(dy) < 24 ? dy : 0);
+        [UIView performWithoutAnimation:^{ Move(v, fabs(dx) < z.width / 2 ? dx : 0, fabs(dy) < 24 ? dy : 0); }];
         if (Selected(v, 2)) { sel = i; picked++; }
     }
     s.bubble.alpha = picked == 1 ? 1 : 0;
@@ -1035,7 +1035,7 @@ static void LayoutChatBar(UIView *c) {
         CGFloat w = text || u.size.width > 34 ? u.size.width + 2 * kIconPad : kGlassButton;
         CGFloat x = i ? c.bounds.size.width - kBarMargin - w : kBarMargin, dx = x + w / 2 - CGRectGetMidX(q);
         if (fabs(dx) > 40) { dx = 0; x = CGRectGetMidX(q) - w / 2; }
-        Move(v, dx, 0);
+        [UIView performWithoutAnimation:^{ Move(v, dx, 0); }];
         Place(g, CGRectMake(x, CGRectGetMidY(q) - kGlassButton / 2, w, kGlassButton));
     }
 }
