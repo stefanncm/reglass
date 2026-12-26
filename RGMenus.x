@@ -378,8 +378,10 @@ static void DressMenu(UIView *list) {
 
 // ------------------------------------------- the row that was held down ---
 
-// iOS keeps the row a menu was opened on grey until its whole closing animation is over, half a second
-// after the menu can be seen. Here the grey goes while the menu opens.
+// While its menu is open, iOS counts a row as "raised" (a trait), and its background colour turns itself
+// from black to grey there, until the whole closing animation is over, half a second after the menu can
+// be seen. Nobody paints it: the same colour just means grey on something raised. So the row gets a
+// colour that can't change as long as the menu is there, and its own one back afterwards.
 @interface UICollectionViewCell (RGMenuRow)
 - (long long)_contextMenuGroupLocation;
 - (void)_setContextMenuGroupLocation:(long long)location;
@@ -397,15 +399,10 @@ static BOOL Ending(UIView *cell, Class c) {
     return v && objc_getAssociatedObject(v, &kEndingKey);
 }
 
-// Which row that is, and what its background should go back to. Files paints that one itself, so its
-// background is taken to the colour of the rows around it, whatever made it grey.
 static __weak UIView *gRowList;
 static NSIndexPath *gRowPath;
 static BOOL gRowPlain, gRowOwn;
-static UIColor *gRowColour, *gRowAsked;   // what we show, what the app or iOS wanted meanwhile
-static BOOL gRowOurs;
-static int gRowPaints;
-static CFTimeInterval gRowSince;
+static UIColor *gRowColour, *gRowReal, *gRowCard;   // shown, its own, and for the picture of it next to the menu
 static NSString *gRowNote;   // for the diagnostics
 
 static UIView *RowAt(UIView *list, NSIndexPath *p) {
@@ -420,8 +417,8 @@ static UIView *Painted(UIView *v, int depth) {
 }
 
 static UIView *Backing(UIView *cell) {   // the view iOS draws a row's background with
-    for (UIView *k in cell.subviews) if (Named(k, @"_UISystemBackgroundView")) return k.subviews.firstObject ?: k;
-    return nil;
+    for (UIView *k in cell.subviews) if (Named(k, @"_UISystemBackgroundView") && k.subviews.count) return k.subviews.firstObject;
+    return cell.backgroundColor ? cell : nil;
 }
 
 static NSString *ColourName(UIColor *c, UIView *v) {
@@ -445,12 +442,12 @@ static UIColor *Usual(UIView *list, UIView *cell) {
 static NSString *RowState(UIView *cell) {
     long long at = [cell respondsToSelector:@selector(_contextMenuGroupLocation)] ? [(UICollectionViewCell *)cell _contextMenuGroupLocation] : -1;
     UIView *k = Backing(cell);
-    return [NSString stringWithFormat:@"%@ lit %d chosen %d group %lld back %@ %@ painted %@", NSStringFromClass(cell.class), [(UICollectionViewCell *)cell isHighlighted], [(UICollectionViewCell *)cell isSelected], at, NSStringFromClass(k.class), ColourName(k.backgroundColor, cell), ColourName(Painted(cell, 3).backgroundColor, cell)];
+    return [NSString stringWithFormat:@"%@ lit %d chosen %d group %lld raised %d back %@ %@ painted %@", NSStringFromClass(cell.class), [(UICollectionViewCell *)cell isHighlighted], [(UICollectionViewCell *)cell isSelected], at, cell.traitCollection.userInterfaceLevel == UIUserInterfaceLevelElevated, NSStringFromClass(k.class), ColourName(k.backgroundColor, cell), ColourName(Painted(cell, 3).backgroundColor, cell)];
 }
 
+static void RowOver(void);
 static void RowHeld(UIView *view, CGPoint (^where)(UIView *list)) {
-    if (gRowList) SetEnding(gRowList, NO);
-    gRowPlain = gRowOurs = NO; gRowColour = nil; gRowPath = nil; gRowList = nil;
+    RowOver(); gRowPath = nil; gRowList = nil;
     if (!On()) return;
     UIView *list = view;
     for (int i = 0; list && i < 12 && ![list isKindOfClass:UICollectionView.class] && ![list isKindOfClass:UITableView.class]; i++) list = list.superview;
@@ -463,54 +460,69 @@ static void RowHeld(UIView *view, CGPoint (^where)(UIView *list)) {
     gRowNote = [NSString stringWithFormat:@"menu on %@ in %@ at {%.0f %.0f}: %@", NSStringFromClass(view.class), NSStringFromClass(list.class), p.x, p.y, cell ? RowState(cell) : @"no row there"];
 }
 
-// The view with a row's background belongs to the held row.
-static BOOL IsHeldBack(UIView *v) {
-    UIView *back = v.superview, *cell = back.superview;
-    return Named(back, @"_UISystemBackgroundView") && cell && cell == RowAt(gRowList, gRowPath);
+static UIColor *Raised(UIColor *c, UIView *v, UIUserInterfaceLevel level) {   // c as it looks at that level, for good
+    return [c resolvedColorWithTraitCollection:[UITraitCollection traitCollectionWithTraitsFromCollections:@[ v.traitCollection, [UITraitCollection traitCollectionWithUserInterfaceLevel:level] ]]];
 }
 
-// Files paints its grey again while the menu is open and when it closes, in the middle of drawing a
-// frame (0.2.7). Until it is over that colour is only remembered. A finger on the row lights it up as ever.
-static BOOL HoldBack(UIView *v, UIColor *c) {
-    if (gRowOurs || !gRowColour || !NSThread.isMainThread || !IsHeldBack(v)) return NO;
-    if ([(UICollectionViewCell *)v.superview.superview isHighlighted]) return NO;
-    gRowAsked = c ?: UIColor.clearColor;
-    if ([ColourName(c, v) isEqualToString:ColourName(gRowColour, v)]) return NO;
-    if (gRowPaints++ < 3) {
-        NSArray *from = NSThread.callStackSymbols;
-        NSMutableString *who = [NSMutableString new];
-        for (NSUInteger k = 2; k < MIN(from.count, (NSUInteger)13); k++) {
-            NSArray *w = [[from[k] componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]];
-            if (w.count > 3) [who appendFormat:@"\n      %@ %@", w[1], [[w subarrayWithRange:NSMakeRange(3, w.count - 3)] componentsJoinedByString:@" "]];
-        }
-        gRowNote = [NSString stringWithFormat:@"%@\n  painted %@ after %.2f s by%@", gRowNote, ColourName(c, v), CACurrentMediaTime() - gRowSince, who];
+// Is this the colour we gave the row? iOS hands out copies, so by what it looks like: ours is the same
+// at both levels, the row's own one isn't.
+static BOOL IsRowColour(UIColor *c, UIView *v) {
+    NSString *ours = ColourName(gRowColour, v);
+    return [ColourName(c ? Raised(c, v, UIUserInterfaceLevelBase) : nil, v) isEqualToString:ours] && [ColourName(c ? Raised(c, v, UIUserInterfaceLevelElevated) : nil, v) isEqualToString:ours];
+}
+
+// The picture of the row next to the menu shows the row itself, on a background of its own.
+static void Cards(UIView *v, int depth) {
+    if (Named(v, @"_UIPlatterTransformView")) {
+        if (![ColourName(v.backgroundColor, v) isEqualToString:ColourName(gRowCard, v)]) v.backgroundColor = gRowCard;
+        return;
     }
-    return YES;
+    if (depth > 0) for (UIView *k in v.subviews) Cards(k, depth - 1);
 }
 
-static void KeepRow(void) {
+static void KeepRow(void) {   // before every frame
     if (!gRowPlain || !gRowColour) return;
-    UIView *cell = RowAt(gRowList, gRowPath);
-    if (!cell || [(UICollectionViewCell *)cell isHighlighted]) return;
-    for (UIView *b in cell.subviews) if (Named(b, @"_UISystemBackgroundView")) for (UIView *k in b.subviews) {
-        if ([ColourName(k.backgroundColor, k) isEqualToString:ColourName(gRowColour, k)] || !k.backgroundColor) continue;
-        gRowOurs = YES;
-        [UIView performWithoutAnimation:^{ k.backgroundColor = gRowColour; }];
-        [k.layer removeAnimationForKey:@"backgroundColor"];
-        gRowOurs = NO;
-    }
+    UIView *cell = RowAt(gRowList, gRowPath), *k = cell ? Backing(cell) : nil;
+    if (!k || [(UICollectionViewCell *)cell isHighlighted]) return;   // a finger on it lights it up as ever
+    [UIView performWithoutAnimation:^{
+        if (!IsRowColour(k.backgroundColor, k)) {
+            if (k.backgroundColor) gRowReal = k.backgroundColor;   // iOS or the app gave it a new one
+            k.backgroundColor = gRowColour;
+        }
+        if (gRowCard) for (UIView *m in gMenus.allObjects) if (m.window) {
+            UIView *top = m;
+            for (int i = 0; top && i < 5 && !Named(top, @"_UIContextMenuPlatterTransitionView"); i++) top = top.superview;
+            for (UIView *p in top.subviews) if (Named(p, @"_UIMorphingPlatterView")) Cards(p, 4);
+        }
+    }];
+}
+
+static void RowOver(void) {
+    UIView *list = gRowList, *cell = gRowPlain ? RowAt(list, gRowPath) : nil, *k = cell ? Backing(cell) : nil;
+    BOOL ours = k && gRowColour && IsRowColour(k.backgroundColor, k);
+    if (ours && gRowReal) [UIView performWithoutAnimation:^{ k.backgroundColor = gRowReal; }];
+    if (gRowPlain && cell) gRowNote = [NSString stringWithFormat:@"%@\n  over: %@", gRowNote, RowState(cell)];
+    if (list) SetEnding(list, NO);
+    gRowPlain = NO; gRowColour = gRowReal = gRowCard = nil;
 }
 
 static void RowPlain(void) {   // while the menu opens
-    UIView *list = gRowList, *cell = RowAt(list, gRowPath);
+    UIView *list = gRowList, *cell = RowAt(list, gRowPath), *k = cell ? Backing(cell) : nil;
     // A row that is chosen, or a button in a row with a menu of its own, keeps its colour.
-    if (!On() || !cell || !gRowOwn || gRowPlain || [(UICollectionViewCell *)cell isSelected]) return;
+    if (!On() || !k || !gRowOwn || gRowPlain || [(UICollectionViewCell *)cell isSelected]) return;
+    UIColor *usual = Usual(list, cell) ?: [(UICollectionViewCell *)cell isHighlighted] ? nil : k.backgroundColor;
+    if (!usual) return;
     gRowPlain = YES;
     SetEnding(list, YES);
-    NSString *was = Backing(cell) ? ColourName(Backing(cell).backgroundColor, cell) : nil;
-    UIColor *usual = Usual(list, cell);
-    __block UIColor *to = usual;
-    gRowOurs = YES; gRowAsked = nil; gRowPaints = 0; gRowSince = CACurrentMediaTime();
+    gRowReal = usual;
+    UIColor *flat = Raised(usual, cell, UIUserInterfaceLevelBase), *raised = Raised(usual, cell, UIUserInterfaceLevelElevated);
+    // Where the list has the same colour the row can do without one, and the picture of it stays grey.
+    UIView *under = list;
+    for (int i = 0; under && i < 8 && [ColourName(under.backgroundColor, under) isEqualToString:@"none"]; i++) under = under.superview;
+    UIColor *behind = under.backgroundColor ? Raised(under.backgroundColor, under, UIUserInterfaceLevelBase) : nil;
+    BOOL same = k != cell && [ColourName(flat, cell) isEqualToString:ColourName(behind, cell)];
+    gRowColour = same ? [UIColor colorWithWhite:0 alpha:0] : [UIColor colorWithCGColor:flat.CGColor];
+    gRowCard = same ? raised : nil;
     [UIView animateWithDuration:.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         UICollectionViewCell *c = (UICollectionViewCell *)cell;   // a table's rows have the same names
         if (c.highlighted) c.highlighted = NO;
@@ -518,31 +530,17 @@ static void RowPlain(void) {   // while the menu opens
         UITableViewCell *t = (UITableViewCell *)cell;
         if ([t respondsToSelector:@selector(_isShowingCompactContextMenu)] && [t respondsToSelector:@selector(_setShowingCompactContextMenu:)] && [t _isShowingCompactContextMenu]) [t _setShowingCompactContextMenu:NO];
         [cell layoutIfNeeded];
-        UIView *k = Backing(cell);
-        if (k && usual) k.backgroundColor = usual;
-        else if (k && was && ![ColourName(k.backgroundColor, k) isEqualToString:was]) to = k.backgroundColor ?: UIColor.clearColor;   // went back by itself
+        k.backgroundColor = gRowColour;
     } completion:nil];
-    gRowOurs = NO;
-    gRowColour = to;
-    gRowNote = [NSString stringWithFormat:@"%@\n  usual %@, after: %@", gRowNote, usual ? ColourName(usual, cell) : @"unknown", RowState(cell)];
+    gRowNote = [NSString stringWithFormat:@"%@\n  usual %@, raised %@, list %@, after: %@", gRowNote, ColourName(flat, cell), ColourName(raised, cell), behind ? ColourName(behind, cell) : @"-", RowState(cell)];
 }
 
-static void RowLetGo(void) {   // a while after the menu, when iOS and the app have cleared up too
+static void RowLetGo(void) {   // a while after the menu, when iOS doesn't count the row as raised any more
     if (!gRowPlain) return;
-    UIView *list = gRowList, *cell = RowAt(list, gRowPath);
-    if (cell) gRowNote = [NSString stringWithFormat:@"%@\n  closing after %.2f s: %@", gRowNote, CACurrentMediaTime() - gRowSince, RowState(cell)];
-    KeepRow();
+    UIView *cell = RowAt(gRowList, gRowPath);
+    if (cell) gRowNote = [NSString stringWithFormat:@"%@\n  closing: %@", gRowNote, RowState(cell)];
     NSIndexPath *path = gRowPath;
-    __weak UIView *weak = list;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (!gRowPlain || gRowPath != path) return;
-        UIView *row = RowAt(weak, path), *k = row ? Backing(row) : nil;
-        gRowPlain = NO; gRowColour = nil;
-        if (weak) SetEnding(weak, NO);
-        if (k && gRowAsked && [(UICollectionViewCell *)row isSelected]) k.backgroundColor = gRowAsked;   // chosen in the meantime
-        gRowNote = [NSString stringWithFormat:@"%@\n  over, %d paints held back, last wish %@", gRowNote, gRowPaints, k && gRowAsked ? ColourName(gRowAsked, k) : @"none"];
-        gRowAsked = nil;
-    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gRowPath == path) RowOver(); });
 }
 
 NSString *RGMenuRowNote(void) { return gRowNote; }
@@ -561,12 +559,6 @@ NSString *RGMenuRowNote(void) { return gRowNote; }
     Safe(^{ RowPlain(); });
     return a;
 }
-%end
-%hook UIView
-- (void)setBackgroundColor:(UIColor *)c { if (gRowPlain && HoldBack(self, c)) return; %orig; }
-%end
-%hook _UISystemBackgroundView
-- (void)layoutSubviews { %orig; if (gRowPlain) Safe(^{ KeepRow(); }); }
 %end
 %hook UIContextMenuInteraction
 - (id)_delegate_contextMenuInteractionWillEndForConfiguration:(id)c presentation:(id)p {
@@ -609,7 +601,7 @@ void RGStartMenus(void) {
     %init(Menus);
     // Each only where this iOS has all of it.
     Class held = NSClassFromString(@"UIContextMenuInteraction");
-    if (Has(held, @selector(_delegate_contextMenuInteractionWillDisplayForConfiguration:)) && Has(held, @selector(_delegate_contextMenuInteractionWillEndForConfiguration:presentation:)) && NSClassFromString(@"_UISystemBackgroundView")) %init(HeldRows);
+    if (Has(held, @selector(_delegate_contextMenuInteractionWillDisplayForConfiguration:)) && Has(held, @selector(_delegate_contextMenuInteractionWillEndForConfiguration:presentation:))) %init(HeldRows);
     if (Has(NSClassFromString(@"UICollectionViewCell"), @selector(_setContextMenuGroupLocation:))) %init(CollectionRows);
     if (Has(NSClassFromString(@"UITableViewCell"), @selector(_setShowingCompactContextMenu:))) %init(TableRows);
     WatchMenus();
