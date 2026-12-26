@@ -1257,19 +1257,34 @@ static UIVisualEffectView *OldBlur(UIView *v, int depth) {
     return nil;
 }
 
+// Buttons that still have their old look, shown buttons without glass, or glass whose button is gone.
+static BOOL StackIsLate(UIStackView *stack) {
+    NSArray<RGGlassView *> *pool = objc_getAssociatedObject(stack, &kGlassKey);
+    NSMutableSet *used = [NSMutableSet new];
+    for (UIView *v in stack.arrangedSubviews) {
+        BOOL text = NO;
+        if (v.hidden || v.alpha < .01) continue;
+        CGRect q = Glyphs(v, v, &text);
+        if (CGRectIsNull(q)) continue;
+        if (OldBlur(v, 6)) return YES;
+        CGFloat x = [v convertPoint:CGPointMake(CGRectGetMidX(q), 0) toView:stack].x;
+        BOOL found = NO;
+        for (RGGlassView *g in pool) if (!g.hidden && g.superview == stack && x > CGRectGetMinX(g.frame) && x < CGRectGetMaxX(g.frame)) { found = YES; [used addObject:g]; }
+        if (!found && objc_getAssociatedObject(v, &kPillKey)) return YES;
+    }
+    for (RGGlassView *g in pool) if (!g.hidden && g.superview == stack && ![used containsObject:g]) return YES;
+    return NO;
+}
+
 static void LateButtons(void) {
     for (UIView *u in gStacks.allObjects) {
         UIStackView *stack = (UIStackView *)u;
-        if (!stack.window || stack.hidden) continue;
-        for (UIView *v in stack.arrangedSubviews) {
-            BOOL text = NO;
-            if (!OldBlur(v, 6) || CGRectIsNull(Glyphs(v, v, &text))) continue;
-            int times = [objc_getAssociatedObject(v, &kLateKey) intValue];
-            if (times >= 12) continue;   // it won't take the glass: leave it alone
-            objc_setAssociatedObject(v, &kLateKey, @(times + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            [stack setNeedsLayout];
-            break;
-        }
+        if (!stack.window || stack.hidden || stack.alpha < .01) continue;
+        int times = [objc_getAssociatedObject(stack, &kLateKey) intValue];
+        BOOL late = StackIsLate(stack);
+        // A few tries in a row; if that doesn't help, it is left alone until it was fine once.
+        if (late && times < 12) [stack setNeedsLayout];
+        if (late ? times < 12 : times > 0) objc_setAssociatedObject(stack, &kLateKey, @(late ? times + 1 : 0), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 }
 
