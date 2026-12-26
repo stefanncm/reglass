@@ -1026,6 +1026,68 @@ static void LayoutChatBar(UIView *c) {
 %end
 %end
 
+// ------------------------------------------------------------------ touches ---
+
+// The glass is bigger than the button iOS made, and iOS only takes touches on the button. A touch
+// anywhere on a piece of glass goes to the button on it that is closest.
+static UIView *GlassTarget(UIView *v, UIView *bar, CGPoint p, int depth) {
+    if (v.hidden || v.alpha < .01 || !v.userInteractionEnabled || [v isKindOfClass:RGGlassView.class] || [v isKindOfClass:UISearchBar.class]) return nil;
+    NSArray *pool = objc_getAssociatedObject(v, &kGlassKey);
+    if ([pool isKindOfClass:NSArray.class]) for (RGGlassView *g in pool) {
+        if (g.hidden || !g.window) continue;
+        CGRect r = [g convertRect:g.bounds toView:bar];
+        if (!CGRectContainsPoint(r, p)) continue;
+        if (IsClass(v, @"_UIButtonBarButton")) return v;
+        UIView *best = nil; CGFloat far = CGFLOAT_MAX;
+        for (UIView *k in [v isKindOfClass:UIStackView.class] ? ((UIStackView *)v).arrangedSubviews : v.subviews) {
+            if (k.hidden || k.alpha < .01 || !k.userInteractionEnabled || k.bounds.size.width < 3 || [k isKindOfClass:RGGlassView.class] || !HasControl(k, 3)) continue;
+            CGFloat x = CGRectGetMidX([k convertRect:k.bounds toView:bar]);
+            if (x < CGRectGetMinX(r) - 12 || x > CGRectGetMaxX(r) + 12) continue;
+            if (fabs(x - p.x) < far) { far = fabs(x - p.x); best = k; }
+        }
+        if (best) return best;
+    }
+    if (depth > 0) for (UIView *k in v.subviews.reverseObjectEnumerator) { UIView *t = GlassTarget(k, bar, p, depth - 1); if (t) return t; }
+    return nil;
+}
+
+static UIView *GlassTouch(UIView *bar, CGPoint p, UIEvent *e, UIView *found) {
+    if (bar.hidden || bar.alpha < .01 || !bar.userInteractionEnabled) return found;
+    UIView *b = nil;
+    for (UIView *k in bar.subviews.reverseObjectEnumerator) if ((b = GlassTarget(k, bar, p, 4))) break;
+    if (!b || (found && [found isDescendantOfView:b])) return found;
+    CGPoint q = [bar convertPoint:p toView:b];
+    CGRect r = CGRectInset(b.bounds, 1, 1);
+    q.x = MIN(MAX(q.x, CGRectGetMinX(r)), CGRectGetMaxX(r)); q.y = MIN(MAX(q.y, CGRectGetMinY(r)), CGRectGetMaxY(r));
+    UIView *hit = [b hitTest:q withEvent:e];
+    if (!hit) hit = [b hitTest:CGPointMake(CGRectGetMidX(b.bounds), CGRectGetMidY(b.bounds)) withEvent:e];
+    return hit ?: ([b isKindOfClass:UIControl.class] ? b : found);
+}
+
+%group Touches
+%hook UINavigationBar
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
+    UIView *v = %orig;
+    @try { return GlassTouch(self, p, e, v); } @catch (NSException *x) { return v; }
+}
+%end
+%hook UIToolbar
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
+    UIView *v = %orig;
+    @try { return GlassTouch(self, p, e, v); } @catch (NSException *x) { return v; }
+}
+%end
+// A finger that is still on the glass counts as still on the button.
+%hook _UIButtonBarButton
+- (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
+    if (%orig) return YES;
+    UIView *me = (UIView *)self, *bar = ButtonBar(me, 8);
+    if (!bar || ![me isKindOfClass:UIControl.class] || !((UIControl *)me).tracking) return NO;
+    return GlassTarget(me.superview, bar, [me convertPoint:p toView:bar], 1) == me;
+}
+%end
+%end
+
 %group NavBars
 %hook _UINavigationBarContentView
 - (void)layoutSubviews {
@@ -1336,6 +1398,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.tabBars && RG.shrink) %init(Shrink);
         if (RG.tabBars && NSClassFromString(@"YTPivotBarView")) %init(Pivot);
         if ((RG.navBars || RG.toolbars) && NSClassFromString(@"_UIButtonBarStackView")) %init(BarButtons);
+        if ((RG.navBars || RG.toolbars) && NSClassFromString(@"_UIButtonBarButton")) %init(Touches);
         if (RG.navBars && NSClassFromString(@"_UINavigationBarContentView") && NSClassFromString(@"_UIBarBackground")) %init(NavBars);
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.MobileSMS"] && NSClassFromString(@"CKNavigationBarCanvasView")) %init(ChatBar);
         if (RG.toolbars) %init(Toolbars);
