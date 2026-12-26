@@ -1,4 +1,5 @@
-// Reglass, Phase 2: the share sheet stays iOS's own. Only its upper corners and its lists get rounder.
+// Reglass, Phase 2: the share sheet stays iOS's own. Only its upper corners and its lists get rounder,
+// and a line of light follows the edge.
 //
 // iOS 17 draws all of it, the sheet too, in a small helper app of its own (com.apple.sharinguiservice);
 // older versions draw it in the app that shares. In that app iOS 17 only has a window for the helper,
@@ -23,13 +24,41 @@ static BOOL Owns(Class c, NSString *sel) {
 
 // ------------------------------------------------------- the upper corners ---
 
-static char kShareKey, kTryKey;
-static int gSheets;
+static char kShareKey, kTryKey, kEdgeKey;
+static NSHashTable<UIView *> *gSheets;
 
 static BOOL Holds(UIView *v, Class c, int depth) {
     if ([v.nextResponder isKindOfClass:c]) return YES;
     if (depth > 0) for (UIView *k in v.subviews) if (Holds(k, c, depth - 1)) return YES;
     return NO;
+}
+
+// GlassKit 27 draws a line of its own while the sheet is low and takes it away when it is pulled up. Not
+// looked for in the lists: what is in there isn't the sheet's edge.
+static void NoOtherEdge(CALayer *l, int depth) {
+    for (CALayer *k in l.sublayers) {
+        if ([k.name hasPrefix:@"GK27"]) { if (k.opacity > 0) k.opacity = 0; }
+        else if (depth > 0 && ![k.delegate isKindOfClass:UIScrollView.class]) NoOtherEdge(k, depth - 1);
+    }
+}
+
+// The same line at every height, and it takes no touches. Its lower end is below the screen.
+static void Edge(UIView *drop, UIView *content) {
+    RGGlassView *e = objc_getAssociatedObject(drop, &kEdgeKey);
+    CGRect f = [content.superview convertRect:content.frame toView:drop];
+    f.size.height += 80;
+    if (!e) {
+        e = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+        e.keepsEdge = YES;
+        e.corner = kTop;
+        e.strength = 0;   // only the edge: the blur is iOS's own
+        objc_setAssociatedObject(drop, &kEdgeKey, e, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [UIView performWithoutAnimation:^{ e.frame = f; [drop addSubview:e]; [e layoutIfNeeded]; }];
+    }
+    e.layer.shadowOpacity = 0;
+    if (drop.subviews.lastObject != e) [drop bringSubviewToFront:e];
+    if (!CGRectEqualToRect(e.frame, f)) e.frame = f;
+    NoOtherEdge(drop.layer, 8);
 }
 
 static void RoundTop(UIView *drop) {
@@ -47,7 +76,8 @@ static void RoundTop(UIView *drop) {
         if (!share && tries < 20) { objc_setAssociatedObject(drop, &kTryKey, @(tries + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC); return; }   // not in there yet?
         objc_setAssociatedObject(drop, &kShareKey, @(share), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (!share) return;
-        gSheets++;
+        if (!gSheets) gSheets = [NSHashTable weakObjectsHashTable];
+        [gSheets addObject:drop];
     }
     CGSize all = drop.superview.bounds.size, z = content.bounds.size;
     if (all.width > 500 || z.width < all.width - 1 || z.height < 120) return;   // iPhones; a sheet as wide as the screen
@@ -58,7 +88,8 @@ static void RoundTop(UIView *drop) {
         CACornerMask top = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
         if (l.maskedCorners != top) l.maskedCorners = top;
         if (fabs(l.cornerRadius - kTop) > .1) l.cornerRadius = kTop;
-        if (![l.cornerCurve isEqual:kCACornerCurveContinuous]) l.cornerCurve = kCACornerCurveContinuous;
+        if (![l.cornerCurve isEqual:kCACornerCurveCircular]) l.cornerCurve = kCACornerCurveCircular;   // the curve of the line
+        Edge(drop, content);
     } @finally { busy = NO; }
 }
 
@@ -140,6 +171,12 @@ static void StartSheet(void) {
     Class d = NSClassFromString(@"UIDropShadowView");
     if (!Owns(d, @"layoutSubviews") || !class_getInstanceMethod(d, NSSelectorFromString(@"contentView"))) return;
     %init(Sheet);
+    CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000008, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
+        if (!gSheets.count || !On()) return;
+        for (UIView *d in gSheets.allObjects) if (d.window && objc_getAssociatedObject(d, &kEdgeKey)) Safe(^{ NoOtherEdge(d.layer, 8); });
+    });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
+    CFRelease(o);
     if (Owns(d, @"updateCornerClippingViews")) %init(SheetCorners);
 }
 
@@ -166,7 +203,7 @@ void RGStartShareHelper(void) {
     notify_register_dispatch(kDescribe, &token, dispatch_get_main_queue(), ^(int t) {
         RGLoadSettings();
         if (!RG.diagnostics) return;
-        NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s share sheet, in %@, sheets %d\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, gSheets];
+        NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s share sheet, in %@, sheets %d\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, (int)gSheets.count];
         for (UIScene *c in UIApplication.sharedApplication.connectedScenes) if ([c isKindOfClass:UIWindowScene.class])
             for (UIWindow *w in ((UIWindowScene *)c).windows) if (!w.hidden) [s appendString:RGDescribeView(w)];
         UIPasteboard.generalPasteboard.string = s;
