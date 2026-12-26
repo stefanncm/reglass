@@ -572,7 +572,7 @@ static void Scrolled(UIScrollView *v) {
 
 // -------------------------------------------------------------- bar buttons ---
 
-static const CGFloat kGlassButton = 44, kBarMargin = 16, kTextPad = 16, kIconPad = 13;
+static const CGFloat kGlassButton = 44, kBarMargin = 16, kTextPad = 16, kIconPad = 13, kTogether = 52;
 
 static BOOL NavOn(UINavigationBar *b) {
     return b && RG.enabled && RG.appOn && RG.navBars && !HasOwnColour(b.standardAppearance, b.barTintColor, b);
@@ -782,6 +782,27 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 mid = v.center.y;
             }
             if (CGRectIsNull(u) || CGRectIsInfinite(u) || u.size.width < 2) { all = NO; continue; }
+            // A row of symbols spread over the whole toolbar (Safari, a photo) would need glass wider
+            // than the screen: the symbols move together and share a shorter piece.
+            NSUInteger count = group.count;
+            CGFloat closer[count]; memset(closer, 0, sizeof closer);
+            if (!title && !text && count > 2) {
+                CGFloat at[count], half[count], widest = 0; BOOL known = YES;
+                for (NSUInteger i = 0; i < count; i++) {
+                    UIView *v = group[i]; BOOL t = NO;
+                    CGRect q = ButtonGlyphs(v, &t);
+                    if (CGRectIsNull(q)) { known = NO; break; }
+                    at[i] = v.center.x - v.bounds.size.width / 2 + CGRectGetMidX(q); half[i] = q.size.width / 2; widest = MAX(widest, q.size.width);
+                }
+                CGFloat apart = known ? (at[count - 1] - at[0]) / (count - 1) : 0;
+                CGFloat want = MIN(MAX(widest + 14, kTogether), (barWidth - 2 * kBarMargin - 44) / (count - 1));
+                if (apart > want + 1) {
+                    CGFloat middle = runs.count == 1 ? [bar convertPoint:CGPointMake(barWidth / 2, 0) toView:host].x : (at[0] + at[count - 1]) / 2;
+                    for (NSUInteger i = 0; i < count; i++) closer[i] = middle + want * (i - (count - 1) / 2.) - at[i];
+                    CGFloat a = at[0] + closer[0] - half[0], b = at[count - 1] + closer[count - 1] + half[count - 1];
+                    u = CGRectMake(a, u.origin.y, b - a, u.size.height);
+                }
+            }
             // One symbol is a circle; words and groups are capsules.
             CGFloat w = !text && group.count == 1 && u.size.width <= 34 ? h : MAX(h, u.size.width + 2 * (text ? kTextPad : kIconPad));
             CGRect r = CGRectMake(CGRectGetMidX(u) - w / 2, mid - h / 2, w, h);
@@ -799,7 +820,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             }
             if (fabs(dx) > (isnan(edge) ? 40 : 80)) { all = NO; continue; }   // mid-transition
             if (title) edge = leading ? CGRectGetMaxX(inBar) + dx : CGRectGetMinX(inBar) + dx;
-            for (UIView *v in group) Move(v, dx, -lift);
+            for (NSUInteger i = 0; i < count; i++) Move(group[i], dx + closer[i], -lift);
             RGGlassView *g = used < pool.count ? pool[used] : nil;
             BOOL fresh = !g;
             if (fresh) { g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; [pool addObject:g]; }
@@ -1068,7 +1089,9 @@ static UIView *GlassTarget(UIView *v, UIView *bar, CGPoint p, int depth) {
         UIView *best = nil; CGFloat far = CGFLOAT_MAX;
         for (UIView *k in [v isKindOfClass:UIStackView.class] ? ((UIStackView *)v).arrangedSubviews : v.subviews) {
             if (k.hidden || k.alpha < .01 || !k.userInteractionEnabled || k.bounds.size.width < 3 || [k isKindOfClass:RGGlassView.class] || !HasControl(k, 3)) continue;
-            CGFloat x = CGRectGetMidX([k convertRect:k.bounds toView:bar]);
+            BOOL text = NO;
+            CGRect q = Glyphs(k, k, &text);   // the symbol isn't always in the middle of its button
+            CGFloat x = CGRectGetMidX([k convertRect:CGRectIsNull(q) ? k.bounds : q toView:bar]);
             if (x < CGRectGetMinX(r) - 12 || x > CGRectGetMaxX(r) + 12) continue;
             if (fabs(x - p.x) < far) { far = fabs(x - p.x); best = k; }
         }
