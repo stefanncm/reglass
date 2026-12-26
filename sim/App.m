@@ -56,7 +56,6 @@ static NSString *Page(void) { return NSProcessInfo.processInfo.environment[@"RGP
         if ([Page() isEqual:@"detail"]) { [l open]; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [((List *)n.topViewController).tableView setContentOffset:CGPointMake(0, 330) animated:YES]; }); }
         if ([Page() isEqual:@"scroll"]) [l.tableView setContentOffset:CGPointMake(0, 330) animated:YES];
         if ([Page() isEqual:@"tab3"]) t.selectedIndex = 2;
-        if ([Page() isEqual:@"shrink"]) { Class c = NSClassFromString(@"RGScrollWatcher"); if (c) { extern void RGTestMini(id) __attribute__((weak_import)); if (RGTestMini) RGTestMini(t.tabBar); } }
     });
     // Alive? Only a main thread that isn't stuck can write this.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ NSLog(@"RGALIVE"); });
