@@ -1564,6 +1564,179 @@ static void WatchLoose(void) {
     CFRelease(o);
 }
 
+// --------------------------------------------- the bar Weather draws itself ---
+
+// On iOS 16 and 17 it is no bar to iOS, only parts next to each other in one big view: a blur over
+// the whole width, a thin line, the map, the page dots and the list. iOS 27 has no bar there: three
+// pieces of glass float over the page (measured: 48 high, 28 from the edges), and the page goes on
+// under them.
+static BOOL gWeather;
+static __weak UIView *gSkyHost;                 // the big view
+static __weak UIView *gSkyBar;
+static RGGlassView *gSkyGlass[3];               // map, dots, list
+static CGPoint gSkyFrom[3]; static CGRect gSkyAt[3];   // where Weather put a symbol, where its glass is (window)
+static CFTimeInterval gSkyLooked;
+static char kNudgeKey;
+
+static BOOL IsSkyBar(UIView *v, CGSize z) {
+    static Class backdrop; if (!backdrop) backdrop = NSClassFromString(@"CABackdropLayer");
+    CGRect f = v.frame;
+    return backdrop && [v.layer isKindOfClass:backdrop] && fabs(f.size.width - z.width) < 1 && f.size.height > 40 && f.size.height < 110 && fabs(CGRectGetMaxY(f) - z.height) < 1.5;
+}
+
+static UIView *FindSky(UIView *v, CGSize z, int depth) {
+    if (v.hidden || fabs(v.bounds.size.width - z.width) > 1 || fabs(v.bounds.size.height - z.height) > 1) return nil;
+    for (UIView *k in v.subviews) if (IsSkyBar(k, z)) return v;
+    if (depth > 0) for (UIView *k in v.subviews) { UIView *f = FindSky(k, z, depth - 1); if (f) return f; }
+    return nil;
+}
+
+static UIView *Inner(UIView *v, NSString *name, int depth) {
+    if (IsClass(v, name)) return v;
+    if (depth > 0) for (UIView *k in v.subviews) { UIView *f = Inner(k, name, depth - 1); if (f) return f; }
+    return nil;
+}
+
+// The pages end where the bar started; now they go on to the end of the screen.
+static void Unclip(UIView *v, UIView *host, CGFloat end, int depth) {
+    CGRect f = [v convertRect:v.bounds toView:host];
+    if (fabs(CGRectGetMaxY(f) - end) > 1.5) return;
+    if (v.clipsToBounds) v.clipsToBounds = NO;
+    if (depth > 0) for (UIView *k in v.subviews) Unclip(k, host, end, depth - 1);
+}
+
+// Moves a part so that its middle is where it should be, and returns where Weather had it.
+static CGPoint Nudge(UIView *v, CGPoint now, CGPoint want) {
+    NSArray *old = objc_getAssociatedObject(v, &kNudgeKey);   // where we left it, and how far that was
+    CGPoint p = v.layer.position, by = CGPointZero;
+    if (old && fabs([old[0] CGPointValue].x - p.x) < .1 && fabs([old[0] CGPointValue].y - p.y) < .1) by = [old[1] CGPointValue];
+    CGFloat dx = want.x - now.x, dy = want.y - now.y;
+    CGPoint from = CGPointMake(now.x - by.x, now.y - by.y);
+    if (fabs(dx) > 40 || fabs(dy) > 40 || (fabs(dx) < .3 && fabs(dy) < .3)) return from;
+    p.x += dx; p.y += dy; by.x += dx; by.y += dy;
+    v.layer.position = p;
+    objc_setAssociatedObject(v, &kNudgeKey, @[ [NSValue valueWithCGPoint:p], [NSValue valueWithCGPoint:by] ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return from;
+}
+
+static void SkyOff(void) {
+    for (int i = 0; i < 3; i++) { gSkyAt[i] = CGRectNull; if (gSkyGlass[i].layer.superlayer) [gSkyGlass[i].layer removeFromSuperlayer]; }
+}
+
+static void LayoutSky(void) {
+    UIView *host = gSkyHost, *bar = gSkyBar;
+    if (!host.window || bar.superview != host || !IsSkyBar(bar, host.bounds.size)) {
+        host = bar = nil;
+        if (CACurrentMediaTime() - gSkyLooked > .1) {
+            gSkyLooked = CACurrentMediaTime();
+            for (UIScene *c in UIApplication.sharedApplication.connectedScenes) if ([c isKindOfClass:UIWindowScene.class]) for (UIWindow *w in ((UIWindowScene *)c).windows)
+                if (!host && !w.hidden && w.rootViewController.viewIfLoaded) host = FindSky(w.rootViewController.view, w.bounds.size, 8);
+            for (UIView *k in host.subviews) if (IsSkyBar(k, host.bounds.size)) bar = k;
+        }
+        gSkyHost = host; gSkyBar = bar;
+    }
+    CGSize z = host.bounds.size;
+    CGRect b = bar.frame;
+    UIView *part[3] = { nil, nil, nil }, *line = nil;
+    BOOL after = NO;
+    if (bar && z.width < z.height) for (UIView *k in host.subviews) {
+        if (k == bar) { after = YES; continue; }
+        CGRect f = k.frame;
+        CGPoint c = CGPointMake(CGRectGetMidX(f), CGRectGetMidY(f));
+        if (!after) continue;
+        if (f.size.height < 1.1 && f.size.width > z.width - 1 && fabs(f.origin.y - b.origin.y) < 1.5) line = k;
+        else if (c.y > b.origin.y - 34 && c.y < CGRectGetMaxY(b)) {
+            if (f.size.width > 10 && f.size.width < 46 && f.size.height > 10 && f.size.height < 46) {
+                if (c.x < z.width * .25) part[0] = k; else if (c.x > z.width * .75) part[2] = k;
+            } else if (Inner(k, @"UIPageControl", 2)) part[1] = k;
+        }
+    }
+    if (!part[0] || !part[2]) { if (bar.hidden) bar.hidden = NO; SkyOff(); return; }
+
+    // The page first: everything in front of which the bar stood.
+    for (UIView *k in host.subviews) { if (k == bar) break; Unclip(k, host, b.origin.y, 7); }
+    if (!bar.hidden) bar.hidden = YES;
+    if (line && !line.hidden) line.hidden = YES;
+
+    const CGFloat size = kMiniSize;
+    CGFloat y = b.size.height > 64 ? CGRectGetMaxY(b) - kMiniMargin - size / 2 : CGRectGetMidY(b);
+    CGRect at[3] = { CGRectMake(kMiniMargin, y - size / 2, size, size), CGRectNull, CGRectMake(z.width - kMiniMargin - size, y - size / 2, size, size) };
+    UIView *dots = part[1] ? Inner(part[1], @"_UIPageControlIndicatorContentView", 4) : nil;
+    CGRect d = dots ? [dots convertRect:dots.bounds toView:host] : CGRectNull;
+    if (dots && d.size.width > 1) {
+        CGFloat w = MIN(MAX(d.size.width + 37, 51), z.width - 2 * (kMiniMargin + size + 10));
+        at[1] = CGRectMake((z.width - w) / 2, y - size / 2, w, size);
+    }
+    for (int i = 0; i < 3; i++) {
+        if (!part[i] || CGRectIsNull(at[i])) { gSkyAt[i] = CGRectNull; if (gSkyGlass[i].layer.superlayer) [gSkyGlass[i].layer removeFromSuperlayer]; continue; }
+        CGRect f = i == 1 ? d : part[i].frame;
+        CGPoint from = Nudge(part[i], CGPointMake(CGRectGetMidX(f), CGRectGetMidY(f)), CGPointMake(CGRectGetMidX(at[i]), y));
+        gSkyFrom[i] = [host convertPoint:from toView:nil];
+        gSkyAt[i] = [host convertRect:at[i] toView:nil];
+        if (!gSkyGlass[i]) {
+            gSkyGlass[i] = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+            gSkyGlass[i].overrideUserInterfaceStyle = UIUserInterfaceStyleDark;   // white symbols, day and night
+        }
+        RGGlassView *g = gSkyGlass[i];
+        // Only its layer: SwiftUI counts the views in there.
+        if (g.layer.superlayer != host.layer) { g.frame = at[i]; [g refresh]; [g layoutIfNeeded]; [host.layer insertSublayer:g.layer above:bar.layer]; }
+        Place(g, at[i]);
+        [g layoutIfNeeded];
+        CGFloat alpha = bar.alpha * part[i].alpha;
+        if (!Same(g.alpha, alpha)) g.alpha = alpha;
+    }
+}
+
+static void WatchSky(void) {
+    for (int i = 0; i < 3; i++) gSkyAt[i] = CGRectNull;
+    CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1000003, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
+        if (!RG.enabled || !RG.appOn || !RG.toolbars || UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        TRY(LayoutSky());
+        [CATransaction commit];
+    });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
+    CFRelease(o);
+}
+
+// The two buttons still take touches where Weather put them. A touch that starts on their glass
+// counts as one on the symbol's old place.
+static BOOL SkyTouch(UIWindow *w, CGPoint p, CGPoint *by) {
+    UIView *host = gSkyHost;
+    if (!w || host.window != w || w.rootViewController.presentedViewController) return NO;
+    for (int i = 0; i < 3; i += 2) if (!CGRectIsNull(gSkyAt[i]) && gSkyGlass[i].alpha > .5 && CGRectContainsPoint(CGRectInset(gSkyAt[i], -4, -4), p)) {
+        *by = CGPointMake(gSkyFrom[i].x - p.x, gSkyFrom[i].y - p.y);
+        return YES;
+    }
+    return NO;
+}
+
+static CGPoint gTouchBy;
+static __weak UITouch *gTouched; static CFTimeInterval gTouchedAt;
+
+%group Sky
+%hook UIWindow
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
+    CGPoint by;
+    return SkyTouch(self, p, &by) ? %orig(CGPointMake(p.x + by.x, p.y + by.y), e) : %orig;
+}
+- (void)sendEvent:(UIEvent *)e {
+    if (e.type == UIEventTypeTouches) for (UITouch *t in e.allTouches) if (t.phase == UITouchPhaseBegan) {
+        if (t == gTouched && t.timestamp == gTouchedAt) continue;
+        if (t == gTouched) gTouched = nil;
+        CGPoint by;
+        if (SkyTouch(t.window, [t locationInView:nil], &by)) { gTouchBy = by; gTouched = t; gTouchedAt = t.timestamp; }
+    }
+    %orig;
+}
+%end
+%hook UITouch
+- (CGPoint)locationInView:(UIView *)v { CGPoint p = %orig; if (gTouched == self) { p.x += gTouchBy.x; p.y += gTouchBy.y; } return p; }
+- (CGPoint)preciseLocationInView:(UIView *)v { CGPoint p = %orig; if (gTouched == self) { p.x += gTouchBy.x; p.y += gTouchBy.y; } return p; }
+- (CGPoint)previousLocationInView:(UIView *)v { CGPoint p = %orig; if (gTouched == self) { p.x += gTouchBy.x; p.y += gTouchBy.y; } return p; }
+%end
+%end
+
 // ------------------------------------------------- buttons on a map ---
 
 // Find My and Maps: the squares over the right edge of the map. On iOS 27 a pair is one standing
@@ -2162,6 +2335,7 @@ static void CopyDiagnostics(void) {
     }
     if ([out rangeOfString:@"-- in UI"].location == NSNotFound || [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.weather"]) {
         int lines = 260;
+        if (gWeather) for (int i = 0; i < 3; i++) [out appendFormat:@"\nglass %d at %@ symbol was at %@", i, NSStringFromCGRect(gSkyAt[i]), NSStringFromCGPoint(gSkyFrom[i])];
         for (UIWindow *w in Windows()) if (!w.hidden) { [out appendFormat:@"\n-- bottom of %@\n", NSStringFromClass(w.class)]; CollectBottom(w.layer, w.layer, 0, out, &lines); }
     }
     int left = 8;
@@ -2222,6 +2396,8 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.navBars && NSClassFromString(@"_UINavigationBarContentView") && NSClassFromString(@"_UIBarBackground")) %init(NavBars);
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.MobileSMS"] && NSClassFromString(@"CKNavigationBarCanvasView")) %init(ChatBar);
         if (RG.toolbars) %init(Toolbars);
+        gWeather = RG.toolbars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.weather"];
+        if (gWeather) { %init(Sky); WatchSky(); }
         gMap = RG.navBars && [@[ @"com.apple.findmy", @"com.apple.Maps" ] containsObject:NSBundle.mainBundle.bundleIdentifier];
         gPhotos = RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"];
         if (gPhotos) { %init(PhotosPills); WatchLoose(); }
