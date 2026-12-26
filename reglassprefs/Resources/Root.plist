@@ -160,7 +160,7 @@
 			<key>key</key>
 			<string>controls</string>
 			<key>label</key>
-			<string>Switches and Sliders</string>
+			<string>Switches, Sliders, Choices</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>

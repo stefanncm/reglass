@@ -2563,6 +2563,7 @@ static void Refresh(UIView *v) {
     if ([v isKindOfClass:UITabBar.class] || [v isKindOfClass:UINavigationBar.class] || [v isKindOfClass:UIToolbar.class] || [v isKindOfClass:UISearchTextField.class] ||
         IsClass(v, @"_UIButtonBarStackView") || IsClass(v, @"_UINavigationBarContentView") || IsClass(v, @"_UIBarBackground")) [v setNeedsLayout];
     RGRefreshControls(v);
+    RGRefreshChoices(v);
     for (UIView *s in v.subviews) Refresh(s);
 }
 
@@ -2620,7 +2621,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (gPhotos && NSClassFromString(@"PXCuratedLibraryOverlayButton") && NSClassFromString(@"_UISystemBackgroundView")) %init(PhotosButtons);
         if (RG.navBars && Has(@"UIVisualEffectView", @"setBackgroundEffects:")) %init(BackEffectsGroup);
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.google.ios.youtube"]) { %init(Headers); WatchHeader(); }
-        if (RG.controls) RGStartControls();
+        if (RG.controls) { RGStartControls(); RGStartChoices(); }
         if (RG.menus) RGStartMenus();
         if (RG.alerts) RGStartAlerts();
         if (RG.whiteText) RGStartText();

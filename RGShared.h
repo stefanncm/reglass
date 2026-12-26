@@ -31,6 +31,10 @@ void RGStartControls(void);
 NSString *RGDescribeSlider(UISlider *s);
 void RGRefreshControls(UIView *v);   // after a settings change
 
+// RGChoices.x
+void RGStartChoices(void);
+void RGRefreshChoices(UIView *v);
+
 // RGMenus.x
 void RGStartMenus(void);
 NSString *RGMenuRowNote(void);   // for the diagnostics
