@@ -8,7 +8,7 @@
 #import <notify.h>
 #import <sys/utsname.h>
 
-static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey;
+static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey;
 
 #define TRY(code) @try { code; } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
 
@@ -611,15 +611,60 @@ static BOOL HasOwnLook(UIView *v) {
     return NO;
 }
 
+// Apps' own pictures often have empty space on one side. This finds the part that can be seen, as
+// fractions of the picture; remembered with the picture.
+static CGRect Ink(UIImage *img) {
+    const CGRect whole = CGRectMake(0, 0, 1, 1);
+    if (!img || img.isSymbolImage || img.size.width < 6 || img.size.height < 6 || img.size.width > 90 || img.size.height > 90) return whole;
+    NSValue *known = objc_getAssociatedObject(img, &kInkKey);
+    if (known) return known.CGRectValue;
+    CGRect r = whole;
+    int w = (int)ceil(img.size.width * 2), h = (int)ceil(img.size.height * 2);
+    uint8_t *px = calloc((size_t)w * h, 1);
+    CGContextRef c = px ? CGBitmapContextCreate(px, w, h, 8, w, NULL, (CGBitmapInfo)kCGImageAlphaOnly) : NULL;
+    if (c) {
+        CGContextTranslateCTM(c, 0, h); CGContextScaleCTM(c, 1, -1);
+        UIGraphicsPushContext(c); [img drawInRect:CGRectMake(0, 0, w, h)]; UIGraphicsPopContext();
+        int x0 = w, x1 = -1, y0 = h, y1 = -1;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (px[y * w + x] > 60) { x0 = MIN(x0, x); x1 = MAX(x1, x); y0 = MIN(y0, y); y1 = MAX(y1, y); }
+        // Only when it is clearly off the middle: even space all around is fine as it is.
+        if (x1 >= x0 && y1 >= y0 && (abs(x0 + x1 + 1 - w) > 6 || abs(y0 + y1 + 1 - h) > 6))
+            r = CGRectMake((CGFloat)x0 / w, (CGFloat)y0 / h, (CGFloat)(x1 - x0 + 1) / w, (CGFloat)(y1 - y0 + 1) / h);
+        CGContextRelease(c);
+    }
+    free(px);
+    objc_setAssociatedObject(img, &kInkKey, [NSValue valueWithCGRect:r], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return r;
+}
+
+static CGRect InkIn(UIImageView *v) {
+    CGRect b = v.bounds, k = Ink(v.image), f = b;
+    CGSize z = v.image.size;
+    BOOL whole = k.size.width == 1 && k.size.height == 1;
+    if (v.image.isSymbolImage || z.width < 1 || z.height < 1) return b;
+    UIViewContentMode m = v.contentMode;
+    if (m == UIViewContentModeScaleAspectFit) {
+        CGFloat q = MIN(b.size.width / z.width, b.size.height / z.height);
+        f = CGRectMake(CGRectGetMidX(b) - z.width * q / 2, CGRectGetMidY(b) - z.height * q / 2, z.width * q, z.height * q);
+    } else if (m >= UIViewContentModeCenter) {   // the picture in its own size, somewhere in the view
+        BOOL left = m == UIViewContentModeLeft || m == UIViewContentModeTopLeft || m == UIViewContentModeBottomLeft, right = m == UIViewContentModeRight || m == UIViewContentModeTopRight || m == UIViewContentModeBottomRight;
+        BOOL top = m == UIViewContentModeTop || m == UIViewContentModeTopLeft || m == UIViewContentModeTopRight, bottom = m == UIViewContentModeBottom || m == UIViewContentModeBottomLeft || m == UIViewContentModeBottomRight;
+        f = CGRectMake(left ? 0 : right ? b.size.width - z.width : (b.size.width - z.width) / 2, top ? 0 : bottom ? b.size.height - z.height : (b.size.height - z.height) / 2, z.width, z.height);
+        f = CGRectOffset(f, b.origin.x, b.origin.y);
+        if (whole && m == UIViewContentModeCenter) return b;
+    } else if (whole || m != UIViewContentModeScaleToFill) return b;
+    return CGRectMake(f.origin.x + k.origin.x * f.size.width, f.origin.y + k.origin.y * f.size.height, k.size.width * f.size.width, k.size.height * f.size.height);
+}
+
 // Where a button's symbols and text are, in the button.
 static CGRect Glyphs(UIView *v, UIView *root, BOOL *text) {
     CGRect r = CGRectNull;
     for (UIView *s in v.subviews) {
-        if (s.hidden || s.alpha < .01 || [s isKindOfClass:RGGlassView.class]) continue;
+        if (s.hidden || s.alpha < .01 || [s isKindOfClass:RGGlassView.class] || [NSStringFromClass(s.class) containsString:@"MaskView"]) continue;
         BOOL label = [s isKindOfClass:UILabel.class] && ((UILabel *)s).text.length;
         BOOL image = [s isKindOfClass:UIImageView.class] && ((UIImageView *)s).image;
         if ((label || image) && s.bounds.size.width > 1) {
-            r = CGRectUnion(r, [s convertRect:s.bounds toView:root]);
+            r = CGRectUnion(r, [s convertRect:image ? InkIn((UIImageView *)s) : s.bounds toView:root]);
             if (label) *text = YES;
         } else r = CGRectUnion(r, Glyphs(s, root, text));
     }
@@ -820,7 +865,13 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             }
             if (fabs(dx) > (isnan(edge) ? 40 : 80)) { all = NO; continue; }   // mid-transition
             if (title) edge = leading ? CGRectGetMaxX(inBar) + dx : CGRectGetMinX(inBar) + dx;
-            for (NSUInteger i = 0; i < count; i++) Move(group[i], dx + closer[i], -lift);
+            for (NSUInteger i = 0; i < count; i++) {
+                UIView *v = group[i]; BOOL t = NO;
+                CGRect q = ButtonGlyphs(v, &t);
+                CGFloat dy = t || CGRectIsNull(q) ? 0 : CGRectGetMidY(v.bounds) - CGRectGetMidY(q);
+                if (fabs(dy) < 2.5 || fabs(dy) > 14) dy = 0;
+                Move(v, dx + closer[i], dy - lift);
+            }
             RGGlassView *g = used < pool.count ? pool[used] : nil;
             BOOL fresh = !g;
             if (fresh) { g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; [pool addObject:g]; }
@@ -940,12 +991,14 @@ static void LayoutBackButton(UIView *content) {
         CGRect u = Glyphs(v, v, &text);
         if (CGRectIsNull(u) || u.size.width < 2) continue;
         CGFloat h = MIN(kGlassButton, MAX(32, content.bounds.size.height)), w = text ? u.size.width + 2 * kIconPad : h;
-        CGRect r = CGRectMake(CGRectGetMidX(u) - w / 2, CGRectGetMidY(v.bounds) - h / 2, w, h);
+        CGFloat dy = text ? 0 : CGRectGetMidY(v.bounds) - CGRectGetMidY(u);
+        if (fabs(dy) < 2.5 || fabs(dy) > 14) dy = 0;
+        CGRect r = CGRectMake(CGRectGetMidX(u) - w / 2, CGRectGetMidY(v.bounds) - h / 2 - dy, w, h);   // moves with the button
         CGFloat x = v.center.x - v.bounds.size.width / 2;
         BOOL rtl = v.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
         CGFloat dx = rtl ? content.bounds.size.width - kBarMargin - (x + CGRectGetMaxX(r)) : kBarMargin - (x + CGRectGetMinX(r));
         if (fabs(dx) > 40) dx = 0;
-        Move(v, dx, 0);
+        Move(v, dx, dy);
         RGGlassView *g = pool.firstObject;
         BOOL fresh = !g;
         if (fresh) [pool addObject:g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]];
