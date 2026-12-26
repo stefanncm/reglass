@@ -1,0 +1,52 @@
+# Tries Reglass in the iPhone simulator. Builds no package and publishes nothing.
+name: Simulator test
+on: { push: { branches: [sim-test] } }
+permissions: { contents: read }
+jobs:
+  sim:
+    strategy: { fail-fast: false, matrix: { os: [macos-14, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Simulators here
+        run: |
+          sw_vers; uname -m; ls -d /Applications/Xcode*.app; xcrun simctl list runtimes
+      - name: Build for the simulator
+        run: |
+          git clone -q --depth 1 https://github.com/theos/logos.git "$RUNNER_TEMP/logos"
+          mkdir -p build/Bars.app
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          CC="xcrun --sdk iphonesimulator clang -isysroot $SDK -target $(uname -m)-apple-ios15.0-simulator -fobjc-arc -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation"
+          make_dylib() { # source dir, output
+            perl "$RUNNER_TEMP/logos/bin/logos.pl" -c generator=internal "$1/Tweak.x" > "$1/Tweak.m"
+            $CC -dynamiclib -DRG_VERSION='"sim"' -Wno-everything "$1"/Tweak.m "$1"/RG*.m -I"$1" -o build/$2
+            codesign -fs - build/$2
+          }
+          git worktree add -q old 8cc119c
+          make_dylib old old.dylib
+          make_dylib . new.dylib
+          $CC sim/App.m -o build/Bars.app/Bars
+          /usr/libexec/PlistBuddy -c 'Add CFBundleIdentifier string com.stefanncm.bars' -c 'Add CFBundleExecutable string Bars' -c 'Add CFBundleName string Bars' -c 'Add CFBundlePackageType string APPL' -c 'Add CFBundleVersion string 1' -c 'Add CFBundleShortVersionString string 1' -c 'Add MinimumOSVersion string 15.0' -c 'Add LSRequiresIPhoneOS bool true' -c 'Add UILaunchScreen dict' -c 'Add UIDeviceFamily array' -c 'Add UIDeviceFamily:0 integer 1' build/Bars.app/Info.plist
+          codesign -fs - build/Bars.app
+      - name: Test
+        run: |
+          # the oldest and newest iOS 17 (or older) simulators on this Mac
+          xcrun simctl list runtimes -j | python3 -c "
+          import json,sys
+          r=[x for x in json.load(sys.stdin)['runtimes'] if x['isAvailable'] and x['name'].startswith('iOS')]
+          v=lambda x:tuple(map(int,x['version'].split('.')))
+          old=sorted([x for x in r if v(x)<(18,)],key=v)
+          pick=[old[0],old[-1]] if len(old)>1 else old
+          for x in pick: print(x['identifier'],x['version'])
+          " > runtimes.txt
+          if [ ! -s runtimes.txt ]; then
+            echo "no iOS 17 here, downloading it"; xcodebuild -downloadPlatform iOS -buildVersion 17.5 | tail -3 || true
+            xcrun simctl list runtimes -j | python3 -c "import json,sys;[print(x['identifier'],x['version']) for x in json.load(sys.stdin)['runtimes'] if x['isAvailable'] and x['version'].startswith('17')]" > runtimes.txt
+          fi
+          cat runtimes.txt
+          while read id ver; do sim/run.sh "$id" "$ver" < /dev/null; done < runtimes.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "sim-${{ matrix.os }}", path: out }
