@@ -8,7 +8,7 @@
 #import <notify.h>
 #import <sys/utsname.h>
 
-static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey;
+static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey, kWantKey;
 
 #define TRY(code) @try { code; } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
 
@@ -125,6 +125,7 @@ static const CGFloat kMiniSize = 48, kMiniMargin = 28, kButtonHeight = 48;
 @property (nonatomic, strong) UIView *bubble;      // behind the selected tab
 @property (nonatomic, strong) UIControl *expand;   // takes the tap that brings a shrunk bar back
 @property (nonatomic, strong) UIColor *oldTint;
+@property (nonatomic, copy) NSArray<UIView *> *own;   // tabs the app drew over iOS's (Reddit)
 @property (nonatomic) BOOL mini, on, setTint;
 @property (nonatomic) NSInteger selected;
 @end
@@ -218,15 +219,41 @@ static void WhiteTabs(UITabBar *b, RGTabState *s) {
     }
 }
 
+static CGRect Glyphs(UIView *v, UIView *root, BOOL *text);
+
+// Some apps leave iOS's tabs empty and draw their own over them: n views next to each other.
+static NSArray<UIView *> *OwnTabs(UIView *v, UITabBar *b, NSInteger n, int depth) {
+    NSMutableArray<UIView *> *kids = [NSMutableArray new];
+    for (UIView *k in v.subviews) {
+        if (k.hidden || k.alpha < .01 || [k isKindOfClass:RGGlassView.class] || IsClass(k, @"UITabBarButton") || IsClass(k, @"_UIBarBackground")) continue;
+        BOOL text = NO;
+        CGFloat w = k.bounds.size.width, h = k.bounds.size.height;
+        if (w >= 20 && w < b.bounds.size.width / n * 1.3 && h >= 20 && h < 100 && !CGRectIsNull(Glyphs(k, k, &text))) [kids addObject:k];
+    }
+    if ((NSInteger)kids.count == n && n > 1) {
+        [kids sortUsingComparator:^NSComparisonResult(UIView *x, UIView *y) { return [@(x.center.x) compare:@(y.center.x)]; }];
+        CGFloat apart = kids[1].center.x - kids[0].center.x;   // side by side, evenly: a symbol and its label aren't tabs
+        BOOL even = apart > 40;
+        for (NSInteger i = 2; i < n; i++) if (fabs(kids[i].center.x - kids[i - 1].center.x - apart) > 12) even = NO;
+        if (even) return kids;
+    }
+    if (depth > 0) for (UIView *k in v.subviews) {
+        if (k.hidden || [k isKindOfClass:RGGlassView.class] || IsClass(k, @"UITabBarButton") || IsClass(k, @"_UIBarBackground")) continue;
+        NSArray *a = OwnTabs(k, b, n, depth - 1);
+        if (a) return a;
+    }
+    return nil;
+}
+
 // Photos and Music keep their tabs grey whatever the bar says, so the tabs themselves are asked too.
-static void WhiteTab(UIView *v, UITraitCollection *t) {
+static void WhiteTab(UIView *v, UITraitCollection *t, BOOL any) {
     if ([v isKindOfClass:UILabel.class]) {
         UILabel *l = (UILabel *)v;
-        if (IsClass(l, @"UITabBarButtonLabel") && l.textColor && Grey(l.textColor, t) && !SameColour(l.textColor, UIColor.labelColor, t)) l.textColor = UIColor.labelColor;
+        if ((any || IsClass(l, @"UITabBarButtonLabel")) && l.textColor && Grey(l.textColor, t) && !SameColour(l.textColor, UIColor.labelColor, t)) l.textColor = UIColor.labelColor;
     } else if (IsClass(v, @"UITabBarSwappableImageView")) {
         if (Grey(v.tintColor, t) && !SameColour(v.tintColor, UIColor.labelColor, t)) v.tintColor = UIColor.labelColor;
     }
-    for (UIView *k in v.subviews) WhiteTab(k, t);
+    for (UIView *k in v.subviews) WhiteTab(k, t, any);
 }
 
 static void ResetTabBar(UITabBar *b, RGTabState *s) {
@@ -235,7 +262,13 @@ static void ResetTabBar(UITabBar *b, RGTabState *s) {
     [s.glass removeFromSuperview]; [s.bubble removeFromSuperview]; [s.expand removeFromSuperview];
     HideBackground(b, NO);
     if (s.setTint) { b.unselectedItemTintColor = s.oldTint; s.oldTint = nil; s.setTint = NO; }
-    for (UIView *v in b.subviews) if (IsClass(v, @"UITabBarButton")) { v.alpha = 1; v.transform = CGAffineTransformIdentity; FindLabel(v).alpha = 1; }
+    for (UIView *v in s.own) Unmove(v);
+    s.own = nil;
+    for (UIView *v in b.subviews) if (IsClass(v, @"UITabBarButton")) {
+        v.alpha = 1; v.transform = CGAffineTransformIdentity; FindLabel(v).alpha = 1;
+        objc_setAssociatedObject(v, &kWantKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [b setNeedsLayout];   // iOS's own places again
 }
 
 // Runs after iOS has laid the bar out.
@@ -252,7 +285,15 @@ static void LayoutTabBar(UITabBar *b) {
     if (n < 1 || extra || b.bounds.size.width < 200 || b.bounds.size.height < kTabHeight + kTabMargin - 1) { if (s) ResetTabBar(b, s); return; }
     [buttons sortUsingComparator:^NSComparisonResult(UIView *x, UIView *y) { return [@(x.center.x) compare:@(y.center.x)]; }];
 
+    // Has the app drawn its own tabs over iOS's?
+    BOOL empty = YES;
+    for (UIView *v in buttons) { BOOL t = NO; if (!CGRectIsNull(Glyphs(v, v, &t))) empty = NO; }
+    NSArray<UIView *> *own = OwnTabs(b, b, n, 3);
+    if (empty && !own) { if (s) ResetTabBar(b, s); return; }   // nothing here that could be moved onto glass
+
     s = TabState(b, YES);
+    s.own = own;
+    if (own) s.mini = NO;
     if (!s.glass) {
         s.glass = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
         s.bubble = [UIView new];
@@ -315,12 +356,21 @@ static void LayoutTabBar(UITabBar *b) {
             CGFloat half = MIN(left, right);
             f = CGRectMake(centre[i] - half, CGRectGetMinY(r) + kTabInset, 2 * half, kButtonHeight);
         }
+        objc_setAssociatedObject(v, &kWantKey, [NSValue valueWithCGRect:f], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         Place(v, f);
+        if (s.own) {
+            UIView *k = s.own[i]; BOOL t = NO;
+            CGRect g = Glyphs(k, k, &t);
+            CGPoint at = [k.superview convertPoint:CGPointMake(k.center.x - k.bounds.size.width / 2 + CGRectGetMidX(g), k.center.y - k.bounds.size.height / 2 + CGRectGetMidY(g)) toView:b];
+            CGFloat dy = CGRectGetMidY(r) - at.y, right = centre[i] - at.x;
+            [UIView performWithoutAnimation:^{ Move(k, right, fabs(dy) < 24 ? dy : 0); }];
+            if (sel >= 0 && i != sel) WhiteTab(k, b.traitCollection, YES);
+        }
         CGFloat al = !s.mini || i == MAX(sel, 0) ? 1 : 0, ll = s.mini ? 0 : 1;
         if (!Same(v.alpha * 100, al * 100)) v.alpha = al;
         UILabel *l = FindLabel(v);
         if (!Same(l.alpha * 100, ll * 100)) l.alpha = ll;
-        if (sel >= 0 && i != sel) WhiteTab(v, b.traitCollection);
+        if (sel >= 0 && i != sel) WhiteTab(v, b.traitCollection, NO);
     }
 
     // The bubble glides to the tab that was picked.
@@ -344,6 +394,7 @@ static void LayoutTabBar(UITabBar *b) {
 %hook UITabBar
 // Not layoutSubviews: apps with their own kind of tab bar do their layout there, after iOS's.
 - (void)layoutSublayersOfLayer:(CALayer *)layer {
+    if (layer == self.layer) for (UIView *v in TabState(self, NO).own) Unmove(v);
     %orig;
     if (layer == self.layer) Work(self, ^{ LayoutTabBar(self); });
 }
@@ -365,6 +416,14 @@ static void LayoutTabBar(UITabBar *b) {
     if (other && TabState(self, NO).on) { SetMini(self, NO); [self setNeedsLayout]; }
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)old { %orig; [self setNeedsLayout]; }
+%end
+// Apps that place the tabs once more, later, would pull them off the glass.
+%hook UITabBarButton
+- (void)setFrame:(CGRect)f {
+    UIView *me = (UIView *)self, *bar = me.superview;
+    NSValue *want = objc_getAssociatedObject(me, &kWantKey);
+    %orig(want && [bar isKindOfClass:UITabBar.class] && TabState((UITabBar *)bar, NO).on ? want.CGRectValue : f);
+}
 %end
 %end
 
