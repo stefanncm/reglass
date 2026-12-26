@@ -911,11 +911,11 @@ static BOOL Painted(UIView *v, int depth) {
     return NO;
 }
 
-typedef struct { CGRect rect; BOOL ring; } RGPaint;
+typedef struct { CGRect rect; BOOL ring; CGFloat clear; } RGPaint;
 
 // What a small painted button shows: where, in which colour, and whether it is a symbol in a circle.
 static RGPaint LookAt(UIView *v, UIColor *__strong *keep) {
-    RGPaint out = { CGRectNull, NO };
+    RGPaint out = { CGRectNull, NO, 0 };
     CGSize z = v.bounds.size;
     if (z.width < 8 || z.height < 8 || z.width > 64 || z.height > 64) return out;
     const int k = 2; int w = (int)ceil(z.width) * k, h = (int)ceil(z.height) * k;
@@ -948,6 +948,15 @@ static RGPaint LookAt(UIView *v, UIColor *__strong *keep) {
                     if (px[4 * ((size_t)MIN(MAX(ey, 0), h - 1) * w + MIN(MAX(ex, 0), w - 1)) + 3] > 90) edge++;
                     if (px[4 * ((size_t)MIN(MAX(iy, 0), h - 1) * w + MIN(MAX(ix, 0), w - 1)) + 3] > 90) in++;
                 }
+                // Inwards from the edge: where the circle's own line is over.
+                for (double q = R - 1; q > R * .45; q -= .5) {
+                    int hit = 0;
+                    for (int i = 0; i < 48; i++) {
+                        double t = i * M_PI / 24; int qx = (int)lround(cx + cos(t) * q), qy = (int)lround(cy + sin(t) * q);
+                        if (px[4 * ((size_t)MIN(MAX(qy, 0), h - 1) * w + MIN(MAX(qx, 0), w - 1)) + 3] > 6) hit++;
+                    }
+                    if (hit < 17) { out.clear = (q - .5) / k; break; }
+                }
                 out.ring = edge > 21 && in < 16;   // a circle around a symbol, not a filled one or a photo
             }
         }
@@ -971,7 +980,7 @@ static void Repaint(UIView *v, UIView *bar, BOOL on) {
     if (paint) v.layer.filters = RGOneColour(RGIsDark(bar) ? 1 : 0); else if (was) v.layer.filters = nil;
     if (p.ring) {
         CAShapeLayer *m = [v.layer.mask isKindOfClass:CAShapeLayer.class] ? (CAShapeLayer *)v.layer.mask : [CAShapeLayer layer];
-        CGFloat r = p.rect.size.width / 2 - 2.4;
+        CGFloat r = p.clear > 0 ? p.clear : p.rect.size.width / 2 - 2.4;
         [CATransaction begin]; [CATransaction setDisableActions:YES];
         m.frame = v.bounds;
         m.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(CGRectGetMidX(p.rect) - r, CGRectGetMidY(p.rect) - r, 2 * r, 2 * r)].CGPath;
@@ -983,34 +992,15 @@ static void Repaint(UIView *v, UIView *bar, BOOL on) {
 
 // The symbols and text of a bar button; a small button that draws itself some other way counts as
 // one symbol in its middle.
-// The small round blur an app's own button had around its symbol (Weather's "..."): the symbol is in
-// the middle of that, not in the middle of the button.
-static UIView *RoundBlur(UIView *v, int depth) {
-    for (UIView *s in v.subviews) {
-        CGSize z = s.bounds.size;
-        if (s.hidden || [s isKindOfClass:RGGlassView.class]) continue;
-        if ([s isKindOfClass:UIVisualEffectView.class] && fabs(z.width - z.height) < 1.5 && z.width > 15 && z.width < 37) return s;
-        UIView *k = depth > 0 ? RoundBlur(s, depth - 1) : nil;
-        if (k) return k;
-    }
-    return nil;
-}
-
 static CGRect ButtonGlyphs(UIView *v, BOOL *text) {
     CGRect q = Glyphs(v, v, text);
     CGSize z = v.bounds.size;
-    if (!*text && z.width <= 60 && z.height <= 60 && !IsClass(v, @"_UIButtonBarButton")) {
-        UIView *b = RoundBlur(v, 5);
-        CGPoint c = b ? [b convertPoint:CGPointMake(CGRectGetMidX(b.bounds), CGRectGetMidY(b.bounds)) toView:v] : CGPointZero;
-        CGFloat w = CGRectIsNull(q) ? 22 : MIN(q.size.width, 30), h = CGRectIsNull(q) ? 22 : MIN(q.size.height, 30);
-        if (b) return CGRectMake(c.x - w / 2, c.y - h / 2, w, h);
-    }
-    if (CGRectIsNull(q) && z.width > 14 && z.width <= 50 && z.height > 14 && z.height <= 50 && !IsClass(v, @"_UIButtonBarButton") && HasControl(v, 3))
-        q = CGRectMake(z.width / 2 - 11, z.height / 2 - 11, 22, 22);
     if (CGRectIsNull(q) && z.width > 14 && z.width <= 60 && z.height > 14 && z.height <= 60 && !IsClass(v, @"_UIButtonBarButton") && Painted(v, 4)) {
         UIColor *keep = nil;
         q = LookAt(v, &keep).rect;
     }
+    if (CGRectIsNull(q) && z.width > 14 && z.width <= 50 && z.height > 14 && z.height <= 50 && !IsClass(v, @"_UIButtonBarButton") && HasControl(v, 3))
+        q = CGRectMake(z.width / 2 - 11, z.height / 2 - 11, 22, 22);
     return q;
 }
 
