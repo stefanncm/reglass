@@ -25,3 +25,25 @@ __attribute__((constructor)) static void load(void) {
     loading = NO;
     NSLog(@"RGCHECK loaded %s", strrchr(getenv("RGLIBS"), '/'));
 }
+// Closes welcome screens, then writes down how the bars are built.
+static void bars(UIView *v, NSMutableString *o) {
+    if ([v isKindOfClass:UITabBar.class] || [v isKindOfClass:UINavigationBar.class] || [v isKindOfClass:UIToolbar.class] || [v isKindOfClass:UISearchBar.class])
+        { [o appendFormat:@"-- in %@\n%@\n", v.superview.class, [v valueForKey:@"recursiveDescription"]]; return; }
+    for (UIView *s in v.subviews) bars(s, o);
+}
+__attribute__((constructor)) static void later(void) {
+    char *file = getenv("RGDUMP"); if (!file) return;
+    file = strdup(file);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        for (UIWindowScene *sc in UIApplication.sharedApplication.connectedScenes) for (UIWindow *w in sc.windows)
+            if (w.rootViewController.presentedViewController) [w.rootViewController dismissViewControllerAnimated:NO completion:nil];
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 7 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        NSMutableString *o = [NSMutableString new];
+        for (UIWindowScene *sc in UIApplication.sharedApplication.connectedScenes) for (UIWindow *w in sc.windows) {
+            [o appendFormat:@"WINDOW %@ hidden %d root %@ alpha %.1f\n%@\n", w.class, w.hidden, w.rootViewController.class, w.alpha, [w.rootViewController valueForKey:@"_printHierarchy"]];
+            bars(w, o);
+        }
+        [o writeToFile:@(file) atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    });
+}
