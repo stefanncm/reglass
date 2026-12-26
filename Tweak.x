@@ -100,11 +100,10 @@ static UIView *Ancestor(UIView *v, Class c, int depth) {
 }
 
 // A bar with a colour or picture of the app's own (say, a green title bar) keeps its look.
-static BOOL gWeather;
 static BOOL HasOwnColour(UIBarAppearance *a, UIColor *barTint, UIView *bar) {
     if (a.backgroundImage) return YES;
     UIColor *c = a.backgroundColor ?: barTint;
-    if (!c || gWeather) return NO;   // Weather colours its bar like the sky behind it
+    if (!c) return NO;
     CGFloat h, s = 0, b = 0, al = 1;
     if (![[c resolvedColorWithTraitCollection:bar.traitCollection] getHue:&h saturation:&s brightness:&b alpha:&al]) return NO;
     return al > .3 && ((s > .25 && b > .2) || (RGIsDark(bar) ? b > .5 : b < .5));   // colourful, or light in dark mode, or dark in light mode
@@ -2103,6 +2102,29 @@ static void CollectPills(UIView *v, NSMutableString *out, int *left) {
     for (UIView *s in v.subviews) CollectPills(s, out, left);
 }
 
+// Everything drawn along the bottom of the screen, for bars that aren't bars to iOS (Weather's).
+// No text and no pictures, only what the parts are and where.
+static void CollectBottom(CALayer *l, CALayer *top, int depth, NSMutableString *out, int *left) {
+    if (*left < 1 || depth > 60) return;
+    CGSize z = top.bounds.size;
+    CGRect r = [l convertRect:l.bounds toLayer:top];
+    BOOL here = CGRectGetMaxY(r) > z.height - 86 && r.origin.y < z.height && CGRectGetMaxX(r) > 0 && r.origin.x < z.width;
+    if (here && r.size.width > .1 && r.size.height > .1) {
+        (*left)--;
+        id v = l.delegate;
+        [out appendFormat:@"%d %@%@%@ {%.1f %.1f %.1f %.1f} o%.2f%@%@%@", depth, NSStringFromClass(l.class), v ? @"/" : @"", v ? NSStringFromClass([v class]) : @"", r.origin.x, r.origin.y, r.size.width, r.size.height, l.opacity,
+            l.hidden ? @" hidden" : @"", l.masksToBounds ? @" clips" : @"", l.contents ? @" drawn" : @""];
+        if (l.mask) { CGRect m = [l convertRect:l.mask.frame toLayer:top]; [out appendFormat:@" mask %@ {%.0f %.0f %.0f %.0f}", NSStringFromClass(l.mask.class), m.origin.x, m.origin.y, m.size.width, m.size.height]; }
+        if (l.backgroundColor && CGColorGetAlpha(l.backgroundColor) > 0) [out appendFormat:@" bg %@", [UIColor colorWithCGColor:l.backgroundColor]];
+        if (l.compositingFilter) [out appendFormat:@" mix %@", l.compositingFilter];
+        for (id f in l.filters) [out appendFormat:@" f:%@", f];
+        if ([v isKindOfClass:UIView.class] && [((UIView *)v).nextResponder isKindOfClass:UIViewController.class]) [out appendFormat:@" of %@", [((UIView *)v).nextResponder class]];
+        [out appendString:@"\n"];
+    }
+    if (l.hidden || (l.masksToBounds && !here)) return;
+    for (CALayer *k in [l.sublayers copy]) CollectBottom(k, top, depth + 1, out, left);
+}
+
 static NSArray<UIWindow *> *Windows(void) {
     NSMutableArray *a = [NSMutableArray new];
     for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
@@ -2126,6 +2148,10 @@ static void CopyDiagnostics(void) {
             int i = 0; for (CALayer *q = l; q && i < 9; q = q.superlayer, i++) [out appendFormat:@" < %@/%@ {%.1f %.1f %.1f %.1f}%@", NSStringFromClass(q.class), NSStringFromClass([q.delegate class]), q.frame.origin.x, q.frame.origin.y, q.frame.size.width, q.frame.size.height, q.masksToBounds ? @"c" : @""];
             [out appendString:@"\n"];
         }
+    }
+    if ([out rangeOfString:@"-- in UI"].location == NSNotFound || [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.weather"]) {
+        int lines = 260;
+        for (UIWindow *w in Windows()) if (!w.hidden) { [out appendFormat:@"\n-- bottom of %@\n", NSStringFromClass(w.class)]; CollectBottom(w.layer, w.layer, 0, out, &lines); }
     }
     int left = 8;
     for (UIWindow *w in Windows()) if (!w.hidden) CollectPills(w, out, &left);
@@ -2185,7 +2211,6 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.navBars && NSClassFromString(@"_UINavigationBarContentView") && NSClassFromString(@"_UIBarBackground")) %init(NavBars);
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.MobileSMS"] && NSClassFromString(@"CKNavigationBarCanvasView")) %init(ChatBar);
         if (RG.toolbars) %init(Toolbars);
-        gWeather = [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.weather"];
         gMap = RG.navBars && [@[ @"com.apple.findmy", @"com.apple.Maps" ] containsObject:NSBundle.mainBundle.bundleIdentifier];
         gPhotos = RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"];
         if (gPhotos) { %init(PhotosPills); WatchLoose(); }
