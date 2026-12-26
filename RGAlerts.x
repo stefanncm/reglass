@@ -134,6 +134,11 @@ static void DressRow(UIView *row, UIView *group) {
     CGAffineTransform t = CGAffineTransformMake(scale, 0, 0, scale, dx, 0);
     if (fabs(l.transform.a - t.a) > .005 || fabs(l.transform.tx - t.tx) > .25) l.transform = t;
     UIAlertAction *a = [v respondsToSelector:@selector(action)] ? [(RGActionView *)v action] : nil;
+    // A button that can't be used yet: iOS's grey is close to white here, so the words and the capsule
+    // step back further.
+    CGFloat there = a && !a.enabled ? .5 : 1;
+    if (fabs(l.alpha - there) > .01) l.alpha = there;
+    if (fabs(f.alpha - there) > .01) f.alpha = there;
     // Greyed out buttons, iOS's red ones, and those an app gave a colour of its own, keep it.
     if ((a && !a.enabled) || a.style == UIAlertActionStyleDestructive || !Plain(Own(a), v)) return;
     UIColor *c = UIColor.labelColor;
@@ -370,8 +375,16 @@ static CGFloat Grown(CGFloat v) { return [[UIFontMetrics metricsForTextStyle:UIF
 %end
 %end
 
+// What iOS puts behind a button when a finger comes down, and under Cancel, is square. It was seen for one
+// frame before it was hidden (0.2.10 to 0.2.14): an empty mask from the start, so nothing of it ever shows.
+static UIView *Unseen(UIView *v) {
+    if (On() && [v isKindOfClass:UIView.class] && !v.layer.mask) v.layer.mask = [CALayer layer];
+    return v;
+}
+
 %group AlertButtons
 %hook UIInterfaceActionConcreteVisualStyle_iOSAlert
+- (id)newActionBackgroundViewForViewState:(id)state { return Unseen(%orig); }
 - (CGSize)minimumActionContentSize { CGSize z = %orig; if (On()) z.height = MAX(z.height, kRow); return z; }
 - (id)_regularActionFont { return On() ? Button() : %orig; }
 - (id)_preferredActionFont { return On() ? Button() : %orig; }
@@ -380,6 +393,7 @@ static CGFloat Grown(CGFloat v) { return [[UIFontMetrics metricsForTextStyle:UIF
 
 %group SheetButtons
 %hook UIInterfaceActionConcreteVisualStyle_iOSSheet
+- (id)newActionBackgroundViewForViewState:(id)state { return Unseen(%orig); }
 - (id)_regularActionFont { return On() ? Button() : %orig; }
 - (id)_preferredActionFont { return On() ? Button() : %orig; }
 %end
@@ -408,6 +422,6 @@ void RGStartAlerts(void) {
     if (Owns(@"UIAlertControllerVisualStyle", @[ @"_labelHorizontalInsets" ])) %init(Insets);
     if (Owns(@"UIAlertControllerVisualStyle", @[ @"_scaledMarginAboveTitleLabelFirstBaselineInAlertControllerView:titleText:", @"_scaledMarginAboveMessageLabelFirstBaseline", @"_scaledMarginBelowTitleLabelLastBaseline", @"_scaledMarginBelowMessageLabelLastBaseline", @"_scaledMarginBelowLastLabelLastBaseline" ])) %init(Margins);
     if (Owns(@"UIInterfaceActionConcreteVisualStyle_iOS", @[ @"actionTitleLabelColorForViewState:" ])) %init(Colours);
-    if (Owns(@"UIInterfaceActionConcreteVisualStyle_iOSAlert", @[ @"minimumActionContentSize", @"_regularActionFont", @"_preferredActionFont" ])) %init(AlertButtons);
-    if (Owns(@"UIInterfaceActionConcreteVisualStyle_iOSSheet", @[ @"_regularActionFont", @"_preferredActionFont" ])) %init(SheetButtons);
+    if (Owns(@"UIInterfaceActionConcreteVisualStyle_iOSAlert", @[ @"minimumActionContentSize", @"_regularActionFont", @"_preferredActionFont", @"newActionBackgroundViewForViewState:" ])) %init(AlertButtons);
+    if (Owns(@"UIInterfaceActionConcreteVisualStyle_iOSSheet", @[ @"_regularActionFont", @"_preferredActionFont", @"newActionBackgroundViewForViewState:" ])) %init(SheetButtons);
 }
