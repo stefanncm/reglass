@@ -1244,9 +1244,39 @@ static UIView *Picture(UIView *v, BOOL after) {
     return box;
 }
 
+// Photos keeps a button invisible until it may be used (Select in Recently Deleted, before Face ID) and
+// shows it without laying the bar out again: such bars are looked at again (see WatchLoose).
+static BOOL gPhotos;
+static NSHashTable<UIView *> *gStacks;
+static char kLateKey;
+
+static UIVisualEffectView *OldBlur(UIView *v, int depth) {
+    if (v.hidden || v.alpha < .01 || [v isKindOfClass:RGGlassView.class]) return nil;
+    if ([v isKindOfClass:UIVisualEffectView.class] && Blurs((UIVisualEffectView *)v)) return (UIVisualEffectView *)v;
+    if (depth > 0) for (UIView *k in v.subviews) { UIVisualEffectView *f = OldBlur(k, depth - 1); if (f) return f; }
+    return nil;
+}
+
+static void LateButtons(void) {
+    for (UIView *u in gStacks.allObjects) {
+        UIStackView *stack = (UIStackView *)u;
+        if (!stack.window || stack.hidden) continue;
+        for (UIView *v in stack.arrangedSubviews) {
+            BOOL text = NO;
+            if (!OldBlur(v, 6) || CGRectIsNull(Glyphs(v, v, &text))) continue;
+            int times = [objc_getAssociatedObject(v, &kLateKey) intValue];
+            if (times >= 12) continue;   // it won't take the glass: leave it alone
+            objc_setAssociatedObject(v, &kLateKey, @(times + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [stack setNeedsLayout];
+            break;
+        }
+    }
+}
+
 static void LayoutStack(UIStackView *stack) {
     UIView *bar = ButtonBar(stack, 6);
     if (!bar) return;
+    if (gPhotos) { if (!gStacks) gStacks = [NSHashTable weakObjectsHashTable]; [gStacks addObject:stack]; }
     BOOL nav = [bar isKindOfClass:UINavigationBar.class];
     BOOL on = nav ? NavOn((UINavigationBar *)bar) : ToolbarOn((UIToolbar *)bar);
     BOOL all = GlassButtons(stack, stack.arrangedSubviews, bar, on, nav ? 0 : ToolbarLift((UIToolbar *)bar));
@@ -1461,7 +1491,6 @@ static void LayoutHeader(void) {
 
 // In the Library these two float over the pictures, in no bar at all. They get the size and the
 // places they have in an album. What is inside them moves, not they themselves: Photos places them.
-static BOOL gPhotos;
 static NSHashTable<UIView *> *gLoose;
 static int gLooseBusy;
 
@@ -1551,8 +1580,10 @@ static void WatchLoose(void) {
     CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000002, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
         static CFTimeInterval last;
         CFTimeInterval now = CACurrentMediaTime();
-        if (!gLoose.count || now - last < .2 || gLooseBusy) return;
+        if (now - last < .2 || gLooseBusy) return;
         last = now;
+        TRY(LateButtons());
+        if (!gLoose.count) return;
         UIWindow *w = nil;
         for (UIView *v in gLoose) if (v.window) { w = v.window; break; }
         if (!w) return;
