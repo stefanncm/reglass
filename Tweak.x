@@ -2507,6 +2507,7 @@ static void CollectPanels(UIView *v, NSMutableString *out, int *left) {
         for (int i = 0; u && i < 9; i++, u = u.superview) [out appendFormat:@" %@{%.0f %.0f}%@%@", NSStringFromClass(u.class), u.bounds.size.width, u.bounds.size.height, u.clipsToBounds ? @"c" : @"", u.layer.mask ? @"m" : @""];
         [out appendString:@"\n"];
         if (alert) [out appendFormat:@"%@\n", RGAlertNote(v)];
+        if ([v isKindOfClass:UISegmentedControl.class]) [out appendFormat:@"%@\n", RGChoiceNote((UISegmentedControl *)v)];
         Describe(v, 0, out);
         return;
     }

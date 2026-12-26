@@ -16,22 +16,50 @@ static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch
 
 // ------------------------------------------------------------ inside a page ---
 
-static double HalfHeight(Class c, UITraitCollection *t, int size, double old) {
-    if (![c respondsToSelector:@selector(_defaultHeightForTraitCollection:size:)]) return old;
-    double h = [c _defaultHeightForTraitCollection:t size:size];
-    return h > 18 && h < 70 ? h / 2 : old;
+static const CGFloat kPageH = 44;   // as high as iOS 27's search field; an app that sets the height itself keeps it
+static CGFloat gRoom, gSeen[4];     // the height of the bar iOS is drawing for right now; what it said, for the diagnostics
+
+// iOS's own kind (also SwiftUI's), not those Apple's apps made for themselves.
+static BOOL Usual(Class c) {
+    NSString *k = NSStringFromClass(c);
+    for (NSString *p in @[ @"_", @"PX", @"PU", @"AVT", @"CN", @"SK", @"SU", @"CAF" ]) if ([k hasPrefix:p] && ![k containsString:@"SystemSegmentedControl"]) return NO;
+    return YES;
+}
+
+static double Round(Class c, UITraitCollection *t, int size, double old) {
+    double h = [c respondsToSelector:@selector(_defaultHeightForTraitCollection:size:)] ? [c _defaultHeightForTraitCollection:t size:size] : 0;
+    if (h < 18 || h > 70) return old;
+    if (h > 30 && h < kPageH && Usual(c)) h = kPageH;
+    if (gRoom > 16 && gRoom < h) h = gRoom;
+    return h / 2;
+}
+
+static CGSize Taller(UISegmentedControl *s, CGSize z) {
+    if (On() && z.height > 30 && z.height < kPageH && Usual(object_getClass(s))) z.height = kPageH;
+    return z;
 }
 
 %group Pages
 %hook UISegmentedControl
 + (double)_cornerRadiusForTraitCollection:(UITraitCollection *)t size:(int)size {
     double old = %orig;
-    return On() && old > 0 ? MAX(HalfHeight(self, t, size, old), old) : old;
+    return On() && old > 0 ? MAX(Round(self, t, size, old), old) : old;
 }
 + (double)_sectionIndicatorInsetForTraitCollection:(UITraitCollection *)t size:(int)size {
     double old = %orig;
-    return On() && old > .5 && old < 3.5 ? 3.5 : old;
+    return On() && old > .5 && old < 4 ? 4 : old;
 }
+// One picture is made for every size of bar: never rounder than this one is high.
++ (id)_modernBackgroundSelected:(BOOL)selected shadow:(long long)shadow maximumSize:(CGSize)most highlighted:(BOOL)h traitCollection:(UITraitCollection *)t tintColor:(UIColor *)c size:(int)size {
+    CGFloat before = gRoom;
+    gRoom = most.height;
+    gSeen[selected ? 0 : 1] = most.height;
+    id image = %orig;
+    gRoom = before;
+    return image;
+}
+- (CGSize)sizeThatFits:(CGSize)f { return Taller(self, %orig); }
+- (CGSize)_intrinsicSizeWithinSize:(CGSize)f { return Taller(self, %orig); }
 - (void)layoutSubviews {
     %orig;
     // An app's bar may be lower than iOS's: never rounder than a half circle.
@@ -43,7 +71,7 @@ static double HalfHeight(Class c, UITraitCollection *t, int size, double old) {
 
 // ------------------------------------------------------- floating in Photos ---
 
-static const CGFloat kBarH = 48, kBarMargin = 21;   // high; from the edge of the screen, like the tab bar
+static const CGFloat kBarH = 55, kBarMargin = 21;   // high; from the edge of the screen, like the tab bar
 static char kGlassKey, kEffectKey, kDoneKey;
 static NSHashTable<UIView *> *gBars;
 
@@ -119,6 +147,8 @@ static void DressBar(UIView *bar) {
         CGFloat room = bar.window ? bar.window.bounds.size.width - 2 * kBarMargin : 0;
         BOOL placed = seg.translatesAutoresizingMaskIntoConstraints;
         if (placed && !fixed && room > 200 && b.size.width > room && b.size.width < room + 30) r = CGRectInset(b, (b.size.width - room) / 2, 0);
+        // If Photos keeps its own height, the bar grows upwards, away from the tab bar.
+        if (r.size.height < kBarH - .5) { r.origin.y -= kBarH - r.size.height; r.size.height = kBarH; }
         if (!CGRectEqualToRect(glass.frame, r)) glass.frame = r;
         CGRect f = seg.superview == bar ? r : [seg.superview convertRect:r fromView:bar];
         if (placed && !CGRectEqualToRect(seg.frame, f)) seg.frame = f;
@@ -190,16 +220,50 @@ static BOOL Owns(Class c, NSString *sel) {
     return m && m != class_getInstanceMethod(class_getSuperclass(c), s);
 }
 
+static BOOL Takes(Class c, NSString *sel, unsigned at, const char *type) {
+    Method m = c ? class_getInstanceMethod(c, NSSelectorFromString(sel)) : NULL;
+    char a[32] = "";
+    if (!m || method_getNumberOfArguments(m) <= at) return NO;
+    method_getArgumentType(m, at, a, sizeof a);
+    return !strcmp(a, type);
+}
+
+// Where the bar stands out of the view Photos made for it, it takes touches too.
+static void WiderTouches(Class bar) {
+    SEL s = NSSelectorFromString(@"pointInside:withEvent:");
+    Method m = class_getInstanceMethod(bar, s);
+    if (!m || Owns(bar, @"pointInside:withEvent:")) return;
+    class_addMethod(bar, s, imp_implementationWithBlock(^BOOL(UIView *me, CGPoint p, UIEvent *e) {
+        RGGlassView *g = objc_getAssociatedObject(me, &kGlassKey);
+        return CGRectContainsPoint(me.bounds, p) || (g.superview == me && CGRectContainsPoint(g.frame, p));
+    }), method_getTypeEncoding(m));
+}
+
 // Called while the app is loading: nothing here may ask UIKit anything.
 void RGStartChoices(void) {
     NSString *radius = @"_cornerRadiusForTraitCollection:size:", *inset = @"_sectionIndicatorInsetForTraitCollection:size:";
     // (Not UISegmentedControl.class: that wakes UIKit up.)
     Class any = NSClassFromString(@"UISegmentedControl"), bar = NSClassFromString(@"PXCuratedLibraryZoomLevelControl"), seg = NSClassFromString(@"_PXCuratedLibraryZoomLevelSegmentedControl");
-    if (Asks(any, radius) && Asks(any, inset) && Owns(any, @"layoutSubviews")) %init(Pages);
+    NSString *picture = @"_modernBackgroundSelected:shadow:maximumSize:highlighted:traitCollection:tintColor:size:";
+    Class kinds = any ? object_getClass(any) : Nil;
+    if (Asks(any, radius) && Asks(any, inset) && Owns(any, @"layoutSubviews") && Owns(any, @"sizeThatFits:") && Owns(any, @"_intrinsicSizeWithinSize:") && Takes(any, @"_intrinsicSizeWithinSize:", 2, "{CGSize=dd}")
+        && Takes(kinds, picture, 3, "q") && Takes(kinds, picture, 4, "{CGSize=dd}") && Takes(kinds, picture, 8, "i")) %init(Pages);
     if (class_getInstanceVariable(bar, "_segmentedControl") && class_getInstanceVariable(bar, "_backgroundEffectView") && Owns(bar, @"sizeThatFits:") && Owns(bar, @"layoutSubviews")
-        && Asks(seg, radius) && Owns(object_getClass(seg), radius) && Owns(any, @"setTitleTextAttributes:forState:") && Owns(any, @"setSelectedSegmentTintColor:")) { %init(Photos); WatchBars(); }
+        && Asks(seg, radius) && Owns(object_getClass(seg), radius) && Owns(any, @"setTitleTextAttributes:forState:") && Owns(any, @"setSelectedSegmentTintColor:")) { %init(Photos); WiderTouches(bar); WatchBars(); }
 }
 
 void RGRefreshChoices(UIView *v) {
     if ([gBars containsObject:v]) [v setNeedsLayout];
+}
+
+// For the diagnostics.
+NSString *RGChoiceNote(UISegmentedControl *s) {
+    Class c = object_getClass(s);
+    NSMutableString *o = [NSMutableString stringWithFormat:@"choices: on %d usual %d floating %d high %.1f fits %.1f round %.1f drawn for %.1f/%.1f", On(), Usual(c), Floating(s),
+        s.bounds.size.height, [s sizeThatFits:CGSizeZero].height, s.layer.cornerRadius, gSeen[0], gSeen[1]];
+    for (UIView *v in s.subviews) if ([v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image) {
+        UIImage *i = ((UIImageView *)v).image;
+        [o appendFormat:@" [%@ %.0fx%.1f picture %.1fx%.1f caps %.1f %.1f]", NSStringFromClass(v.class), v.bounds.size.width, v.bounds.size.height, i.size.width, i.size.height, i.capInsets.top, i.capInsets.left];
+    }
+    return o;
 }

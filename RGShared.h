@@ -34,6 +34,7 @@ void RGRefreshControls(UIView *v);   // after a settings change
 // RGChoices.x
 void RGStartChoices(void);
 void RGRefreshChoices(UIView *v);
+NSString *RGChoiceNote(UISegmentedControl *s);   // for the diagnostics
 
 // RGMenus.x
 void RGStartMenus(void);
