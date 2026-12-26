@@ -6,8 +6,8 @@
 #import "RGShared.h"
 #import <objc/runtime.h>
 
-static char kGlassKey, kLineKey, kHomeKey, kPlacesKey, kPhaseKey;
-static NSHashTable<UIView *> *gMenus;
+static char kGlassKey, kLineKey, kHomeKey, kPlacesKey, kPhaseKey, kAwayKey;
+static NSHashTable<UIView *> *gMenus, *gAway;
 
 // Measured on iOS 27.0.1, in points: the middle of the symbols, the start of the words, the corners.
 static const CGFloat kIcon = 39, kText = 64, kTightIcon = 29, kTightText = 50, kPlainText = 24, kCorner = 34, kMore = 5, kLineInset = 24;
@@ -224,6 +224,54 @@ static void KeepTitle(UIView *list, UIView *content) {
     if (PlacesOf(list, &own)) PlaceRow(content, from && [objc_getAssociatedObject(list, &kPhaseKey) intValue] != 1 ? above : own);
 }
 
+static void FadeRows(UIView *collection, CGFloat alpha) {
+    for (UIView *c in collection.subviews) if (Named(c, @"_UIContextMenuCell") || Named(c, @"_UIContextMenuHeaderView")) c.alpha = alpha;
+}
+
+static NSString *Text(UIView *v) {
+    if ([v isKindOfClass:UILabel.class]) return ((UILabel *)v).text;
+    for (UIView *k in v.subviews) { NSString *t = Text(k); if (t.length) return t; }
+    return nil;
+}
+
+// The row a submenu was opened from. Its title stands for that row while it is open.
+static UIView *SourceRow(UIView *list) {
+    UIView *collection = Find(list, UICollectionView.class, 3), *title = TitleOf(collection), *content = title ? Content(title) : nil, *parent = Parent(list);
+    NSString *name = content ? Text(content) : nil;
+    if (!name.length || !parent) return nil;
+    UIView *found = nil;
+    for (UIView *c in Rows(Find(parent, UICollectionView.class, 3), parent.bounds.size.width)) {
+        if (![Text(c) isEqualToString:name]) continue;
+        for (UIView *k in c.subviews) if ([k isKindOfClass:UIImageView.class] && [SymbolName(((UIImageView *)k).image) hasPrefix:@"chevron"]) return c;
+        if (!found) found = c;
+    }
+    return found;
+}
+
+// That row is out of sight as long as the submenu is there: both were seen, a little apart (0.2.4).
+// Worked out anew every time, so a row comes back however the submenu went.
+static void OneTitle(void) {
+    NSMutableArray<UIView *> *away = [NSMutableArray new];
+    if (On()) for (UIView *m in gMenus.allObjects) {
+        if (!m.window || m.hidden || m.alpha < .5 || ![objc_getAssociatedObject(m, &kGlassKey) superview]) continue;
+        UIView *r = SourceRow(m);
+        if (r) [away addObject:r];
+    }
+    if (!away.count && !gAway.count) return;
+    if (!gAway) gAway = [NSHashTable weakObjectsHashTable];
+    [UIView performWithoutAnimation:^{
+        for (UIView *r in gAway.allObjects) if (![away containsObject:r]) {
+            r.alpha = [objc_getAssociatedObject(r, &kAwayKey) doubleValue];
+            objc_setAssociatedObject(r, &kAwayKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [gAway removeObject:r];
+        }
+        for (UIView *r in away) {
+            if (![gAway containsObject:r]) { objc_setAssociatedObject(r, &kAwayKey, @(r.alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC); [gAway addObject:r]; }
+            if (r.alpha > 0) r.alpha = 0;
+        }
+    }];
+}
+
 // The title starts and ends exactly where the row stands in the menu below, and glides to its place in
 // the submenu in between; the glass comes and goes softly. phase: 1 open, 2 closing.
 static void MoveTitle(UIView *list, UIView *collection, RGGlassView *g) {
@@ -235,7 +283,7 @@ static void MoveTitle(UIView *list, UIView *collection, RGGlassView *g) {
     int was = [objc_getAssociatedObject(list, &kPhaseKey) intValue], now = Closing(collection, title) ? 2 : 1;
     UIView *line = objc_getAssociatedObject(title, &kLineKey);
     if (!was) {
-        if (from) [UIView performWithoutAnimation:^{ PlaceRow(content, above); g.strength = 0; line.alpha = 0; }];
+        if (from) [UIView performWithoutAnimation:^{ PlaceRow(content, above); g.strength = g.edgeStrength = 0; line.alpha = 0; }];
         if (now == 2) return;   // iOS first makes it as small as the row, then lets it grow
     }
     if (was != now) objc_setAssociatedObject(list, &kPhaseKey, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -244,8 +292,14 @@ static void MoveTitle(UIView *list, UIView *collection, RGGlassView *g) {
     if (was == now || !from) { [UIView performWithoutAnimation:place]; return; }
     UIViewAnimationOptions o = UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction;
     [UIView animateWithDuration:.32 delay:0 options:o | UIViewAnimationOptionCurveEaseOut animations:place completion:nil];
-    if (now == 1) [UIView animateWithDuration:.14 delay:0 options:o animations:^{ g.strength = 1; line.alpha = 1; } completion:nil];
-    else [UIView animateWithDuration:.2 delay:.2 options:o animations:^{ g.strength = 0; line.alpha = 0; } completion:nil];
+    if (now == 1) {
+        if (was == 2) FadeRows(collection, 1);
+        [UIView animateWithDuration:.09 delay:0 options:o animations:^{ g.strength = g.edgeStrength = 1; line.alpha = 1; } completion:nil];
+        return;
+    }
+    // The edge and the other rows go first, so that there is only one of each when the menu below shows.
+    [UIView animateWithDuration:.18 delay:0 options:o animations:^{ g.edgeStrength = 0; line.alpha = 0; FadeRows(collection, 0); } completion:nil];
+    [UIView animateWithDuration:.2 delay:.18 options:o animations:^{ g.strength = 0; } completion:nil];
 }
 
 // ------------------------------------------------------------------- menu ---
@@ -267,10 +321,13 @@ static void DressMenu(UIView *list) {
     if (!blur) return;
     RGGlassView *g = objc_getAssociatedObject(list, &kGlassKey);
     CGRect f = CGRectInset(clip.frame, 0, -kMore);
+    BOOL submenu = TitleOf(collection) != nil;
+    if (g && g.keepsEdge != submenu) { g.keepsEdge = submenu; [g setNeedsLayout]; }
     if (g.superview != list) {
         if (!g) {
             g = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
             g.corner = kCorner;
+            g.keepsEdge = submenu;
             objc_setAssociatedObject(list, &kGlassKey, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         [UIView performWithoutAnimation:^{ g.frame = f; [list insertSubview:g belowSubview:clip]; [g layoutIfNeeded]; }];
@@ -324,6 +381,7 @@ static void WatchMenus(void) {
     CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000005, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
         if (!gMenus.count) return;
         for (UIView *m in gMenus.allObjects) if (m.window) Safe(^{ DressMenu(m); });
+        Safe(^{ OneTitle(); });
     });
     CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
     CFRelease(o);

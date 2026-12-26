@@ -43,5 +43,7 @@ typedef NS_ENUM(int, RGStyle) { RGStyleGlass, RGStyleStrip };
 @property (nonatomic) BOOL edgeless;
 @property (nonatomic) CGFloat corner;   // 0: a capsule
 @property (nonatomic) CGFloat strength; // 0 - 1, to fade it in and out
+@property (nonatomic) CGFloat edgeStrength;
+@property (nonatomic) BOOL keepsEdge;   // the same edge at every height
 - (void)refresh;             // after a settings change
 @end

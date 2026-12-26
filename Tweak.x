@@ -255,9 +255,17 @@ static NSArray<UIView *> *OwnTabs(UIView *v, UITabBar *b, NSInteger n, int depth
 // Photos and Music keep their tabs grey whatever the bar says, so the tabs themselves are asked too.
 // A tab that was just picked gets the colour iOS wanted for its symbol in the meantime.
 static char kAskedKey;
+static BOOL gOurs;   // this colour is ours, not iOS's wish
 static void AsAsked(UIView *v) {
     if (IsClass(v, @"UITabBarSwappableImageView")) { id c = objc_getAssociatedObject(v, &kAskedKey); if (c) v.tintColor = c == NSNull.null ? nil : c; }
     for (UIView *k in v.subviews) AsAsked(k);
+}
+
+// The colour of the selected tab: none of the others wears it. One that was selected can keep it (Photos).
+static BOOL BarColour(UIView *v, UIColor *c) {
+    UIView *b = v;
+    for (int i = 0; b && i < 8 && ![b isKindOfClass:UITabBar.class]; i++) b = b.superview;
+    return [b isKindOfClass:UITabBar.class] && SameColour(c, b.tintColor, v.traitCollection);
 }
 
 static void WhiteTab(UIView *v, UITraitCollection *t, BOOL any) {
@@ -265,7 +273,7 @@ static void WhiteTab(UIView *v, UITraitCollection *t, BOOL any) {
         UILabel *l = (UILabel *)v;
         if ((any || IsClass(l, @"UITabBarButtonLabel")) && l.textColor && Grey(l.textColor, t) && !SameColour(l.textColor, UIColor.labelColor, t)) l.textColor = UIColor.labelColor;
     } else if (IsClass(v, @"UITabBarSwappableImageView")) {
-        if (Grey(v.tintColor, t) && !SameColour(v.tintColor, UIColor.labelColor, t)) v.tintColor = UIColor.labelColor;
+        if ((Grey(v.tintColor, t) || BarColour(v, v.tintColor)) && !SameColour(v.tintColor, UIColor.labelColor, t)) { gOurs = YES; v.tintColor = UIColor.labelColor; gOurs = NO; }
     }
     // Over a page that shines through, iOS draws the tabs inside a "vibrant" effect, which is grey
     // whatever colour they have (Photos' Library).
@@ -417,7 +425,7 @@ static UIColor *NotGrey(UIView *v, UIColor *c) {
     for (int i = 0; b && i < 4 && !IsClass(b, @"UITabBarButton"); i++) b = b.superview;
     // No colour of its own means the bar's: iOS does that to every symbol while a submenu opens, and the
     // tabs that aren't selected turned blue.
-    if (!b || !objc_getAssociatedObject(b, &kDullKey) || (c && !Grey(c, v.traitCollection))) return c;
+    if (!b || !objc_getAssociatedObject(b, &kDullKey) || (c && !Grey(c, v.traitCollection) && !(IsClass(v, @"UITabBarSwappableImageView") && BarColour(v, c)))) return c;
     return UIColor.labelColor;
 }
 
@@ -454,7 +462,7 @@ static UIColor *NotGrey(UIView *v, UIColor *c) {
 - (void)setTextColor:(UIColor *)c { %orig(NotGrey((UIView *)self, c)); }
 %end
 %hook UITabBarSwappableImageView
-- (void)setTintColor:(UIColor *)c { objc_setAssociatedObject(self, &kAskedKey, c ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC); %orig(NotGrey((UIView *)self, c)); }
+- (void)setTintColor:(UIColor *)c { if (!gOurs) objc_setAssociatedObject(self, &kAskedKey, c ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC); %orig(NotGrey((UIView *)self, c)); }
 %end
 %hook UIVisualEffectView
 - (void)setEffect:(UIVisualEffect *)e { %orig(e && IsClass(self.superview, @"UITabBarButton") && objc_getAssociatedObject(self.superview, &kDullKey) ? nil : e); }

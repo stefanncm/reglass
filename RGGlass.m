@@ -119,7 +119,7 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
 - (instancetype)initWithStyle:(RGStyle)style {
     if ((self = [super initWithFrame:CGRectZero])) {
         _style = style;
-        _strength = 1;
+        _strength = _edgeStrength = 1;
         self.userInteractionEnabled = NO;   // glass never takes touches
         self.isAccessibilityElement = NO;
         self.accessibilityElementsHidden = YES;
@@ -174,7 +174,11 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
         if (panel) r = _corner;
         _backdrop.layer.cornerRadius = r;
         BOOL tall = b.size.height > b.size.width + 1;   // the map buttons: a capsule standing up
-        UIImage *img = b.size.width > 1 ? EdgeImage(panel ? 2 * r : tall ? b.size.width : b.size.height, dark) : nil;
+        // A submenu keeps one picture of the edge while it shrinks to a row: the small one, put in at the
+        // start, was pulled over the whole menu (0.2.4).
+        CGFloat round = r;
+        if (_keepsEdge && _corner > 0) { panel = YES; round = _corner; }
+        UIImage *img = b.size.width > 1 ? EdgeImage(panel ? 2 * round : tall ? b.size.width : b.size.height, dark) : nil;
         _edge.contents = (__bridge id)img.CGImage;
         _edge.contentsScale = img ? img.scale : 1;
         _edge.contentsCenter = img ? CGRectMake((img.size.width * img.scale / 2 - .5) / (img.size.width * img.scale), 0, 1 / (img.size.width * img.scale), 1) : CGRectMake(0, 0, 1, 1);
@@ -188,7 +192,8 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
 - (void)setCorner:(CGFloat)c { _corner = c; [self setNeedsLayout]; }
 - (void)setEdgeless:(BOOL)e { _edgeless = e; _edgeView.hidden = e; }
 // Not the alpha of the whole: a blur can't look through a view that is half transparent itself.
-- (void)setStrength:(CGFloat)s { _strength = s; _backdrop.alpha = s; _edgeView.alpha = s; }
+- (void)setStrength:(CGFloat)s { _strength = s; _backdrop.alpha = s; }
+- (void)setEdgeStrength:(CGFloat)s { _edgeStrength = s; _edgeView.alpha = s; }
 
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { return nil; }
 
