@@ -376,6 +376,77 @@ static void DressMenu(UIView *list) {
 %end
 %end
 
+// ------------------------------------------- the row that was held down ---
+
+// iOS keeps the row a menu was opened on grey until its whole closing animation is over, half a second
+// after the menu can be seen. It goes together with the menu here.
+@interface UICollectionViewCell (RGMenuRow)
+- (long long)_contextMenuGroupLocation;
+- (void)_setContextMenuGroupLocation:(long long)location;
+@end
+@interface UITableViewCell (RGMenuRow)
+- (BOOL)_isShowingCompactContextMenu;
+- (void)_setShowingCompactContextMenu:(BOOL)menu;
+@end
+
+static char kEndingKey;
+static void SetEnding(UIView *list, BOOL on) { objc_setAssociatedObject(list, &kEndingKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+static BOOL Ending(UIView *cell, Class c) {
+    UIView *v = cell.superview;
+    for (int i = 0; v && i < 5 && ![v isKindOfClass:c]; i++) v = v.superview;
+    return v && objc_getAssociatedObject(v, &kEndingKey);
+}
+
+static void MenuEnds(UIView *list, NSArray<UIView *> *cells, id<UIContextMenuInteractionAnimating> animator, void (^clear)(UIView *cell)) {
+    if (!On() || !animator) return;   // without it nobody would say when it is over
+    SetEnding(list, YES);
+    __weak UIView *weak = list;
+    [animator addCompletion:^{ if (weak) SetEnding(weak, NO); }];
+    [UIView animateWithDuration:.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        for (UIView *c in cells) clear(c);
+    } completion:nil];
+}
+
+%group CollectionRows
+%hook UICollectionView
+- (void)contextMenuInteraction:(id)i willDisplayMenuForConfiguration:(id)c animator:(id)a { SetEnding(self, NO); %orig; }
+- (void)contextMenuInteraction:(id)i willEndForConfiguration:(id)c animator:(id)a {
+    %orig;
+    UICollectionView *me = self;
+    Safe(^{ MenuEnds(me, me.visibleCells, a, ^(UIView *v) {
+        UICollectionViewCell *cell = (UICollectionViewCell *)v;
+        if (![cell _contextMenuGroupLocation] && !cell.highlighted) return;
+        if (cell.highlighted) cell.highlighted = NO;
+        if ([cell _contextMenuGroupLocation]) [cell _setContextMenuGroupLocation:0];
+        [cell layoutIfNeeded];
+    }); });
+}
+%end
+%hook UICollectionViewCell
+- (void)_setContextMenuGroupLocation:(long long)l { %orig(l && Ending(self, UICollectionView.class) ? 0 : l); }
+%end
+%end
+
+%group TableRows
+%hook UITableView
+- (void)contextMenuInteraction:(id)i willDisplayMenuForConfiguration:(id)c animator:(id)a { SetEnding(self, NO); %orig; }
+- (void)contextMenuInteraction:(id)i willEndForConfiguration:(id)c animator:(id)a {
+    %orig;
+    UITableView *me = self;
+    Safe(^{ MenuEnds(me, me.visibleCells, a, ^(UIView *v) {
+        UITableViewCell *cell = (UITableViewCell *)v;
+        if (![cell _isShowingCompactContextMenu] && !cell.highlighted) return;
+        if (cell.highlighted) cell.highlighted = NO;
+        if ([cell _isShowingCompactContextMenu]) [cell _setShowingCompactContextMenu:NO];
+        [cell layoutIfNeeded];
+    }); });
+}
+%end
+%hook UITableViewCell
+- (void)_setShowingCompactContextMenu:(BOOL)m { %orig(m && !Ending(self, UITableView.class)); }
+%end
+%end
+
 // Before each frame while a menu is open: iOS puts rows and lines in without laying the menu out.
 static void WatchMenus(void) {
     CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000005, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
@@ -387,9 +458,17 @@ static void WatchMenus(void) {
     CFRelease(o);
 }
 
+static BOOL Has(Class c, SEL s) { return c && class_getInstanceMethod(c, s); }
+
 // Called while the app is loading: nothing here may ask UIKit anything.
 void RGStartMenus(void) {
     if (!NSClassFromString(@"_UIContextMenuListView") || !NSClassFromString(@"_UIContextMenuCellContentView")) return;
     %init(Menus);
+    // Each only where this iOS has all of it.
+    SEL show = @selector(contextMenuInteraction:willDisplayMenuForConfiguration:animator:), end = @selector(contextMenuInteraction:willEndForConfiguration:animator:);
+    Class list = NSClassFromString(@"UICollectionView"), cell = NSClassFromString(@"UICollectionViewCell");
+    if (Has(list, show) && Has(list, end) && Has(cell, @selector(_contextMenuGroupLocation)) && Has(cell, @selector(_setContextMenuGroupLocation:))) %init(CollectionRows);
+    list = NSClassFromString(@"UITableView"); cell = NSClassFromString(@"UITableViewCell");
+    if (Has(list, show) && Has(list, end) && Has(cell, @selector(_isShowingCompactContextMenu)) && Has(cell, @selector(_setShowingCompactContextMenu:))) %init(TableRows);
     WatchMenus();
 }
