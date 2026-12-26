@@ -73,8 +73,7 @@ static CGSize Taller(UISegmentedControl *s, CGSize z) {
 // ------------------------------------------------------- floating in Photos ---
 
 static const CGFloat kBarH = 48, kBarMargin = 21;   // high; from the edge of the screen, like the tab bar
-static char kGlassKey, kEffectKey, kDoneKey, kTriesKey;
-static BOOL gExact;
+static char kGlassKey, kEffectKey, kDoneKey, kLessKey;
 static NSHashTable<UIView *> *gBars;
 
 static id Part(id o, const char *name, Class c) {
@@ -156,27 +155,21 @@ static void DressBar(UIView *bar) {
         }
         if (glass.superview != bar) [bar insertSubview:glass atIndex:0];
         else if (bar.subviews.firstObject != glass) [bar sendSubviewToBack:glass];
-        // As wide as the tab bar below it, unless Photos gave the choices widths of their own.
+        // As wide as the tab bar below it, once the choices are (see setWidth: below).
         CGRect r = b;
         CGFloat room = Room(), sum = 0;
+        for (NSUInteger i = 0; i < seg.numberOfSegments; i++) sum += [seg widthForSegmentAtIndex:i];
         BOOL placed = seg.translatesAutoresizingMaskIntoConstraints, wide = b.size.width > room + .5 && b.size.width < room + 30;
-        NSUInteger n = seg.numberOfSegments;
-        for (NSUInteger i = 0; i < n; i++) sum += [seg widthForSegmentAtIndex:i];
-        int tries = [objc_getAssociatedObject(seg, &kTriesKey) intValue];
-        if (wide && placed && sum > room + 1 && sum < room + 30 && tries < 4) {   // a few times only: never round and round
-            objc_setAssociatedObject(seg, &kTriesKey, @(tries + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            CGFloat less = (sum - room) / n;
-            gExact = YES;
-            for (NSUInteger i = 0; i < n; i++) [seg setWidth:[seg widthForSegmentAtIndex:i] - less forSegmentAtIndex:i];
-            gExact = NO;
-            sum = room;
-        }
-        if (wide && placed && sum < room + 1) r = CGRectInset(b, (b.size.width - room) / 2, 0);
+        if (wide && (sum < 1 || [objc_getAssociatedObject(seg, &kLessKey) boolValue])) r = CGRectInset(b, (b.size.width - room) / 2, 0);
         // If Photos keeps its own height, the bar grows upwards, away from the tab bar.
         if (r.size.height < kBarH - .5) { r.origin.y -= kBarH - r.size.height; r.size.height = kBarH; }
         if (!CGRectEqualToRect(glass.frame, r)) glass.frame = r;
         CGRect f = seg.superview == bar ? r : [seg.superview convertRect:r fromView:bar];
-        if (placed && !CGRectEqualToRect(seg.frame, f)) seg.frame = f;
+        if (placed) { if (!CGRectEqualToRect(seg.frame, f)) seg.frame = f; }
+        else {   // iOS places it: only moved, by as much as the glass is narrower
+            CGAffineTransform t = CGAffineTransformMakeTranslation(r.origin.x - b.origin.x, 0);
+            if (!CGAffineTransformEqualToTransform(seg.transform, t)) seg.transform = t;
+        }
         NoBlur(bar, blur);
     }];
 }
@@ -184,11 +177,9 @@ static void DressBar(UIView *bar) {
 // What Photos chose before Reglass was asked is handed in once more: the two methods at the end put
 // iOS 27's colours in.
 static void FirstTime(UIView *bar) {
-    if (!gBars) gBars = [NSHashTable weakObjectsHashTable];
     UISegmentedControl *seg = Part(bar, "_segmentedControl", UISegmentedControl.class);
     if (!On() || !Floating(seg) || objc_getAssociatedObject(seg, &kDoneKey)) return;
     objc_setAssociatedObject(seg, &kDoneKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // once: never round and round
-    [gBars addObject:bar];
     if ([seg respondsToSelector:@selector(_setSelectedSegmentVibrancyEffect:)]) [seg _setSelectedSegmentVibrancyEffect:nil];
     seg.selectedSegmentTintColor = Pill();
     for (NSNumber *s in @[ @(UIControlStateNormal), @(UIControlStateSelected) ])
@@ -200,6 +191,11 @@ static CGRect Above(UIView *seg) {   // the bar these choices are in
     return CGRectZero;
 }
 
+static void Known(UIView *bar) {   // before Photos works out the widths
+    if (!gBars) gBars = [NSHashTable weakObjectsHashTable];
+    if (![gBars containsObject:bar]) [gBars addObject:bar];
+}
+
 %group Photos
 %hook PXCuratedLibraryZoomLevelControl
 - (CGSize)sizeThatFits:(CGSize)fits {
@@ -209,7 +205,7 @@ static CGRect Above(UIView *seg) {   // the bar these choices are in
     if (On() && z.width > room && z.width < room + 30) z.width = room;
     return z;
 }
-- (void)layoutSubviews { %orig; Safe(^{ FirstTime((UIView *)self); DressBar((UIView *)self); }); }
+- (void)layoutSubviews { Safe(^{ Known((UIView *)self); }); %orig; Safe(^{ FirstTime((UIView *)self); DressBar((UIView *)self); }); }
 %end
 
 %hook _PXCuratedLibraryZoomLevelSegmentedControl
@@ -219,11 +215,14 @@ static CGRect Above(UIView *seg) {   // the bar these choices are in
 %hook UISegmentedControl
 - (void)setTitleTextAttributes:(NSDictionary *)a forState:(UIControlState)s { if (On() && Floating(self)) %orig(Plain(a, s), s); else %orig; }
 - (void)setSelectedSegmentTintColor:(UIColor *)c { if (On() && Floating(self)) %orig(Pill()); else %orig; }
-// The widths Photos worked out for its wider bar.
+// Photos works out widths for its own, wider bar (the choices overlap a little, so their sum says nothing).
 - (void)setWidth:(CGFloat)w forSegmentAtIndex:(NSUInteger)i {
     NSUInteger n = self.numberOfSegments;
-    CGFloat over = !gExact && On() && w > 30 && n > 1 && Floating(self) ? Above(self).size.width - Room() : 0;
-    %orig(over > 0 && over < 30 ? w - over / n : w, i);
+    if (!Floating(self)) { %orig; return; }
+    CGFloat over = On() && w > 30 && n > 1 ? Above(self).size.width - Room() : 0;
+    BOOL less = over > .5 && over < 30;
+    objc_setAssociatedObject(self, &kLessKey, @(less), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    %orig(less ? w - over / n : w, i);
 }
 %end
 %end
@@ -309,5 +308,6 @@ NSString *RGChoiceNote(UISegmentedControl *s) {
         UIImage *i = ((UIImageView *)v).image;
         [o appendFormat:@" [%@ %.0fx%.1f picture %.1fx%.1f caps %.1f %.1f]", NSStringFromClass(v.class), v.bounds.size.width, v.bounds.size.height, i.size.width, i.size.height, i.capInsets.top, i.capInsets.left];
     }
+    if (Floating(s)) [o appendFormat:@" narrower %d placed %d at %.1f in %.1f", [objc_getAssociatedObject(s, &kLessKey) boolValue], s.translatesAutoresizingMaskIntoConstraints, s.frame.origin.x, Above(s).size.width];
     return o;
 }
