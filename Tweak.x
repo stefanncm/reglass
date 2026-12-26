@@ -1789,6 +1789,7 @@ static __weak UITouch *gTouched; static CFTimeInterval gTouchedAt;
 // capsule without a line in it, a single one is a circle, and their symbols are white (or black).
 static BOOL gMap;
 static char kMapKey;
+static NSHashTable<UIVisualEffectView *> *gMapBlurs;
 
 static void MapInk(UIView *v) {
     if ([v isKindOfClass:RGGlassView.class]) return;
@@ -1809,10 +1810,14 @@ static void MapPill(UIVisualEffectView *e) {
     if (c.x < w.bounds.size.width * .75 || c.x > w.bounds.size.width) return;
     if (Ancestor(e, UINavigationBar.class, 14) || Ancestor(e, UIToolbar.class, 14) || Ancestor(e, UITabBar.class, 14) || Ancestor(e, UIScrollView.class, 14)) return;
     UIView *v = e, *old = [(NSHashTable *)objc_getAssociatedObject(e, &kMapKey) anyObject];   // all the buttons that stand together
-    while (v.superview && fabs(v.superview.bounds.size.width - z.width) < 3 && v.superview.bounds.size.height >= v.bounds.size.height - 1 && v.superview.bounds.size.height <= 110) v = v.superview;
+    // Only as far as it stays the same size, and never into the column the buttons stand in: that is as
+    // small as one button while the page is being built, and the glass ended up in there (0.1.13).
+    while (v.superview && ![v.superview isKindOfClass:UIStackView.class] && fabs(v.superview.bounds.size.width - z.width) < 3 && fabs(v.superview.bounds.size.height - z.height) < 3) v = v.superview;
     // 3D shows up later, in the same column: by then its blur was already refused as part of the pair's
     // glass, so being in there counts as well.
     if (!old && !Blurs(e) && !InPill(e)) return;
+    if (!gMapBlurs) gMapBlurs = [NSHashTable weakObjectsHashTable];
+    [gMapBlurs addObject:e];
     if (old && old != v) for (RGGlassView *g in GlassPool(old)) g.hidden = YES;
     NSMutableArray<UIView *> *look = [NSMutableArray new];
     if (!PillLook(v, look)) return;
@@ -1843,6 +1848,25 @@ static void MapPill(UIVisualEffectView *e) {
     if (g.superview != Host(v)) [Host(v) insertSubview:g atIndex:0];
     [UIView performWithoutAnimation:^{ Place(g, v.bounds); [g layoutIfNeeded]; }];
     [CATransaction commit];
+}
+
+// The app shows, hides and moves these without laying the blur out again: looked at now and then, only
+// while something happens on screen.
+static void WatchMap(void) {
+    CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000002, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
+        static CFTimeInterval last;
+        CFTimeInterval now = CACurrentMediaTime();
+        if (!gMapBlurs.count || now - last < .2) return;
+        last = now;
+        for (UIVisualEffectView *e in gMapBlurs.allObjects) {
+            UIView *v = [(NSHashTable *)objc_getAssociatedObject(e, &kMapKey) anyObject];
+            RGGlassView *g = v ? GlassPool(v).firstObject : nil;
+            if (!e.window || e.bounds.size.height < 36) continue;
+            if (!g || g.hidden || g.superview != Host(v) || !Same(g.bounds.size.height, e.bounds.size.height) || !Same(g.bounds.size.width, e.bounds.size.width) || Blurs(e)) Work(e, ^{ MapPill(e); });
+        }
+    });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
+    CFRelease(o);
 }
 
 static UIView *AControl(UIView *v, int depth) {
@@ -2445,6 +2469,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         gWeather = RG.toolbars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.weather"];
         if (gWeather) { %init(Sky); WatchSky(); }
         gMap = RG.navBars && [@[ @"com.apple.findmy", @"com.apple.Maps" ] containsObject:NSBundle.mainBundle.bundleIdentifier];
+        if (gMap) WatchMap();
         gPhotos = RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"];
         if (gPhotos) { %init(PhotosPills); WatchLoose(); }
         if (RG.navBars && Has(@"UIVisualEffectView", @"setBackgroundEffects:")) %init(BackEffectsGroup);
