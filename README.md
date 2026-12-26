@@ -20,6 +20,7 @@ and 16.5.1.
 - **Switches** and **sliders** in the sizes of iOS 27, in every app that uses iOS's own.
 - **Menus** on glass, with the symbols on the left and no lines between the items.
 - **Pop-ups** on one glass panel, with the text on the left and round buttons.
+- **White Text Instead of Blue**, off by default: blue text and buttons in white (black in light mode); links and tabs stay blue.
 
 It changes nothing on the Home Screen, so it can be installed next to GlassKit 27.
 

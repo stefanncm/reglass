@@ -2623,6 +2623,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.controls) RGStartControls();
         if (RG.menus) RGStartMenus();
         if (RG.alerts) RGStartAlerts();
+        if (RG.whiteText) RGStartText();
         if (RG.searchBars) %init(SearchFields);
         if (RG.searchBars && NSClassFromString(@"_UISearchBarSearchContainerView")) %init(SearchRow);
         if (RG.lists) {
