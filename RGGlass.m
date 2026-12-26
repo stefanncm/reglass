@@ -165,6 +165,8 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
     [CATransaction commit];
 }
 
+- (void)setEdgeless:(BOOL)e { _edgeless = e; _edge.hidden = e; }
+
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { return nil; }
 
 @end

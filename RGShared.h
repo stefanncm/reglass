@@ -31,5 +31,6 @@ BOOL RGIsDark(UIView *v);
 typedef NS_ENUM(int, RGStyle) { RGStyleGlass, RGStyleStrip };
 @interface RGGlassView : UIView
 - (instancetype)initWithStyle:(RGStyle)style;
+@property (nonatomic) BOOL edgeless;
 - (void)refresh;             // after a settings change
 @end

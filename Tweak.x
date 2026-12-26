@@ -796,33 +796,76 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
 
 static CGFloat ToolbarLift(UIToolbar *t) { return t.window && t.window.safeAreaInsets.bottom < 1 ? 12 : 0; }
 
+// Titles are moved by moving what is inside them, not the title view: iOS places that itself while
+// pages change, and would undo or animate the move.
+static CGFloat TitleShift(UIView *v) { return v.layer.sublayerTransform.m41 + v.transform.tx; }
+
+static void SetTitleShift(UIView *v, CGFloat dx) {
+    if (Same(TitleShift(v), dx)) return;
+    [UIView performWithoutAnimation:^{
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        if ([v isKindOfClass:UILabel.class]) Move(v, dx, 0);
+        else v.layer.sublayerTransform = CATransform3DMakeTranslation(dx, 0, 0);
+        [CATransaction commit];
+    }];
+    objc_setAssociatedObject(v, &kTitleKey, fabs(dx) > .1 ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 static void ShiftTitle(UIView *content, UINavigationBar *bar) {
     if (!content || !IsClass(content, @"_UINavigationBarContentView")) return;
-    BOOL on = NavOn(bar);
-    if (content.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft) on = NO;
-    CGFloat width = content.bounds.size.width, end = 0, limit = width - kBarMargin;
+    BOOL on = NavOn(bar) && content.effectiveUserInterfaceLayoutDirection != UIUserInterfaceLayoutDirectionRightToLeft;
+    CGFloat width = content.bounds.size.width, end = 0, fading = 0, limit = width - kBarMargin;
     for (UIView *v in content.subviews) {
-        if (v.hidden || v.alpha < .01) continue;
+        if (v.hidden) continue;
+        BOOL shown = v.alpha > .01;
         for (RGGlassView *g in objc_getAssociatedObject(v, &kGlassKey)) {
             if (g.hidden || !g.superview) continue;
             CGRect r = [g convertRect:g.bounds toView:content];
-            if (CGRectGetMidX(r) < width * .4) end = MAX(end, CGRectGetMaxX(r)); else limit = MIN(limit, CGRectGetMinX(r) - 8);
+            if (CGRectGetMidX(r) > width * .4) { if (shown) limit = MIN(limit, CGRectGetMinX(r) - 8); }
+            else if (shown) end = MAX(end, CGRectGetMaxX(r)); else fading = MAX(fading, CGRectGetMaxX(r));
         }
     }
     for (UIView *v in content.subviews) {
         BOOL text = NO, moved = objc_getAssociatedObject(v, &kTitleKey) != nil;
         if (IsClass(v, @"_UIButtonBarStackView") || IsClass(v, @"_UIButtonBarButton") || [v isKindOfClass:RGGlassView.class] || v.hidden) continue;
+        if (on && moved && (v.alpha < .01 || !end) && (end || fading)) continue;   // on its way out: stays where it is
+        if (moved) SetTitleShift(v, 0);   // measured where iOS put it; put back before anything is drawn
         CGRect g = Glyphs(v, v, &text);
         CGFloat dx = 0;
         if (on && end > 0 && text && !CGRectIsNull(g)) {
-            CGRect r = CGRectOffset([v convertRect:g toView:content], -v.transform.tx, 0);
-            CGFloat need = end + 10 - CGRectGetMinX(r);
-            if (need > 0 && need < 60 && CGRectGetMinX(r) > 0) dx = MAX(0, MIN(need, limit - CGRectGetMaxX(r)));
+            CGFloat left = v.center.x - v.bounds.size.width / 2 + CGRectGetMinX(g), need = end + 10 - left;
+            if (need > 0 && need < 60 && left > 0) dx = MAX(0, MIN(need, limit - left - g.size.width));
         }
-        if (!dx && !moved) continue;
-        Move(v, dx, 0);
-        objc_setAssociatedObject(v, &kTitleKey, dx ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (dx || moved) SetTitleShift(v, dx);
     }
+}
+
+// While pages change, iOS fades out a picture of the old buttons, cut at the edges the buttons had
+// before they stood on glass, and without the glass (a picture can't look through). This makes the
+// picture as big as the glass and puts real glass behind it.
+static BOOL gSnapping;
+static UIView *Picture(UIView *v, BOOL after) {
+    if (gSnapping || !v.window) return nil;
+    NSMutableArray<RGGlassView *> *glass = [NSMutableArray new];
+    for (RGGlassView *g in objc_getAssociatedObject(v, &kGlassKey)) if (!g.hidden && [g isDescendantOfView:v]) [glass addObject:g];
+    if (!glass.count) return nil;
+    CGRect all = v.bounds;
+    for (RGGlassView *g in glass) all = CGRectUnion(all, CGRectInset([g convertRect:g.bounds toView:v], -1, -1));
+    gSnapping = YES;
+    UIView *shot = [v resizableSnapshotViewFromRect:all afterScreenUpdates:after withCapInsets:UIEdgeInsetsZero];
+    gSnapping = NO;
+    if (!shot) return nil;
+    UIView *box = [[UIView alloc] initWithFrame:v.bounds];
+    box.userInteractionEnabled = NO;
+    for (RGGlassView *g in glass) {
+        RGGlassView *copy = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+        copy.edgeless = YES;   // the picture has the edge
+        copy.frame = [g convertRect:g.bounds toView:v];
+        [box addSubview:copy];
+    }
+    shot.frame = all;
+    [box addSubview:shot];
+    return box;
 }
 
 static void LayoutStack(UIStackView *stack) {
@@ -882,6 +925,7 @@ static void LayoutBackButton(UIView *content) {
 %hook _UIButtonBarButton
 // The app's colour often arrives after the layout. (Asking for a new layout here instead would
 // go round forever if something sets the colour on every layout.)
+- (UIView *)snapshotViewAfterScreenUpdates:(BOOL)after { return Picture((UIView *)self, after) ?: %orig; }
 - (void)tintColorDidChange {
     %orig;
     UIView *me = (UIView *)self, *bar = ButtonBar(me, 8);
@@ -916,6 +960,7 @@ static void LayoutBackButton(UIView *content) {
 %end
 %hook _UIButtonBarStackView
 - (void)layoutSubviews { %orig; Work((UIView *)self, ^{ LayoutStack((UIStackView *)self); }); }
+- (UIView *)snapshotViewAfterScreenUpdates:(BOOL)after { return Picture((UIView *)self, after) ?: %orig; }
 %end
 %end
 
@@ -984,7 +1029,7 @@ static void LayoutChatBar(UIView *c) {
 %group NavBars
 %hook _UINavigationBarContentView
 - (void)layoutSubviews {
-    for (UIView *v in ((UIView *)self).subviews) if (objc_getAssociatedObject(v, &kTitleKey)) Move(v, 0, 0);
+    for (UIView *v in ((UIView *)self).subviews) if ([v isKindOfClass:UILabel.class] && objc_getAssociatedObject(v, &kTitleKey)) SetTitleShift(v, 0);
     %orig;
     Work((UIView *)self, ^{ LayoutBackButton((UIView *)self); });
 }
