@@ -1,12 +1,12 @@
 // Reglass, Phase 2: iOS 27's share sheet, step 1.
 //
-// iOS 17 builds it in two places. The app that shares owns the sheet: here it becomes a card that
-// doesn't touch the edges of the screen until it is pulled up. What is in it is drawn by a small helper
-// app of iOS (on older versions by the app itself): there the buttons and lists change.
+// iOS 17 draws all of it, the sheet too, in a small helper app of its own (com.apple.sharinguiservice);
+// older versions draw it in the app that shares. In that app iOS 17 only has a window for the helper,
+// as large as the screen: nothing may ever be put over it, or it gets no touches (0.2.20 did that).
 // Every part is looked up by name and left alone when it isn't there.
 #import "RGShared.h"
 #import <objc/runtime.h>
-#import <objc/message.h>
+#import <notify.h>
 
 static BOOL On(void) { return RG.enabled && RG.appOn && RG.share; }
 static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); } }
@@ -26,18 +26,13 @@ static BOOL Owns(Class c, NSString *sel) {
 // ---------------------------------------------------------------- the card ---
 
 static const CGFloat kGap = 9, kLowest = .64, kHighest = .82;   // from the edges; how much of the screen the sheet covers when it is a card, and when it isn't any more
-static char kShareKey, kEdgeKey, kClipKey, kOldKey;
+static char kShareKey, kEdgeKey, kTryKey, kOldKey;
 static NSHashTable<UIView *> *gCards;
 
-static UIViewController *Sharer(UIView *drop) {
-    static Class c; if (!c) c = NSClassFromString(@"UIActivityViewController");
-    if (!c) return nil;
-    id d = Value(drop, @"_delegate");
-    if ([d isKindOfClass:UIPresentationController.class]) {
-        UIViewController *p = [(UIPresentationController *)d presentedViewController];
-        return [p isKindOfClass:c] ? p : nil;
-    }
-    for (UIView *v = ViewOf(drop, @"contentView"); v; v = v.subviews.firstObject) if ([v.nextResponder isKindOfClass:c]) return (UIViewController *)v.nextResponder;
+// The share sheet's contents, if they are drawn right here in this sheet.
+static UIViewController *Contents(UIView *v, Class c, int depth) {
+    if ([v.nextResponder isKindOfClass:c]) return (UIViewController *)v.nextResponder;
+    if (depth > 0) for (UIView *k in v.subviews) { UIViewController *f = Contents(k, c, depth - 1); if (f) return f; }
     return nil;
 }
 
@@ -48,23 +43,12 @@ static CGFloat Round(UIView *drop) {   // follows the corner of the screen
     return MAX(36, r - kGap);
 }
 
-// Options and Edit Actions may open over the sheet and stand out of it: then nothing is cut off.
-static BOOL StandsOut(UIView *drop, UIViewController *sharer) {
-    id scene = Value(sharer, @"_remoteSheet");
-    SEL s = NSSelectorFromString(@"_viewClipsToBounds");
-    if (![scene respondsToSelector:s]) return NO;
-    BOOL cuts = ((BOOL (*)(id, SEL))objc_msgSend)(scene, s);
-    NSNumber *first = objc_getAssociatedObject(drop, &kClipKey);
-    if (!first) objc_setAssociatedObject(drop, &kClipKey, first = @(cuts), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    return first.boolValue && !cuts;
-}
-
-static void LayCard(UIView *drop, UIView *content, UIViewController *sharer) {
+static void LayCard(UIView *drop, UIView *content) {
     CGSize all = drop.superview.bounds.size;
     CGRect b = drop.bounds;
     CALayer *l = content.layer;
     RGGlassView *edge = objc_getAssociatedObject(drop, &kEdgeKey);
-    if (all.width > 500 || all.height < all.width || b.size.width < all.width - 1 || b.size.height < 120 || StandsOut(drop, sharer)) {   // iPhone, upright
+    if (all.width > 500 || all.height < all.width || b.size.width < all.width - 1 || b.size.height < 120 || (drop.frame.origin.y < 1 && b.size.height > all.height - 1)) {   // iPhone, upright, and really a sheet
         if (!edge || edge.hidden) return;
         edge.hidden = YES;
         NSArray *old = objc_getAssociatedObject(drop, &kOldKey);
@@ -103,16 +87,19 @@ static void DressCard(UIView *drop) {
     if (known && !known.boolValue) return;
     UIView *content = ViewOf(drop, @"contentView");
     if (!content || !content.superview) return;
-    UIViewController *sharer = Sharer(drop);   // gone again while the sheet closes
     if (!known) {
-        if (!sharer && !drop.window) return;
-        objc_setAssociatedObject(drop, &kShareKey, @(sharer != nil), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        if (!sharer) return;
+        Class c = NSClassFromString(@"UIActivityContentViewController");
+        if (!c) return;
+        BOOL share = Contents(content, c, 8) != nil;
+        int tries = [objc_getAssociatedObject(drop, &kTryKey) intValue];
+        if (!share && tries < 20) { objc_setAssociatedObject(drop, &kTryKey, @(tries + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC); return; }   // not in there yet?
+        objc_setAssociatedObject(drop, &kShareKey, @(share), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!share) return;
         if (!gCards) gCards = [NSHashTable weakObjectsHashTable];
         [gCards addObject:drop];
     }
     busy = YES;
-    @try { LayCard(drop, content, sharer); } @finally { busy = NO; }
+    @try { LayCard(drop, content); } @finally { busy = NO; }
 }
 
 %group Card
@@ -233,7 +220,6 @@ static void DressInside(UIViewController *c) {
     if (!row) { row = NSClassFromString(@"UIActivityActionGroupCell"); foot = NSClassFromString(@"_UIActivityContentFooterView"); }
     [UIView performWithoutAnimation:^{
         UICollectionView *list = (UICollectionView *)ViewOf(c, @"activityCollectionView");
-        [list layoutIfNeeded];
         for (UIView *k in list.subviews) {
             if (row && [k isKindOfClass:row]) DressRow(k);
             else if (foot && [k isKindOfClass:foot]) DressEdit(k);
@@ -280,9 +266,10 @@ static void DressInside(UIViewController *c) {
 %end
 %end
 
-%group Scene
-%hook SHSheetScene
-- (void)_setViewClipsToBounds:(BOOL)c { %orig; for (UIView *d in gCards.allObjects) [d setNeedsLayout]; }
+// How round the lists are.
+%group Sections
+%hook _UICollectionViewListLayoutSection
+- (double)_effectiveCornerRadius { double r = %orig; return On() && r > 4 && r < 26 ? 26 : r; }
 %end
 %end
 
@@ -294,11 +281,11 @@ static void StartInside(void) {
     done = YES;
     if (Owns(c, @"viewDidLayoutSubviews") && Owns(c, @"collectionView:willDisplayCell:forItemAtIndexPath:")) %init(Contents);
     if (Owns(NSClassFromString(@"SHSheetContentLayoutSpec"), @"actionsLayoutSectionConfigurationWithEnvironment:")) %init(Rows);
-    if (Owns(NSClassFromString(@"SHSheetScene"), @"_setViewClipsToBounds:")) %init(Scene);
+    if (RGIsShareHelper() && Owns(NSClassFromString(@"_UICollectionViewListLayoutSection"), @"_effectiveCornerRadius")) %init(Sections);   // apps have it from Tweak.x
     CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000008, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
         for (UIViewController *v in gInside.allObjects) if (v.viewIfLoaded.window) Safe(^{ DressInside(v); });
     });
-    CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
+    CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopDefaultMode);   // not while a finger scrolls
     CFRelease(o);
 }
 
@@ -318,13 +305,17 @@ static void StartOpening(void) {
 
 // ------------------------------------------------------------------- start ---
 
+static void StartCard(void) {
+    Class d = NSClassFromString(@"UIDropShadowView");
+    if (!Owns(d, @"layoutSubviews") || !class_getInstanceMethod(d, NSSelectorFromString(@"contentView"))) return;
+    %init(Card);
+    if (Owns(d, @"updateCornerClippingViews")) %init(CardCorners);
+}
+
 // Called while the app is loading: nothing here may ask UIKit anything.
 void RGStartShare(void) {
-    Class d = NSClassFromString(@"UIDropShadowView");
-    if (Owns(d, @"layoutSubviews") && class_getInstanceMethod(d, NSSelectorFromString(@"contentView"))) {
-        %init(Card);
-        if (Owns(d, @"updateCornerClippingViews")) %init(CardCorners);
-    }
+    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 17) return;   // all of it is in the helper
+    StartCard();
     StartInside();
     StartOpening();
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { StartOpening(); }];
@@ -336,30 +327,26 @@ BOOL RGIsShareHelper(void) {
     return [k hasPrefix:@"com.apple."] && [k containsString:@"shar"] && [k containsString:@"service"] && ![k containsString:@"sharingviewservice"] && ![k containsString:@"screen"];
 }
 
+#define kDescribe "com.stefanncm.reglass.describe"
+
 void RGStartShareHelper(void) {
+    StartCard();
     StartInside();
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { StartInside(); }];
-    // With Troubleshooting on: added behind what the app itself has copied.
-    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationUserDidTakeScreenshotNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+    // With Troubleshooting on: the app that shares asks for this after a screenshot. It takes the place of what the app copied.
+    int token;
+    notify_register_dispatch(kDescribe, &token, dispatch_get_main_queue(), ^(int t) {
+        RGLoadSettings();
         if (!RG.diagnostics) return;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            NSMutableString *s = [NSMutableString stringWithFormat:@"\n== share sheet, in %@\n", NSBundle.mainBundle.bundleIdentifier];
-            for (UIViewController *v in gInside.allObjects) if (v.viewIfLoaded.window) [s appendString:RGDescribeView(v.navigationController.viewIfLoaded ?: v.view)];
-            [UIPasteboard.generalPasteboard addItems:@[ @{ @"public.utf8-plain-text": s } ]];
-        });
-    }];
+        NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s share sheet, in %@, cards %d, inside %d\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, (int)gCards.allObjects.count, (int)gInside.allObjects.count];
+        for (UIScene *c in UIApplication.sharedApplication.connectedScenes) if ([c isKindOfClass:UIWindowScene.class])
+            for (UIWindow *w in ((UIWindowScene *)c).windows) if (!w.hidden) [s appendString:RGDescribeView(w)];
+        UIPasteboard.generalPasteboard.string = s;
+    });
 }
 
-// For the diagnostics.
-NSString *RGShareNote(void) {
-    NSMutableString *o = [NSMutableString new];
-    for (UIView *d in gCards.allObjects) if (d.window) {
-        UIViewController *s = Sharer(d);
-        id remote = Value(s, @"_remoteSheet"), scene = Value(remote, @"scene");
-        NSString *about = [scene description] ?: @"none";
-        [o appendFormat:@"\n-- share sheet %@ in %@, remote %@ %@ first cut %@ inside here %d\n", s.class, NSStringFromCGRect(d.superview.bounds), [remote class], about.length > 400 ? [about substringToIndex:400] : about,
-            objc_getAssociatedObject(d, &kClipKey), (int)gInside.count];
-        [o appendString:RGDescribeView(d)];
-    }
-    return o;
+// For the diagnostics: asks the helper for its part, if the share sheet is open.
+void RGAskShareHelper(void) {
+    if (!NSClassFromString(@"UIActivityViewController")) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ notify_post(kDescribe); });
 }

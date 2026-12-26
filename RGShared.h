@@ -48,7 +48,7 @@ NSString *RGAlertNote(UIView *alert);   // for the diagnostics
 void RGStartShare(void);
 BOOL RGIsShareHelper(void);
 void RGStartShareHelper(void);
-NSString *RGShareNote(void);     // for the diagnostics
+void RGAskShareHelper(void);     // for the diagnostics
 NSString *RGDescribeView(UIView *v);   // in Tweak.x
 
 // RGText.x

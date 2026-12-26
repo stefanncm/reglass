@@ -2556,8 +2556,9 @@ static void CopyDiagnostics(void) {
     int left = 8;
     for (UIWindow *w in Windows()) if (!w.hidden) CollectPills(w, out, &left);
     if (RGMenuRowNote()) [out appendFormat:@"\n-- held row\n%@\n", RGMenuRowNote()];
-    [out appendString:RGShareNote()];
     UIPasteboard.generalPasteboard.string = out;
+    for (UIWindow *w in Windows()) for (UIViewController *c = w.rootViewController; c; c = c.presentedViewController)
+        if ([c isKindOfClass:NSClassFromString(@"UIActivityViewController")]) { RGAskShareHelper(); return; }
 }
 
 // ------------------------------------------------------------------- start ---
