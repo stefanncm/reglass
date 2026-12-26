@@ -8,7 +8,7 @@
 #import <notify.h>
 #import <sys/utsname.h>
 
-static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey, kWantKey, kPaintKey, kDullKey, kLooseKey;
+static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey, kWantKey, kPaintKey, kDullKey, kLooseKey, kHeadKey;
 
 #define TRY(code) @try { code; } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
 
@@ -1245,6 +1245,80 @@ static void LayoutBackButton(UIView *content) {
     ShiftTitle(content, bar);
 }
 
+// ------------------------------------------------- YouTube's own page headers ---
+
+// Some pages of YouTube (Upload video) have no title bar, only a small symbol and a title drawn at
+// the top. Much of YouTube is drawn in layers without views, so this looks at layers: a small lone
+// symbol in the top left corner with a line of text right next to it.
+typedef struct { __unsafe_unretained CALayer *cross, *title; CGRect crossAt, titleAt; int seen; } RGHeader;
+
+static BOOL Shows(CALayer *l, CGRect *box) {   // a leaf that shows something; box: in its own coordinates
+    id v = l.delegate;
+    if ([v isKindOfClass:UILabel.class]) {
+        UILabel *k = (UILabel *)v; if (!k.text.length) return NO;
+        CGRect t = [k textRectForBounds:k.bounds limitedToNumberOfLines:1]; t.size.width = MIN(t.size.width, k.intrinsicContentSize.width); *box = t; return YES;
+    }
+    if ([v isKindOfClass:UIImageView.class]) { if (!((UIImageView *)v).image) return NO; *box = InkIn((UIImageView *)v); return YES; }
+    if (l.contents && !l.sublayers.count) { *box = l.bounds; return YES; }
+    return NO;
+}
+
+static void FindHeader(CALayer *l, CALayer *top, RGHeader *h, int depth) {
+    if (depth > 45 || l.hidden || l.opacity < .05 || ++h->seen > 2500) return;
+    id v = l.delegate;
+    if ([v isKindOfClass:UINavigationBar.class] || [v isKindOfClass:UIToolbar.class] || [v isKindOfClass:UITabBar.class] || [v isKindOfClass:UIScrollView.class] || [v isKindOfClass:RGGlassView.class] || [v isKindOfClass:UIVisualEffectView.class] || IsClass(v, @"YTPivotBarView")) return;
+    CGRect box;
+    if (Shows(l, &box)) {
+        CGRect r = [l convertRect:box toLayer:top];
+        CGFloat y = CGRectGetMidY(r), x = CGRectGetMidX(r);
+        if (y > 50 && y < 130) {
+            BOOL label = [v isKindOfClass:UILabel.class];
+            if (!h->cross && !label && r.size.width >= 7 && r.size.width <= 34 && r.size.height >= 7 && r.size.height <= 34 && x > 16 && x < 62) { h->cross = l; h->crossAt = r; }
+            else if (!h->title && r.origin.x > 40 && r.origin.x < 96 && r.size.width > 40 && r.size.height >= 14 && r.size.height <= 44) { h->title = l; h->titleAt = r; }
+        }
+        return;
+    }
+    for (CALayer *k in [l.sublayers copy]) FindHeader(k, top, h, depth + 1);
+}
+
+static void LayoutHeader(void) {
+    if (!RG.enabled || !RG.appOn || !RG.navBars) return;
+    UIWindow *w = nil;
+    for (UIScene *c in UIApplication.sharedApplication.connectedScenes) if ([c isKindOfClass:UIWindowScene.class]) for (UIWindow *k in ((UIWindowScene *)c).windows) if (k.isKeyWindow) w = k;
+    UIViewController *c = w.rootViewController;
+    while (c.presentedViewController && !c.presentedViewController.isBeingDismissed) c = c.presentedViewController;
+    if (!c.viewIfLoaded.window || w.bounds.size.width > w.bounds.size.height) return;
+    RGHeader h = {0};
+    FindHeader(c.view.layer, w.layer, &h, 0);
+    if (!h.cross || !h.title || fabs(CGRectGetMidY(h.crossAt) - CGRectGetMidY(h.titleAt)) > 9 || CGRectGetMinX(h.titleAt) < CGRectGetMaxX(h.crossAt) + 4) return;
+    CALayer *home = h.cross.superlayer;
+    if (!home || objc_getAssociatedObject(h.cross, &kHeadKey)) return;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    RGGlassView *g = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+    g.overrideUserInterfaceStyle = RGIsDark(w) ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    CGRect at = CGRectMake(kBarMargin, CGRectGetMidY(h.crossAt) - kGlassButton / 2, kGlassButton, kGlassButton);
+    g.frame = [home convertRect:at fromLayer:w.layer];
+    [g refresh]; [g setNeedsLayout]; [g layoutIfNeeded];
+    [home insertSublayer:g.layer below:h.cross];
+    objc_setAssociatedObject(h.cross, &kHeadKey, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (CALayer *k = home; k && k != w.layer && k.bounds.size.height < 60; k = k.superlayer) k.masksToBounds = NO;   // room for the glass
+    h.cross.transform = CATransform3DTranslate(h.cross.transform, CGRectGetMidX(at) - CGRectGetMidX(h.crossAt), 0, 0);
+    CGFloat need = CGRectGetMaxX(at) + 10 - CGRectGetMinX(h.titleAt);
+    if (need > 0 && need < 40) h.title.transform = CATransform3DTranslate(h.title.transform, need, 0, 0);
+    [CATransaction commit];
+}
+
+%group Headers
+%hook UIViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    // Drawn a little later, in the background: looked for a few times.
+    static NSUInteger round; NSUInteger mine = ++round;
+    for (NSNumber *t in @[ @.02, @.15, @.4, @1, @2.5 ]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(t.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (mine == round) TRY(LayoutHeader()); });
+}
+%end
+%end
+
 // ------------------------------------------------ Select and "..." in Photos ---
 
 // In the Library these two float over the pictures, in no bar at all. They get the size and the
@@ -1844,6 +1918,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.toolbars) %init(Toolbars);
         gPhotos = RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"];
         if (gPhotos) %init(PhotosPills);
+        if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.google.ios.youtube"]) %init(Headers);
         if (RG.searchBars) %init(SearchFields);
         if (RG.searchBars && NSClassFromString(@"_UISearchBarSearchContainerView")) %init(SearchRow);
         if (RG.lists) {
