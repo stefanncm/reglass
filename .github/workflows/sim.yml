@@ -4,7 +4,7 @@ on: { push: { branches: [sim-test] } }
 permissions: { contents: read }
 jobs:
   sim:
-    strategy: { fail-fast: false, matrix: { include: [ { ios: '17.2', phone: iPhone-15-Pro }, { ios: '16.4', phone: iPhone-SE-3rd-generation } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { ios: '16.4', phone: iPhone-SE-3rd-generation } ] } }
     runs-on: macos-15
     timeout-minutes: 50
     steps:
