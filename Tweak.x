@@ -850,6 +850,8 @@ static NSArray *BackEffects(UIVisualEffectView *e) {
 }
 static BOOL Blurs(UIVisualEffectView *e) { return e.effect || BackEffects(e).count; }
 static void StopBlur(UIVisualEffectView *e) {
+    if (!Blurs(e)) return;
+    [e setNeedsLayout];   // GlassKit 27 takes its bright edge off a view without a blur when that is laid out
     if (e.effect) e.effect = nil;
     SEL set = NSSelectorFromString(@"setBackgroundEffects:");
     if (BackEffects(e).count && [e respondsToSelector:set]) ((void (*)(id, SEL, id))[e methodForSelector:set])(e, set, @[]);
@@ -981,9 +983,28 @@ static void Repaint(UIView *v, UIView *bar, BOOL on) {
 
 // The symbols and text of a bar button; a small button that draws itself some other way counts as
 // one symbol in its middle.
+// The small round blur an app's own button had around its symbol (Weather's "..."): the symbol is in
+// the middle of that, not in the middle of the button.
+static UIView *RoundBlur(UIView *v, int depth) {
+    for (UIView *s in v.subviews) {
+        CGSize z = s.bounds.size;
+        if (s.hidden || [s isKindOfClass:RGGlassView.class]) continue;
+        if ([s isKindOfClass:UIVisualEffectView.class] && fabs(z.width - z.height) < 1.5 && z.width > 15 && z.width < 37) return s;
+        UIView *k = depth > 0 ? RoundBlur(s, depth - 1) : nil;
+        if (k) return k;
+    }
+    return nil;
+}
+
 static CGRect ButtonGlyphs(UIView *v, BOOL *text) {
     CGRect q = Glyphs(v, v, text);
     CGSize z = v.bounds.size;
+    if (!*text && z.width <= 60 && z.height <= 60 && !IsClass(v, @"_UIButtonBarButton")) {
+        UIView *b = RoundBlur(v, 5);
+        CGPoint c = b ? [b convertPoint:CGPointMake(CGRectGetMidX(b.bounds), CGRectGetMidY(b.bounds)) toView:v] : CGPointZero;
+        CGFloat w = CGRectIsNull(q) ? 22 : MIN(q.size.width, 30), h = CGRectIsNull(q) ? 22 : MIN(q.size.height, 30);
+        if (b) return CGRectMake(c.x - w / 2, c.y - h / 2, w, h);
+    }
     if (CGRectIsNull(q) && z.width > 14 && z.width <= 50 && z.height > 14 && z.height <= 50 && !IsClass(v, @"_UIButtonBarButton") && HasControl(v, 3))
         q = CGRectMake(z.width / 2 - 11, z.height / 2 - 11, 22, 22);
     if (CGRectIsNull(q) && z.width > 14 && z.width <= 60 && z.height > 14 && z.height <= 60 && !IsClass(v, @"_UIButtonBarButton") && Painted(v, 4)) {
