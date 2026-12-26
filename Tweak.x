@@ -772,6 +772,9 @@ static BOOL WantedHere(void) {
     NSBundle *b = NSBundle.mainBundle;
     NSString *app = b.bundleIdentifier;
     if (![b.bundlePath hasSuffix:@".app"] || !app) return NO;   // no daemons, no extensions
+    // Some background services are packaged as apps, like the one that delivers messages
+    // (imagent.app). They live in the system's library; apps with an icon don't.
+    if ([b.bundlePath containsString:@"/System/Library/"]) return NO;
     // The apps needed to remove Reglass must work whatever Reglass does.
     NSArray *rescue = @[ @"org.coolstar.SileoStore", @"xyz.willy.Zebra", @"me.apptapp.installer", @"com.tigisoftware.Filza", @"com.opa334.Dopamine", @"com.opa334.Dopamine-roothide" ];
     if ([rescue containsObject:app]) return NO;
