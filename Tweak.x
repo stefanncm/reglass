@@ -6,6 +6,7 @@
 #import "RGShared.h"
 #import <objc/runtime.h>
 #import <notify.h>
+#import <sys/utsname.h>
 
 static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey;
 
@@ -25,7 +26,7 @@ static char kBrakeKey;
 @end
 
 static void StartTurnCounter(void) {
-    CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopAfterWaiting | kCFRunLoopEntry, true, 0, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) { gTurn++; });
+    CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopAfterWaiting | kCFRunLoopEntry, true, 0, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) { if (gTurn++ == 1) RGGuardLoaded(); });
     CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
     CFRelease(o);
 }
@@ -347,9 +348,24 @@ static void SetTint(UIView *v, BOOL on) {
 
 // iOS gives every bar button the app's colour by itself; iOS 27 shows them black or white. A button
 // with a colour of its own (a red Delete) keeps it.
+static BOOL SameColour(UIColor *a, UIColor *b, UITraitCollection *t) {
+    CGFloat p[4], q[4];
+    if (!a || !b || ![[a resolvedColorWithTraitCollection:t] getRed:p green:p + 1 blue:p + 2 alpha:p + 3]
+        || ![[b resolvedColorWithTraitCollection:t] getRed:q green:q + 1 blue:q + 2 alpha:q + 3]) return NO;
+    for (int i = 0; i < 3; i++) if (fabs(p[i] - q[i]) > .02) return NO;
+    return YES;
+}
+
 static void TintButton(UIView *v, UIView *bar, BOOL on) {
-    if (on) { if ([v.tintColor isEqual:bar.tintColor] && ![v.tintColor isEqual:UIColor.labelColor]) { v.tintColor = UIColor.labelColor; objc_setAssociatedObject(v, &kTintKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); } }
-    else if (objc_getAssociatedObject(v, &kTintKey)) { v.tintColor = bar.tintColor; objc_setAssociatedObject(v, &kTintKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    if ([v isKindOfClass:RGGlassView.class]) return;
+    UIColor *app = bar.tintColor, *mine = UIColor.labelColor;
+    BOOL was = objc_getAssociatedObject(v, &kTintKey) != nil, text = [v isKindOfClass:UILabel.class];
+    UIColor *now = text ? ((UILabel *)v).textColor : v.tintColor;
+    if (on ? SameColour(now, app, bar.traitCollection) && !SameColour(app, mine, bar.traitCollection) : was) {
+        if (text) ((UILabel *)v).textColor = on ? mine : app; else v.tintColor = on ? mine : app;
+        objc_setAssociatedObject(v, &kTintKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (UIView *s in v.subviews) TintButton(s, bar, on);
 }
 
 // Puts glass behind the bar buttons in `host` and moves them so the glass keeps iOS 27's margins.
@@ -618,7 +634,11 @@ static BOOL WantedHere(void) {
     if ([app hasPrefix:@"com.apple."] && [app rangeOfString:@"service" options:NSCaseInsensitiveSearch].location != NSNotFound) return NO;
     id tags = b.infoDictionary[@"SBAppTags"];
     if ([tags isKindOfClass:NSArray.class] && [tags containsObject:@"hidden"]) return NO;
-    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
+    // Not on iPads. Nothing here or in %ctor may ask UIKit anything: this runs while the app is
+    // still being loaded. UIKit fetches its answer on another thread, that thread waits for the
+    // loading to finish, and the app freezes on its launch picture (0.1.0 did that).
+    struct utsname device;
+    return uname(&device) != 0 || strncmp(device.machine, "iPad", 4) != 0;
 }
 
 %ctor {

@@ -27,6 +27,7 @@ static void SetCount(int n) {
 BOOL RGGuardAllows(void) { return Count() < kMaxCrashes; }
 
 static BOOL sCounted, sDone;
+static int sBefore;
 
 static void Survived(void) { if (sCounted) { sCounted = NO; SetCount(0); } }
 
@@ -37,10 +38,15 @@ void RGGuardWorking(void) {
     // Launches in the background may be ended by iOS at any time: they don't count.
     if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
     sDone = sCounted = YES;
-    SetCount(Count() + 1);
+    SetCount(sBefore + 1);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ Survived(); });
 }
 
+// Loading counts too, in case an app freezes before it draws anything.
+void RGGuardLoaded(void) { if (!sCounted) SetCount(sDone ? 0 : sBefore); }
+
 void RGGuardStart(void) {
+    sBefore = Count();
+    SetCount(sBefore + 1);
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { Survived(); }];
 }
