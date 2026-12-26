@@ -61,6 +61,10 @@ static void Place(UIView *v, CGRect f) {
 }
 static void Hide(UIView *v, BOOL hide) { if (v.hidden != hide) v.hidden = hide; }
 
+// Takes a move away before iOS or the app places the view again. Placing a moved view by its frame
+// builds the move into its position, and the next move would come on top of it.
+static void Unmove(UIView *v) { if (v && !CGAffineTransformIsIdentity(v.transform)) [UIView performWithoutAnimation:^{ v.transform = CGAffineTransformIdentity; }]; }
+
 static BOOL IsClass(id o, NSString *name) { Class c = NSClassFromString(name); return c && [o isKindOfClass:c]; }
 
 static BOOL SameColour(UIColor *a, UIColor *b, UITraitCollection *t) {
@@ -475,7 +479,7 @@ static void LayoutPivot(UIView *b) {
         CGPoint c = [host convertPoint:v.center toView:b];
         CGFloat x = CGRectGetMinX(r) + kTabInset + slot * (i + .5), y = CGRectIsNull(g) ? c.y : c.y + CGRectGetMidY(g) - v.bounds.size.height / 2;
         CGFloat dx = x - c.x, dy = CGRectGetMidY(r) - y;
-        Move(v, fabs(dx) < z.width / 2 ? dx : 0, fabs(dy) < 16 ? dy : 0);
+        Move(v, fabs(dx) < z.width / 2 ? dx : 0, fabs(dy) < 24 ? dy : 0);
         if (Selected(v, 2)) { sel = i; picked++; }
     }
     s.bubble.alpha = picked == 1 ? 1 : 0;
@@ -493,8 +497,24 @@ static void LayoutPivot(UIView *b) {
 }
 
 %group Pivot
+%hook YTPivotBarItemView
+- (void)setFrame:(CGRect)r {
+    UIView *me = (UIView *)self;
+    BOOL moved = !CGAffineTransformIsIdentity(me.transform);
+    if (moved) Unmove(me);
+    %orig;
+    if (moved) [Ancestor(me, NSClassFromString(@"YTPivotBarView"), 5) setNeedsLayout];   // moves it again before it shows
+}
+%end
 %hook YTPivotBarView
-- (void)layoutSubviews { %orig; Work((UIView *)self, ^{ LayoutPivot((UIView *)self); }); }
+- (void)layoutSubviews {
+    if (objc_getAssociatedObject(self, &kStateKey)) {
+        NSMutableArray<UIView *> *items = [NSMutableArray new];
+        PivotItems((UIView *)self, 3, items);
+        for (UIView *v in items) Unmove(v);
+    }
+    %orig;
+    Work((UIView *)self, ^{ LayoutPivot((UIView *)self); }); }
 %end
 // Picking a tab only changes its button; the bar itself isn't laid out again.
 %hook UIButton
@@ -1022,7 +1042,14 @@ static void LayoutChatBar(UIView *c) {
 
 %group ChatBar
 %hook CKNavigationBarCanvasView
-- (void)layoutSubviews { %orig; Work((UIView *)self, ^{ LayoutChatBar((UIView *)self); }); }
+- (void)layoutSubviews {
+    if (objc_getAssociatedObject(self, &kGlassKey)) for (NSString *k in @[ @"leftItemView", @"rightItemView" ]) {
+        SEL get = NSSelectorFromString(k);
+        UIView *me = (UIView *)self, *v = [me respondsToSelector:get] ? ((UIView *(*)(id, SEL))[me methodForSelector:get])(me, get) : nil;
+        if ([v isKindOfClass:UIView.class]) Unmove(v);
+    }
+    %orig;
+    Work((UIView *)self, ^{ LayoutChatBar((UIView *)self); }); }
 %end
 %end
 
