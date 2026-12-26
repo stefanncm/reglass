@@ -691,7 +691,7 @@ static void Scrolled(UIScrollView *v) {
 
 // -------------------------------------------------------------- bar buttons ---
 
-static const CGFloat kGlassButton = 44, kBarMargin = 16, kTextPad = 16, kIconPad = 13, kTogether = 58, kRowHeight = 52, kRowDrop = 6;
+static const CGFloat kGlassButton = 44, kBarMargin = 16, kTextPad = 16, kIconPad = 13, kTogether = 58, kRowHeight = 52;
 
 static BOOL NavOn(UINavigationBar *b) {
     return b && RG.enabled && RG.appOn && RG.navBars && !HasOwnColour(b.standardAppearance, b.barTintColor, b);
@@ -984,6 +984,12 @@ static void TintButton(UIView *v, UIView *bar, BOOL on) {
     for (UIView *s in v.subviews) TintButton(s, bar, on);
 }
 
+// The bar ends where the home indicator's area starts; half of that area brings a row to the middle.
+static CGFloat RowDrop(UIView *bar) {
+    CGFloat below = bar.window.safeAreaInsets.bottom;
+    return below > 20 ? below / 2 - 1 : 0;
+}
+
 // Puts glass behind the bar buttons in `host` and moves them so the glass keeps iOS 27's margins.
 // Neighbouring buttons share one piece.
 // Returns NO if something in there couldn't get glass.
@@ -1032,10 +1038,10 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             // than the screen: the symbols move together and share a shorter piece.
             NSUInteger count = group.count;
             CGFloat closer[count]; memset(closer, 0, sizeof closer);
-            // Such a row is a bar of its own: a bit taller than single buttons, and a bit lower, away
-            // from what stands above it (Safari's address, the row of small photos).
+            // Such a row is a bar of its own: a bit taller than single buttons, and in the middle between
+            // what stands above it (Safari's address, the row of small photos) and the end of the screen.
             BOOL row = !title && !text && count > 3;
-            CGFloat tall = row ? kRowHeight : h, drop = row && lift < 1 ? kRowDrop : 0;
+            CGFloat tall = row ? kRowHeight : h, drop = row && lift < 1 ? RowDrop(bar) : 0;
             if (!title && !text && count > 2) {
                 CGFloat at[count], half[count], widest = 0; BOOL known = YES;
                 for (NSUInteger i = 0; i < count; i++) {
@@ -1439,7 +1445,7 @@ static UIView *GlassTouch(UIView *bar, CGPoint p, UIEvent *e, UIView *found) {
     if (%orig) return YES;
     if (!objc_getAssociatedObject(self, &kStateKey)) return NO;
     CGRect b = self.bounds; CGFloat lift = ToolbarLift(self);   // the glass reaches a little beyond the bar
-    return CGRectContainsPoint(CGRectMake(0, -lift - (kRowHeight - kGlassButton) / 2, b.size.width, b.size.height + lift + kRowHeight - kGlassButton + kRowDrop), p);
+    return CGRectContainsPoint(CGRectMake(0, -lift - (kRowHeight - kGlassButton) / 2, b.size.width, b.size.height + lift + kRowHeight - kGlassButton + RowDrop(self)), p);
 }
 %end
 %end
