@@ -691,7 +691,7 @@ static void Scrolled(UIScrollView *v) {
 
 // -------------------------------------------------------------- bar buttons ---
 
-static const CGFloat kGlassButton = 44, kBarMargin = 16, kTextPad = 16, kIconPad = 13, kTogether = 58, kRowHeight = 52;
+static const CGFloat kGlassButton = 44, kBarMargin = 16, kTextPad = 16, kIconPad = 13, kTogether = 58, kRowHeight = 56;
 
 static BOOL NavOn(UINavigationBar *b) {
     return b && RG.enabled && RG.appOn && RG.navBars && !HasOwnColour(b.standardAppearance, b.barTintColor, b);
@@ -1060,7 +1060,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 }
             }
             // One symbol is a circle; words and groups are capsules.
-            CGFloat w = !text && group.count == 1 && u.size.width <= 34 ? h : MAX(tall, u.size.width + 2 * (text ? kTextPad : row ? kIconPad + 4 : kIconPad));
+            CGFloat w = !text && group.count == 1 && u.size.width <= 34 ? h : MAX(tall, u.size.width + 2 * (text ? kTextPad : row ? kIconPad + 6 : kIconPad));
             CGRect r = CGRectMake(CGRectGetMidX(u) - w / 2, mid - tall / 2, w, tall);
             CGRect inBar = [host convertRect:r toView:bar];
             CGFloat dx = 0;
