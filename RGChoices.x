@@ -72,7 +72,7 @@ static CGSize Taller(UISegmentedControl *s, CGSize z) {
 
 // ------------------------------------------------------- floating in Photos ---
 
-static const CGFloat kBarH = 50, kBarMargin = 21;   // high; from the edge of the screen, like the tab bar
+static const CGFloat kBarH = 48, kBarMargin = 21;   // high; from the edge of the screen, like the tab bar
 static char kGlassKey, kEffectKey, kDoneKey, kTriesKey;
 static BOOL gExact;
 static NSHashTable<UIView *> *gBars;
