@@ -1,36 +1,4 @@
 Package: com.stefanncm.reglass
-Version: 0.2.1
-Architecture: iphoneos-arm64e
-Maintainer: stefanncm
-Installed-Size: 716
-Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
-Filename: debs/Reglass_0.2.1_roothide_iphoneos-arm64e.deb
-Size: 209502
-MD5sum: 2c66cad8373a64c1f9eab7f689522a5b
-SHA1: d8d502d8a20f41c6e88f59a2a96d77fcd4cc42d9
-SHA256: 1a2b6ab61041daac6d418471280cd9e57c72e21afadc322c669822cf6e6916e7
-Section: Tweaks
-Description: iOS 27's Liquid Glass bars inside apps: floating tab bars, glass bar buttons, toolbars and search fields. For iOS 15.0 - 17.3.1. Early test version, not yet tested on a device.
-Author: stefanncm
-Name: Reglass
-
-Package: com.stefanncm.reglass
-Version: 0.2.1
-Architecture: iphoneos-arm64
-Maintainer: stefanncm
-Installed-Size: 716
-Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
-Filename: debs/Reglass_0.2.1_rootless_iphoneos-arm64.deb
-Size: 209720
-MD5sum: 456712a7be69e7b06cf3c14cb293437b
-SHA1: ad1a883654c0b883ccb8517a3d7982ad2a2c77ab
-SHA256: ba03820875a88f24466aa49c0f96e9c208f99e28e05051e285f8dd3f0d595b39
-Section: Tweaks
-Description: iOS 27's Liquid Glass bars inside apps: floating tab bars, glass bar buttons, toolbars and search fields. For iOS 15.0 - 17.3.1. Early test version, not yet tested on a device.
-Author: stefanncm
-Name: Reglass
-
-Package: com.stefanncm.reglass
 Version: 0.2.2
 Architecture: iphoneos-arm64e
 Maintainer: stefanncm
@@ -153,6 +121,38 @@ Size: 234732
 MD5sum: 138e86763d6136adc4bf11bdcf9c7884
 SHA1: 4e7f9f9e14ac4a73afaabc1e14448808976870e3
 SHA256: fb5743ef14385ea4f4d92166c0dd24c6f361791baa844852463d8aec0e49d472
+Section: Tweaks
+Description: iOS 27's Liquid Glass bars inside apps: floating tab bars, glass bar buttons, toolbars and search fields. For iOS 15.0 - 17.3.1. Early test version, not yet tested on a device.
+Author: stefanncm
+Name: Reglass
+
+Package: com.stefanncm.reglass
+Version: 0.2.6
+Architecture: iphoneos-arm64e
+Maintainer: stefanncm
+Installed-Size: 780
+Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
+Filename: debs/Reglass_0.2.6_roothide_iphoneos-arm64e.deb
+Size: 237768
+MD5sum: 7dd356c12b4c4da88510e0e1f6e79e16
+SHA1: aa8a6668a22e43a39ffe2d2471aa709bd1f4b481
+SHA256: 823050dd2f2bb28715214efb8080a3100d47c6af109569307e8eec2af4a17d93
+Section: Tweaks
+Description: iOS 27's Liquid Glass bars inside apps: floating tab bars, glass bar buttons, toolbars and search fields. For iOS 15.0 - 17.3.1. Early test version, not yet tested on a device.
+Author: stefanncm
+Name: Reglass
+
+Package: com.stefanncm.reglass
+Version: 0.2.6
+Architecture: iphoneos-arm64
+Maintainer: stefanncm
+Installed-Size: 780
+Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
+Filename: debs/Reglass_0.2.6_rootless_iphoneos-arm64.deb
+Size: 237980
+MD5sum: a76d5ee37bed7a159c6d4b3fcc0fb19a
+SHA1: 7317ef7b99da4fc43f9c90d7994279be831eb19b
+SHA256: 8836b94f6ea2edb314f72bdce2cb983742997762df6204beb045ffe1fa73660e
 Section: Tweaks
 Description: iOS 27's Liquid Glass bars inside apps: floating tab bars, glass bar buttons, toolbars and search fields. For iOS 15.0 - 17.3.1. Early test version, not yet tested on a device.
 Author: stefanncm
