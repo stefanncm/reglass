@@ -235,21 +235,33 @@ static void ShowSlider(UISlider *s) {
     else objc_setAssociatedObject(s, &kNoKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // it didn't take it: never ask again
 }
 
-static void FinishSlider(UIView *v, int depth) {
+// iOS 17: the knob is a UISliderImageView, the line two pictures inside clipping views.
+static void FinishSlider(UISlider *s, UIView *v, int depth) {
     CGSize z = v.bounds.size;
-    if ([v isKindOfClass:UIImageView.class] && Ours(((UIImageView *)v).image)) {
+    BOOL knob = [NSStringFromClass(v.class) isEqualToString:@"UISliderImageView"];
+    if ([v isKindOfClass:UIImageView.class] && (knob || Ours(((UIImageView *)v).image))) {
         CALayer *l = v.layer;
-        if (z.width > 1 && (fabs(z.width - kKnobW) > 1.5 || fabs(z.height - kKnobH) > 1.5)) {   // an app that measures it itself: squeezed
-            UIView *s = v; while (s && ![s isKindOfClass:UISlider.class]) s = s.superview;
-            if (s) { objc_setAssociatedObject(s, &kNoKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); [(UISlider *)s setThumbImage:nil forState:UIControlStateNormal]; [s setNeedsLayout]; }
-            return;
-        }
-        if (l.shadowOpacity != .14f) {
+        BOOL fits = fabs(z.width - kKnobW) < 1.5 && fabs(z.height - kKnobH) < 1.5;
+        if (knob && z.width > 1 && !fits) {   // an app that measures the knob itself: it would look squeezed
+            objc_setAssociatedObject(s, &kNoKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [s setThumbImage:nil forState:UIControlStateNormal];
+            [s setNeedsLayout];
+        } else if (fits && l.shadowOpacity != .14f) {
             l.shadowOpacity = .14; l.shadowRadius = 4; l.shadowOffset = CGSizeMake(0, 2);
             l.shadowPath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, kKnobW, kKnobH) cornerRadius:kKnobH / 2].CGPath;
         }
-    } else if (fabs(z.height - kTrack) < .6 && v.layer.cornerRadius > .5 && fabs(v.layer.cornerRadius - kTrack / 2) > .1) v.layer.cornerRadius = kTrack / 2;
-    if (depth > 0) for (UIView *k in v.subviews) FinishSlider(k, depth - 1);
+        return;
+    }
+    if (fabs(z.height - kTrack) < .6 && z.width > 10 && (v.layer.cornerRadius > .5 || [v isKindOfClass:UIImageView.class])) {
+        if (fabs(v.layer.cornerRadius - kTrack / 2) > .1) v.layer.cornerRadius = kTrack / 2;
+        if (!v.clipsToBounds) v.clipsToBounds = YES;
+    }
+    if (depth > 0) for (UIView *k in v.subviews) FinishSlider(s, k, depth - 1);
+}
+
+static CGRect ThickLine(UISlider *s, CGRect r) {
+    if (!Dressed(s) || r.size.height > 5) return r;
+    return CGRectMake(r.origin.x, CGRectGetMidY(r) - kTrack / 2, r.size.width, kTrack);
 }
 
 %group Sliders
@@ -258,13 +270,16 @@ static void FinishSlider(UIView *v, int depth) {
 - (void)layoutSubviews {
     %orig;
     if (!Dressed(self) && self.window) Safe(^{ ShowSlider(self); });
-    if (Dressed(self)) Safe(^{ FinishSlider(self, 4); });
+    if (Dressed(self)) Safe(^{ FinishSlider(self, self, 4); });
 }
-- (CGRect)trackRectForBounds:(CGRect)b {
-    CGRect r = %orig;
-    if (!Dressed(self) || r.size.height > 5) return r;
-    return CGRectMake(r.origin.x, CGRectGetMidY(r) - kTrack / 2, r.size.width, kTrack);
-}
+- (CGRect)trackRectForBounds:(CGRect)b { return ThickLine(self, %orig); }
+%end
+%end
+
+// Settings' own kind (brightness, and the sliders on Reglass's page).
+%group SettingsSliders
+%hook PSSegmentableSlider
+- (CGRect)trackRectForBounds:(CGRect)b { return ThickLine((UISlider *)self, %orig); }
 %end
 %end
 
@@ -273,6 +288,7 @@ void RGStartControls(void) {
     %init(Switches);
     %init(SwitchRows);
     %init(Sliders);
+    if (NSClassFromString(@"PSSegmentableSlider")) %init(SettingsSliders);
     WatchSwitches();
 }
 
