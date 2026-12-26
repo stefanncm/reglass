@@ -165,19 +165,24 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
         _edge.frame = CGRectMake(0, b.size.height - line, b.size.width, line);
         _edge.backgroundColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.1].CGColor;
     } else {
-        _backdrop.layer.cornerRadius = MIN(b.size.width, b.size.height) / 2;
+        CGFloat r = MIN(b.size.width, b.size.height) / 2;
+        BOOL panel = _corner > 0 && _corner < r - 1;   // a menu: round corners, straight sides
+        if (panel) r = _corner;
+        _backdrop.layer.cornerRadius = r;
         BOOL tall = b.size.height > b.size.width + 1;   // the map buttons: a capsule standing up
-        UIImage *img = b.size.width > 1 ? EdgeImage(tall ? b.size.width : b.size.height, dark) : nil;
+        UIImage *img = b.size.width > 1 ? EdgeImage(panel ? 2 * r : tall ? b.size.width : b.size.height, dark) : nil;
         _edge.contents = (__bridge id)img.CGImage;
         _edge.contentsScale = img ? img.scale : 1;
         _edge.contentsCenter = img ? CGRectMake((img.size.width * img.scale / 2 - .5) / (img.size.width * img.scale), 0, 1 / (img.size.width * img.scale), 1) : CGRectMake(0, 0, 1, 1);
-        if (img && tall) _edge.contentsCenter = CGRectMake(0, (img.size.height * img.scale / 2 - .5) / (img.size.height * img.scale), 1, 1 / (img.size.height * img.scale));
+        if (img && panel) _edge.contentsCenter = CGRectMake((img.size.width * img.scale / 2 - .5) / (img.size.width * img.scale), (img.size.height * img.scale / 2 - .5) / (img.size.height * img.scale), 1 / (img.size.width * img.scale), 1 / (img.size.height * img.scale));
+        else if (img && tall) _edge.contentsCenter = CGRectMake(0, (img.size.height * img.scale / 2 - .5) / (img.size.height * img.scale), 1, 1 / (img.size.height * img.scale));
         _edge.frame = CGRectInset(b, -kPad, -kPad);
-        self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:b cornerRadius:MIN(b.size.width, b.size.height) / 2].CGPath;
+        self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:b cornerRadius:r].CGPath;
     }
     [CATransaction commit];
 }
 
+- (void)setCorner:(CGFloat)c { _corner = c; [self setNeedsLayout]; }
 - (void)setEdgeless:(BOOL)e { _edgeless = e; _edge.hidden = e; }
 
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { return nil; }

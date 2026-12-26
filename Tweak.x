@@ -2572,6 +2572,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.navBars && Has(@"UIVisualEffectView", @"setBackgroundEffects:")) %init(BackEffectsGroup);
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.google.ios.youtube"]) { %init(Headers); WatchHeader(); }
         if (RG.controls) RGStartControls();
+        if (RG.menus) RGStartMenus();
         if (RG.searchBars) %init(SearchFields);
         if (RG.searchBars && NSClassFromString(@"_UISearchBarSearchContainerView")) %init(SearchRow);
         if (RG.lists) {

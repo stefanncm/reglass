@@ -18,6 +18,7 @@ and 17.3.1.
 
 ## Phase 2: controls
 - **Switches** and **sliders** in the sizes of iOS 27, in every app that uses iOS's own.
+- **Menus** on glass, with the symbols on the left and no lines between the items.
 
 It changes nothing on the Home Screen, so it can be installed next to GlassKit 27.
 

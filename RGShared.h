@@ -7,7 +7,7 @@
 #define kRGState   "com.stefanncm.reglass.state"
 
 typedef struct {
-    BOOL  enabled, tabBars, navBars, toolbars, searchBars, lists, controls, diagnostics;
+    BOOL  enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, diagnostics;
     float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
     float highlights;   // 0 - 1; 0.7 is what iOS 27 shows
     int   retry;        // goes up when "Try paused apps again" is tapped
@@ -31,6 +31,9 @@ void RGStartControls(void);
 NSString *RGDescribeSlider(UISlider *s);
 void RGRefreshControls(UIView *v);   // after a settings change
 
+// RGMenus.x
+void RGStartMenus(void);
+
 // RGGlass.m
 BOOL RGIsDark(UIView *v);
 NSArray *RGOneColour(float white);   // layer filters: everything in one grey, only the shape stays
@@ -38,5 +41,6 @@ typedef NS_ENUM(int, RGStyle) { RGStyleGlass, RGStyleStrip };
 @interface RGGlassView : UIView
 - (instancetype)initWithStyle:(RGStyle)style;
 @property (nonatomic) BOOL edgeless;
+@property (nonatomic) CGFloat corner;   // 0: a capsule
 - (void)refresh;             // after a settings change
 @end

@@ -212,7 +212,7 @@ static BOOL AsMade(UIImage *i, UIImage *(^ask)(UISlider *)) {
 
 // Only sliders that look like iOS's own, not with pictures of the app's making (players, volume, colour
 // pickers). Settings has a kind of its own that looks the same: it counts.
-static char kNoKey;
+static char kNoKey, kOddKey;
 static BOOL Plain(UISlider *s) {
     if (objc_getAssociatedObject(s, &kNoKey)) return NO;
     NSString *k = NSStringFromClass(object_getClass(s));
@@ -225,12 +225,18 @@ static BOOL Plain(UISlider *s) {
 
 static BOOL Dressed(UISlider *s) { return Ours([s thumbImageForState:UIControlStateNormal]); }
 
+// iOS asks for a picture of its own while a finger is on the knob.
+static void SetKnob(UISlider *s, UIImage *i) {
+    const UIControlState all[] = { UIControlStateNormal, UIControlStateHighlighted, UIControlStateSelected, UIControlStateDisabled, UIControlStateSelected | UIControlStateHighlighted };
+    for (int k = 0; k < 5; k++) if (i ? [s thumbImageForState:all[k]] != i : Ours([s thumbImageForState:all[k]])) [s setThumbImage:i forState:all[k]];
+}
+
 static void ShowSlider(UISlider *s) {
     if (!s.window) return;
-    if (!ControlsOn() || !Plain(s)) { if (Dressed(s)) { [s setThumbImage:nil forState:UIControlStateNormal]; [s setNeedsLayout]; } return; }
+    if (!ControlsOn() || !Plain(s)) { if (Dressed(s)) { SetKnob(s, nil); [s setNeedsLayout]; } return; }
     UIImage *want = KnobImage(s.thumbTintColor);
     if ([s thumbImageForState:UIControlStateNormal] == want) return;
-    [s setThumbImage:want forState:UIControlStateNormal];
+    SetKnob(s, want);
     if (Dressed(s)) [s setNeedsLayout];
     else objc_setAssociatedObject(s, &kNoKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // it didn't take it: never ask again
 }
@@ -242,9 +248,16 @@ static void FinishSlider(UISlider *s, UIView *v, int depth) {
     if ([v isKindOfClass:UIImageView.class] && (knob || Ours(((UIImageView *)v).image))) {
         CALayer *l = v.layer;
         BOOL fits = fabs(z.width - kKnobW) < 1.5 && fabs(z.height - kKnobH) < 1.5;
-        if (knob && z.width > 1 && !fits) {   // an app that measures the knob itself: it would look squeezed
+        // An app that measures the knob itself would show it squeezed: then it gets its own back. Not while
+        // it is being moved, when iOS plays with its size (0.2.1 gave up there, and the knob turned round).
+        int odd = [objc_getAssociatedObject(s, &kOddKey) intValue];
+        if (fits && odd) objc_setAssociatedObject(s, &kOddKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (knob && z.width > 1 && !fits) {
+            if (s.isTracking) return;
+            objc_setAssociatedObject(s, &kOddKey, @(odd + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (odd < 8) return;
             objc_setAssociatedObject(s, &kNoKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            [s setThumbImage:nil forState:UIControlStateNormal];
+            SetKnob(s, nil);
             [s setNeedsLayout];
         } else if (fits && l.shadowOpacity != .14f) {
             l.shadowOpacity = .14; l.shadowRadius = 4; l.shadowOffset = CGSizeMake(0, 2);
@@ -297,8 +310,8 @@ NSString *RGDescribeSlider(UISlider *s) {
     CGRect b = s.bounds, t = [s trackRectForBounds:b], k = [s thumbRectForBounds:b trackRect:t value:s.value];
     UIImage *i = [s thumbImageForState:UIControlStateNormal];
     BOOL (^own)(SEL) = ^BOOL(SEL m) { return class_getMethodImplementation(object_getClass(s), m) != class_getMethodImplementation(UISlider.class, m); };
-    return [NSString stringWithFormat:@"on %d plain %d dressed %d refused %d knob picture %@ track pictures %d/%d track {%.1f %.1f %.1f %.1f} knob {%.1f %.1f %.1f %.1f} own track %d own knob %d\n",
-        ControlsOn(), Plain(s), Dressed(s), objc_getAssociatedObject(s, &kNoKey) != nil, i ? NSStringFromCGSize(i.size) : @"none",
+    return [NSString stringWithFormat:@"on %d plain %d dressed %d refused %d odd %d pressed picture %d knob picture %@ track pictures %d/%d track {%.1f %.1f %.1f %.1f} knob {%.1f %.1f %.1f %.1f} own track %d own knob %d\n",
+        ControlsOn(), Plain(s), Dressed(s), objc_getAssociatedObject(s, &kNoKey) != nil, [objc_getAssociatedObject(s, &kOddKey) intValue], Ours([s thumbImageForState:UIControlStateHighlighted]), i ? NSStringFromCGSize(i.size) : @"none",
         [s minimumTrackImageForState:UIControlStateNormal] != nil, [s maximumTrackImageForState:UIControlStateNormal] != nil,
         t.origin.x, t.origin.y, t.size.width, t.size.height, k.origin.x, k.origin.y, k.size.width, k.size.height, own(@selector(trackRectForBounds:)), own(@selector(thumbRectForBounds:trackRect:value:))];
 }
