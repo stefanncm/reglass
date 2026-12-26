@@ -24,6 +24,10 @@ static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch
 - (BOOL)isHighlighted;
 - (BOOL)isPressed;
 @end
+@interface UILabel (RGFollows)
+- (BOOL)_textColorFollowsTintColor;
+- (void)_setTextColorFollowsTintColor:(BOOL)f;
+@end
 @interface RGActionView : UIView   // _UIAlertControllerActionView
 - (UIAlertAction *)action;
 @end
@@ -54,12 +58,6 @@ static UIColor *Fill(BOOL pressed) {
     }];
 }
 
-static UIColor *Red(void) {
-    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
-        return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithRed:.965 green:.56 blue:.55 alpha:1] : [UIColor.systemRedColor resolvedColorWithTraitCollection:t];
-    }];
-}
-
 // The colour an app gave a button itself. Asked straight: the method also gives iOS's own colour.
 static UIColor *Own(UIAlertAction *a) {
     Ivar i = a ? class_getInstanceVariable(object_getClass(a), "_titleTextColor") : NULL;
@@ -72,6 +70,13 @@ static BOOL Alike(UIColor *a, UIColor *b, UITraitCollection *t) {
     if (!a || !b || ![[a resolvedColorWithTraitCollection:t] getRed:p green:p + 1 blue:p + 2 alpha:p + 3] || ![[b resolvedColorWithTraitCollection:t] getRed:q green:q + 1 blue:q + 2 alpha:q + 3]) return NO;
     for (int i = 0; i < 4; i++) if (fabs(p[i] - q[i]) > .02) return NO;
     return YES;
+}
+
+// iOS's blue, an app's accent colour, or nothing said: iOS 27 shows those in black or white.
+static BOOL Plain(UIColor *c, UIView *v) {
+    CGFloat h, s, b, a;
+    if (!c || Alike(c, v.tintColor, v.traitCollection)) return YES;
+    return [[c resolvedColorWithTraitCollection:v.traitCollection] getHue:&h saturation:&s brightness:&b alpha:&a] && s > .3 && h > .53 && h < .68;
 }
 
 static BOOL Pressed(RGActionRow *r) {
@@ -129,11 +134,36 @@ static void DressRow(UIView *row, UIView *group) {
     CGAffineTransform t = CGAffineTransformMake(scale, 0, 0, scale, dx, 0);
     if (fabs(l.transform.a - t.a) > .005 || fabs(l.transform.tx - t.tx) > .25) l.transform = t;
     UIAlertAction *a = [v respondsToSelector:@selector(action)] ? [(RGActionView *)v action] : nil;
-    // Greyed out buttons, and those an app gave a colour of its own, keep it.
-    UIColor *own = Own(a);
-    if (!a.enabled || (own && !Alike(own, v.tintColor, v.traitCollection))) return;
-    UIColor *c = a.style == UIAlertActionStyleDestructive ? Red() : UIColor.labelColor;
+    // Greyed out buttons, iOS's red ones, and those an app gave a colour of its own, keep it.
+    if ((a && !a.enabled) || a.style == UIAlertActionStyleDestructive || !Plain(Own(a), v)) return;
+    UIColor *c = UIColor.labelColor;
+    // Such a label shows the accent colour, whatever colour it is given (0.2.10 to 0.2.12).
+    if ([l respondsToSelector:@selector(_textColorFollowsTintColor)] && [l respondsToSelector:@selector(_setTextColorFollowsTintColor:)] && [l _textColorFollowsTintColor]) [l _setTextColorFollowsTintColor:NO];
     if (!Alike(l.textColor, c, l.traitCollection)) l.textColor = c;
+    if (!Alike(l.tintColor, c, l.traitCollection)) l.tintColor = c;
+}
+
+// ------------------------------------------------------------ text fields ---
+
+static UIColor *FieldFill(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+        BOOL dark = t.userInterfaceStyle == UIUserInterfaceStyleDark;
+        return [UIColor colorWithWhite:dark ? 1 : 0 alpha:dark ? .08 : .05];
+    }];
+}
+
+static void DressField(UIView *field) {   // a round one without a border; its size comes from iOS
+    NSMutableArray<UIView *> *borders = [NSMutableArray new];
+    Collect(field, nil, @"_UIInterfaceActionVibrantBorderView", 3, borders);
+    for (UIView *b in borders) {
+        if (b.alpha > 0) b.alpha = 0;
+        for (UIView *k in b.superview.subviews) {
+            if (k == b || k.layer.cornerRadius <= 0) continue;
+            CGFloat round = MIN(k.bounds.size.height / 2, 24);
+            if (round > 8 && k.layer.cornerRadius != round) { k.layer.cornerCurve = kCACornerCurveContinuous; k.layer.cornerRadius = round; }
+            if (!Alike(k.backgroundColor, FieldFill(), k.traitCollection)) k.backgroundColor = FieldFill();
+        }
+    }
 }
 
 // ----------------------------------------------------------------- panel ---
@@ -173,6 +203,9 @@ static void DressAlert(UIView *alert) {
             NSMutableArray<UIView *> *lines = [NSMutableArray new];
             Collect(g, nil, @"_UIInterfaceActionVibrantSeparatorView", 8, lines);
             for (UIView *l in lines) if (l.alpha > 0) l.alpha = 0;
+            NSMutableArray<UIView *> *fields = [NSMutableArray new];
+            Collect(g, nil, @"_UIAlertControllerTextFieldView", 10, fields);
+            for (UIView *t in fields) DressField(t);
         }
         CGRect f = all;
         if (rows.count) f.size.height += kBelow;   // the space under the last button
@@ -202,6 +235,18 @@ NSString *RGAlertNote(UIView *alert) {   // for the diagnostics: no text, only s
         if (![l isKindOfClass:UILabel.class] || !l.superview) continue;
         CGRect r = [l convertRect:l.bounds toView:alert];
         [o appendFormat:@" %@ {%.1f %.1f %.1f %.1f} font %.1f line %.1f for width %.1f needs %.1f;", k, r.origin.x, r.origin.y, r.size.width, r.size.height, l.font.pointSize, l.font.lineHeight, l.preferredMaxLayoutWidth, [l sizeThatFits:CGSizeMake(l.bounds.size.width, 9999)].height];
+    }
+    NSMutableArray<UIView *> *views = [NSMutableArray new];
+    Collect(alert, nil, @"_UIAlertControllerActionView", 14, views);
+    for (UIView *v in views) {
+        UILabel *l = Value(v, @"_label");
+        if (![l isKindOfClass:UILabel.class]) { [o appendFormat:@"\n  button without a label"]; continue; }
+        UIAlertAction *a = [v respondsToSelector:@selector(action)] ? [(RGActionView *)v action] : nil;
+        NSString *(^name)(UIColor *) = ^NSString *(UIColor *c) {
+            CGFloat q[4];
+            return c && [[c resolvedColorWithTraitCollection:v.traitCollection] getRed:q green:q + 1 blue:q + 2 alpha:q + 3] ? [NSString stringWithFormat:@"%.2f,%.2f,%.2f,%.2f", q[0], q[1], q[2], q[3]] : @"-";
+        };
+        [o appendFormat:@"\n  button %@ style %d on %d own %@ text %@ tint %@ follows %d filter %@", NSStringFromClass(a.class), (int)a.style, a.enabled, name(Own(a)), name(l.textColor), name(l.tintColor), [l respondsToSelector:@selector(_textColorFollowsTintColor)] && [l _textColorFollowsTintColor], l.layer.compositingFilter];
     }
     return o;
 }
@@ -307,6 +352,31 @@ static CGFloat Grown(CGFloat v) { return [[UIFontMetrics metricsForTextStyle:UIF
 %end
 %end
 
+%group Fields
+%hook UIAlertControllerVisualStyle
+- (UIEdgeInsets)textFieldContentInset {   // 48 high like the buttons, and away from the round ends
+    UIEdgeInsets i = %orig;
+    if (!Ours(self)) return i;
+    CGFloat line = Scaled(15, UIFontWeightRegular, UIFontTextStyleSubheadline).lineHeight, up = MAX(i.top, (kButton - line) / 2);
+    return UIEdgeInsetsMake(up, 16, up, 16);
+}
+%end
+%end
+
+// The colour of a button's words, where iOS decides it. A finger on it and greyed out: as iOS says.
+%group Colours
+%hook UIInterfaceActionConcreteVisualStyle_iOS
+- (id)actionTitleLabelColorForViewState:(id)state {
+    UIColor *c = %orig;
+    static Class alert, sheet;
+    if (!alert) { alert = NSClassFromString(@"UIInterfaceActionConcreteVisualStyle_iOSAlert"); sheet = NSClassFromString(@"UIInterfaceActionConcreteVisualStyle_iOSSheet"); }
+    if (!On() || !([(NSObject *)self isMemberOfClass:alert] || [(NSObject *)self isMemberOfClass:sheet])) return c;
+    UIColor *tint = Value(state, @"tintColor");
+    return c && [tint isKindOfClass:UIColor.class] && Alike(c, tint, UITraitCollection.currentTraitCollection) ? UIColor.labelColor : c;
+}
+%end
+%end
+
 %group AlertButtons
 %hook UIInterfaceActionConcreteVisualStyle_iOSAlert
 - (CGSize)minimumActionContentSize { CGSize z = %orig; if (On()) z.height = MAX(z.height, kRow); return z; }
@@ -344,6 +414,8 @@ void RGStartAlerts(void) {
     if (Owns(@"UIAlertControllerVisualStyleActionSheet", [margins arrayByAddingObjectsFromArray:@[ @"contentInsetsForContainerView:", @"_spacingBetweenDismissButtonAndContent", @"titleLabelFont", @"titleLabelColor", @"vibrancyEffectForTitleAndMessageLabel" ]])) %init(SheetNumbers);
     if (Owns(@"UIAlertControllerVisualStyle", @[ @"_labelHorizontalInsets" ])) %init(Insets);
     if (Owns(@"UIAlertControllerVisualStyle", @[ @"_scaledMarginAboveTitleLabelFirstBaselineInAlertControllerView:titleText:", @"_scaledMarginAboveMessageLabelFirstBaseline", @"_scaledMarginBelowTitleLabelLastBaseline", @"_scaledMarginBelowMessageLabelLastBaseline", @"_scaledMarginBelowLastLabelLastBaseline" ])) %init(Margins);
+    if (Owns(@"UIAlertControllerVisualStyle", @[ @"textFieldContentInset" ])) %init(Fields);
+    if (Owns(@"UIInterfaceActionConcreteVisualStyle_iOS", @[ @"actionTitleLabelColorForViewState:" ])) %init(Colours);
     if (Owns(@"UIInterfaceActionConcreteVisualStyle_iOSAlert", @[ @"minimumActionContentSize", @"_regularActionFont", @"_preferredActionFont" ])) %init(AlertButtons);
     if (Owns(@"UIInterfaceActionConcreteVisualStyle_iOSSheet", @[ @"_regularActionFont", @"_preferredActionFont" ])) %init(SheetButtons);
 }
