@@ -1291,7 +1291,11 @@ static BOOL StackIsLate(UIStackView *stack) {
 }
 
 static void LateButtons(void) {
-    for (UIView *u in gStacks.allObjects) if (u.window && !u.hidden && u.alpha > .01 && StackIsLate((UIStackView *)u)) [u setNeedsLayout];
+    for (UIView *u in gStacks.allObjects) {
+        if (!u.window || u.hidden || u.alpha < .01) continue;
+        [u layoutIfNeeded];   // what is still waiting would otherwise be done after this look, and drawn
+        if (StackIsLate((UIStackView *)u)) [u setNeedsLayout];
+    }
 }
 
 static void LayoutStack(UIStackView *stack) {
@@ -1890,6 +1894,24 @@ static UIView *AControl(UIView *v, int depth) {
 %end
 %end
 
+// The button gets its label and its fill back while the bar is being laid out, after the bar's own turn.
+// Without this the old look was seen for one frame, a second after deleting.
+static void ButtonWasBuilt(UIView *v) {
+    UIView *stack = v;
+    for (int i = 0; stack && i < 9 && !IsClass(stack, @"_UIButtonBarStackView"); i++) stack = stack.superview;
+    if (!stack.window || !IsClass(stack, @"_UIButtonBarStackView") || ![gStacks containsObject:stack]) return;
+    if (StackIsLate((UIStackView *)stack)) Work(stack, ^{ LayoutStack((UIStackView *)stack); });
+}
+
+%group PhotosButtons
+%hook PXCuratedLibraryOverlayButton
+- (void)layoutSubviews { %orig; TRY(ButtonWasBuilt((UIView *)self)); }
+%end
+%hook _UISystemBackgroundView
+- (void)layoutSubviews { %orig; TRY(ButtonWasBuilt((UIView *)self)); }
+%end
+%end
+
 %group PhotosPills
 %hook UIView
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
@@ -2481,6 +2503,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (gMap) WatchMap();
         gPhotos = RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"];
         if (gPhotos) { %init(PhotosPills); WatchLoose(); }
+        if (gPhotos && NSClassFromString(@"PXCuratedLibraryOverlayButton") && NSClassFromString(@"_UISystemBackgroundView")) %init(PhotosButtons);
         if (RG.navBars && Has(@"UIVisualEffectView", @"setBackgroundEffects:")) %init(BackEffectsGroup);
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.google.ios.youtube"]) { %init(Headers); WatchHeader(); }
         if (RG.searchBars) %init(SearchFields);
