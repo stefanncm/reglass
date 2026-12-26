@@ -397,51 +397,140 @@ static BOOL Ending(UIView *cell, Class c) {
     return v && objc_getAssociatedObject(v, &kEndingKey);
 }
 
-static void MenuEnds(UIView *list, NSArray<UIView *> *cells, id<UIContextMenuInteractionAnimating> animator, void (^clear)(UIView *cell)) {
-    if (!On() || !animator) return;   // without it nobody would say when it is over
-    SetEnding(list, YES);
-    __weak UIView *weak = list;
-    [animator addCompletion:^{ if (weak) SetEnding(weak, NO); }];
-    [UIView animateWithDuration:.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
-        for (UIView *c in cells) clear(c);
-    } completion:nil];
+// Which row that is, and what its background should go back to. Files paints that one itself, so its
+// background is taken to the colour of the rows around it, whatever made it grey.
+static __weak UIView *gRowList;
+static NSIndexPath *gRowPath;
+static BOOL gRowEnding, gRowOwn;
+static UIColor *gRowColour;
+static NSString *gRowNote;   // for the diagnostics
+
+static UIView *RowAt(UIView *list, NSIndexPath *p) {
+    if (!p) return nil;
+    return [list isKindOfClass:UICollectionView.class] ? [(UICollectionView *)list cellForItemAtIndexPath:p] : [list isKindOfClass:UITableView.class] ? [(UITableView *)list cellForRowAtIndexPath:p] : nil;
 }
 
-%group CollectionRows
-%hook UICollectionView
-- (void)contextMenuInteraction:(id)i willDisplayMenuForConfiguration:(id)c animator:(id)a { SetEnding(self, NO); %orig; }
-- (void)contextMenuInteraction:(id)i willEndForConfiguration:(id)c animator:(id)a {
-    %orig;
-    UICollectionView *me = self;
-    Safe(^{ MenuEnds(me, me.visibleCells, a, ^(UIView *v) {
-        UICollectionViewCell *cell = (UICollectionViewCell *)v;
-        if (![cell _contextMenuGroupLocation] && !cell.highlighted) return;
-        if (cell.highlighted) cell.highlighted = NO;
-        if ([cell _contextMenuGroupLocation]) [cell _setContextMenuGroupLocation:0];
+static UIView *Painted(UIView *v, int depth) {
+    if (v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor) > .01) return v;
+    if (depth > 0) for (UIView *k in v.subviews) { UIView *f = Painted(k, depth - 1); if (f) return f; }
+    return nil;
+}
+
+static UIView *Backing(UIView *cell) {   // the view iOS draws a row's background with
+    for (UIView *k in cell.subviews) if (Named(k, @"_UISystemBackgroundView")) return k.subviews.firstObject ?: k;
+    return nil;
+}
+
+static NSString *ColourName(UIColor *c, UIView *v) {
+    CGFloat p[4] = { 0, 0, 0, 0 };
+    if (c) [[c resolvedColorWithTraitCollection:v.traitCollection] getRed:p green:p + 1 blue:p + 2 alpha:p + 3];
+    return p[3] < .01 ? @"none" : [NSString stringWithFormat:@"%.2f %.2f %.2f %.2f", p[0], p[1], p[2], p[3]];
+}
+
+// The background most of the other rows have.
+static UIColor *Usual(UIView *list, UIView *cell) {
+    NSCountedSet *names = [NSCountedSet new]; NSMutableDictionary *colours = [NSMutableDictionary new];
+    for (UIView *c in ((UICollectionView *)list).visibleCells) {
+        UIView *k = c == cell || c.class != cell.class ? nil : Backing(c);
+        if (!k) continue;
+        NSString *n = ColourName(k.backgroundColor, k);
+        [names addObject:n]; colours[n] = k.backgroundColor ?: UIColor.clearColor;
+    }
+    NSString *best = nil;
+    for (NSString *n in names) if (!best || [names countForObject:n] > [names countForObject:best]) best = n;
+    return best ? colours[best] : nil;
+}
+
+static NSString *RowState(UIView *cell) {
+    long long at = [cell respondsToSelector:@selector(_contextMenuGroupLocation)] ? [(UICollectionViewCell *)cell _contextMenuGroupLocation] : -1;
+    UIView *k = Backing(cell);
+    return [NSString stringWithFormat:@"%@ lit %d chosen %d group %lld back %@ %@ painted %@", NSStringFromClass(cell.class), [(UICollectionViewCell *)cell isHighlighted], [(UICollectionViewCell *)cell isSelected], at, NSStringFromClass(k.class), ColourName(k.backgroundColor, cell), ColourName(Painted(cell, 3).backgroundColor, cell)];
+}
+
+static void RowHeld(UIView *view, CGPoint (^where)(UIView *list)) {
+    if (gRowList) SetEnding(gRowList, NO);
+    gRowEnding = NO; gRowColour = nil; gRowPath = nil; gRowList = nil;
+    if (!On()) return;
+    UIView *list = view;
+    for (int i = 0; list && i < 12 && ![list isKindOfClass:UICollectionView.class] && ![list isKindOfClass:UITableView.class]; i++) list = list.superview;
+    if (!list) { gRowNote = [NSString stringWithFormat:@"no list around %@", NSStringFromClass(view.class)]; return; }
+    CGPoint p = where(list);
+    gRowPath = [list isKindOfClass:UITableView.class] ? [(UITableView *)list indexPathForRowAtPoint:p] : [(UICollectionView *)list indexPathForItemAtPoint:p];
+    gRowList = list;
+    gRowOwn = view == list || [view isKindOfClass:UICollectionViewCell.class] || [view isKindOfClass:UITableViewCell.class];
+    UIView *cell = RowAt(list, gRowPath);
+    gRowNote = [NSString stringWithFormat:@"menu on %@ in %@ at {%.0f %.0f}: %@", NSStringFromClass(view.class), NSStringFromClass(list.class), p.x, p.y, cell ? RowState(cell) : @"no row there"];
+}
+
+// Before every frame until it is over: Files puts its grey back in between.
+static void KeepRow(void) {
+    if (!gRowEnding || !gRowColour) return;
+    UIView *cell = RowAt(gRowList, gRowPath), *k = cell ? Backing(cell) : nil;
+    if (!k || [ColourName(k.backgroundColor, k) isEqualToString:ColourName(gRowColour, k)]) return;
+    [UIView performWithoutAnimation:^{ k.backgroundColor = gRowColour; }];
+}
+
+static void RowLetGo(id animator) {
+    UIView *list = gRowList, *cell = RowAt(list, gRowPath);
+    if (!On() || !cell || gRowEnding) return;
+    gRowEnding = YES;
+    SetEnding(list, YES);
+    NSString *before = RowState(cell), *was = Backing(cell) ? ColourName(Backing(cell).backgroundColor, cell) : nil;
+    NSIndexPath *path = gRowPath;
+    __weak UIView *weak = list;
+    void (^over)(void) = ^{ if (gRowEnding && gRowPath == path) { gRowEnding = NO; gRowColour = nil; if (weak) SetEnding(weak, NO); } };
+    if ([animator respondsToSelector:@selector(addCompletion:)]) [(id<UIContextMenuInteractionAnimating>)animator addCompletion:^{ over(); }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), over);   // if nobody says so
+    // A row that is chosen, or a button in a row with a menu of its own, keeps its colour.
+    BOOL own = gRowOwn && ![(UICollectionViewCell *)cell isSelected];
+    UIColor *usual = own ? Usual(list, cell) : nil;
+    __block UIColor *to = nil;
+    [UIView animateWithDuration:.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        UICollectionViewCell *c = (UICollectionViewCell *)cell;   // a table's rows have the same names
+        if (c.highlighted) c.highlighted = NO;
+        if ([c respondsToSelector:@selector(_contextMenuGroupLocation)] && [c respondsToSelector:@selector(_setContextMenuGroupLocation:)] && [c _contextMenuGroupLocation]) [c _setContextMenuGroupLocation:0];
+        UITableViewCell *t = (UITableViewCell *)cell;
+        if ([t respondsToSelector:@selector(_isShowingCompactContextMenu)] && [t respondsToSelector:@selector(_setShowingCompactContextMenu:)] && [t _isShowingCompactContextMenu]) [t _setShowingCompactContextMenu:NO];
         [cell layoutIfNeeded];
-    }); });
+        UIView *k = Backing(cell);
+        // Went back by itself: that is its colour. Still grey: the app paints it, and puts its own colour
+        // back when the menu is over.
+        if (k && was && ![ColourName(k.backgroundColor, k) isEqualToString:was]) to = k.backgroundColor ?: UIColor.clearColor;
+        else if (k && usual) k.backgroundColor = to = usual;
+    } completion:nil];
+    gRowColour = own ? to : nil;
+    gRowNote = [NSString stringWithFormat:@"%@\n  closing: %@\n  usual %@, after: %@", gRowNote, before, usual ? ColourName(usual, cell) : @"unknown", RowState(cell)];
+}
+
+NSString *RGMenuRowNote(void) { return gRowNote; }
+
+@interface UIContextMenuInteraction (RGMenuRow)
+- (id)_delegate_contextMenuInteractionWillDisplayForConfiguration:(id)c;
+- (id)_delegate_contextMenuInteractionWillEndForConfiguration:(id)c presentation:(id)p;
+@end
+
+%group HeldRows
+%hook UIContextMenuInteraction
+- (id)_delegate_contextMenuInteractionWillDisplayForConfiguration:(id)c {
+    UIContextMenuInteraction *me = self;
+    Safe(^{ RowHeld(me.view, ^CGPoint(UIView *list) { return [me locationInView:list]; }); });
+    return %orig;
+}
+- (id)_delegate_contextMenuInteractionWillEndForConfiguration:(id)c presentation:(id)p {
+    id a = %orig;
+    Safe(^{ RowLetGo(a); });
+    return a;
 }
 %end
+%end
+
+%group CollectionRows
 %hook UICollectionViewCell
 - (void)_setContextMenuGroupLocation:(long long)l { %orig(l && Ending(self, UICollectionView.class) ? 0 : l); }
 %end
 %end
 
 %group TableRows
-%hook UITableView
-- (void)contextMenuInteraction:(id)i willDisplayMenuForConfiguration:(id)c animator:(id)a { SetEnding(self, NO); %orig; }
-- (void)contextMenuInteraction:(id)i willEndForConfiguration:(id)c animator:(id)a {
-    %orig;
-    UITableView *me = self;
-    Safe(^{ MenuEnds(me, me.visibleCells, a, ^(UIView *v) {
-        UITableViewCell *cell = (UITableViewCell *)v;
-        if (![cell _isShowingCompactContextMenu] && !cell.highlighted) return;
-        if (cell.highlighted) cell.highlighted = NO;
-        if ([cell _isShowingCompactContextMenu]) [cell _setShowingCompactContextMenu:NO];
-        [cell layoutIfNeeded];
-    }); });
-}
-%end
 %hook UITableViewCell
 - (void)_setShowingCompactContextMenu:(BOOL)m { %orig(m && !Ending(self, UITableView.class)); }
 %end
@@ -450,6 +539,7 @@ static void MenuEnds(UIView *list, NSArray<UIView *> *cells, id<UIContextMenuInt
 // Before each frame while a menu is open: iOS puts rows and lines in without laying the menu out.
 static void WatchMenus(void) {
     CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000005, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
+        if (gRowEnding) Safe(^{ KeepRow(); });
         if (!gMenus.count) return;
         for (UIView *m in gMenus.allObjects) if (m.window) Safe(^{ DressMenu(m); });
         Safe(^{ OneTitle(); });
@@ -465,10 +555,9 @@ void RGStartMenus(void) {
     if (!NSClassFromString(@"_UIContextMenuListView") || !NSClassFromString(@"_UIContextMenuCellContentView")) return;
     %init(Menus);
     // Each only where this iOS has all of it.
-    SEL show = @selector(contextMenuInteraction:willDisplayMenuForConfiguration:animator:), end = @selector(contextMenuInteraction:willEndForConfiguration:animator:);
-    Class list = NSClassFromString(@"UICollectionView"), cell = NSClassFromString(@"UICollectionViewCell");
-    if (Has(list, show) && Has(list, end) && Has(cell, @selector(_contextMenuGroupLocation)) && Has(cell, @selector(_setContextMenuGroupLocation:))) %init(CollectionRows);
-    list = NSClassFromString(@"UITableView"); cell = NSClassFromString(@"UITableViewCell");
-    if (Has(list, show) && Has(list, end) && Has(cell, @selector(_isShowingCompactContextMenu)) && Has(cell, @selector(_setShowingCompactContextMenu:))) %init(TableRows);
+    Class held = NSClassFromString(@"UIContextMenuInteraction");
+    if (Has(held, @selector(_delegate_contextMenuInteractionWillDisplayForConfiguration:)) && Has(held, @selector(_delegate_contextMenuInteractionWillEndForConfiguration:presentation:))) %init(HeldRows);
+    if (Has(NSClassFromString(@"UICollectionViewCell"), @selector(_setContextMenuGroupLocation:))) %init(CollectionRows);
+    if (Has(NSClassFromString(@"UITableViewCell"), @selector(_setShowingCompactContextMenu:))) %init(TableRows);
     WatchMenus();
 }

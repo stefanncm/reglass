@@ -851,11 +851,12 @@ static CGRect InkIn(UIImageView *v) {
 }
 
 // Where a button's symbols and text are, in the button.
+static BOOL gFaded;   // looks at symbols that are still invisible too
 static CGRect Glyphs(UIView *v, UIView *root, BOOL *text) {
     CGRect r = CGRectNull;
     for (UIView *s in v.subviews) {
-        if (s.hidden || s.alpha < .01 || [s isKindOfClass:RGGlassView.class] || [NSStringFromClass(s.class) containsString:@"MaskView"]) continue;
-        BOOL label = [s isKindOfClass:UILabel.class] && ((UILabel *)s).text.length;
+        if (s.hidden || (s.alpha < .01 && !gFaded) || [s isKindOfClass:RGGlassView.class] || [NSStringFromClass(s.class) containsString:@"MaskView"]) continue;
+        BOOL label = !gFaded && [s isKindOfClass:UILabel.class] && ((UILabel *)s).text.length;
         BOOL image = [s isKindOfClass:UIImageView.class] && ((UIImageView *)s).image;
         if ((label || image) && s.bounds.size.width > 1) {
             r = CGRectUnion(r, [s convertRect:image ? InkIn((UIImageView *)s) : s.bounds toView:root]);
@@ -1344,6 +1345,12 @@ static void LayoutStack(UIStackView *stack) {
     }
 }
 
+// While pages change, iOS cuts the button along its arrow, so that the old title can go under it. There
+// is no title next to the arrow here, and the cut went through the glass.
+@interface RGBackButton : UIView
+@property (nonatomic) BOOL backButtonMaskEnabled;
+@end
+
 // The back button isn't in a stack: it sits in the bar's content view. Its glass goes inside the
 // button, so both move together when a page slides in.
 static void LayoutBackButton(UIView *content) {
@@ -1351,14 +1358,18 @@ static void LayoutBackButton(UIView *content) {
     if (!bar) return;
     BOOL on = NavOn(bar);
     for (UIView *v in content.subviews) {
-        if (!IsClass(v, @"_UIButtonBarButton") || v.hidden || v.alpha < .01) continue;
+        // One that is still invisible counts too: iOS lays the bar out before a page slides in and not
+        // again until it is there, and the arrow stood beside its circle all the time (0.2.6).
+        if (!IsClass(v, @"_UIButtonBarButton") || v.hidden) continue;
         NSMutableArray<RGGlassView *> *pool = objc_getAssociatedObject(v, &kGlassKey);
         TintButton(v, bar, on);
         if (!on) { if (pool) { Move(v, 0, 0); Hide(pool.firstObject, YES); } continue; }
         pool = GlassPool(v);
         BOOL text = NO;
         CGRect u = Glyphs(v, v, &text);
+        if (CGRectIsNull(u)) { gFaded = YES; u = Glyphs(v, v, &text); gFaded = NO; }
         if (CGRectIsNull(u) || u.size.width < 2) continue;
+        if ([v respondsToSelector:@selector(backButtonMaskEnabled)] && [v respondsToSelector:@selector(setBackButtonMaskEnabled:)] && [(RGBackButton *)v backButtonMaskEnabled]) [(RGBackButton *)v setBackButtonMaskEnabled:NO];
         CGFloat h = MIN(kGlassButton, MAX(32, content.bounds.size.height)), w = text ? u.size.width + 2 * kIconPad : h;
         CGFloat dy = text ? 0 : CGRectGetMidY(v.bounds) - CGRectGetMidY(u);
         if (fabs(dy) < 2.5 || fabs(dy) > 14) dy = 0;
@@ -1367,9 +1378,9 @@ static void LayoutBackButton(UIView *content) {
         BOOL rtl = v.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
         CGFloat dx = rtl ? content.bounds.size.width - kBarMargin - (x + CGRectGetMaxX(r)) : kBarMargin - (x + CGRectGetMinX(r));
         if (fabs(dx) > 40) dx = 0;
-        Move(v, dx, dy);
         RGGlassView *g = pool.firstObject;
         BOOL fresh = !g;
+        if (fresh || v.alpha < .01) [UIView performWithoutAnimation:^{ Move(v, dx, dy); }]; else Move(v, dx, dy);
         if (fresh) [pool addObject:g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]];
         if (g.superview != v) [v insertSubview:g atIndex:0];
         g.layer.zPosition = -1;   // iOS adds the arrow below what is already there
@@ -2165,6 +2176,15 @@ static UIView *GlassTouch(UIView *bar, CGPoint p, UIEvent *e, UIView *found) {
 %end
 %end
 
+%group BackMask
+%hook _UIButtonBarButton
+- (void)setBackButtonMaskEnabled:(BOOL)m {
+    UINavigationBar *bar = m ? (UINavigationBar *)Ancestor((UIView *)self, UINavigationBar.class, 5) : nil;
+    %orig(m && !(bar && NavOn(bar)));
+}
+%end
+%end
+
 %group NavBars
 %hook _UINavigationBarContentView
 - (void)layoutSubviews {
@@ -2531,6 +2551,7 @@ static void CopyDiagnostics(void) {
     for (UIWindow *w in Windows()) if (!w.hidden) CollectControls(w, out, &some);
     int left = 8;
     for (UIWindow *w in Windows()) if (!w.hidden) CollectPills(w, out, &left);
+    if (RGMenuRowNote()) [out appendFormat:@"\n-- held row\n%@\n", RGMenuRowNote()];
     UIPasteboard.generalPasteboard.string = out;
 }
 
@@ -2586,6 +2607,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if ((RG.navBars || RG.toolbars) && NSClassFromString(@"_UIButtonBarStackView")) %init(BarButtons);
         if ((RG.navBars || RG.toolbars) && NSClassFromString(@"_UIButtonBarButton")) %init(Touches);
         if (RG.navBars && NSClassFromString(@"_UINavigationBarContentView") && NSClassFromString(@"_UIBarBackground")) %init(NavBars);
+        if (RG.navBars && Has(@"_UIButtonBarButton", @"setBackButtonMaskEnabled:")) %init(BackMask);
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.MobileSMS"] && NSClassFromString(@"CKNavigationBarCanvasView")) %init(ChatBar);
         if (RG.toolbars) %init(Toolbars);
         gWeather = RG.toolbars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.weather"];

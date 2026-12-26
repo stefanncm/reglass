@@ -33,6 +33,7 @@ void RGRefreshControls(UIView *v);   // after a settings change
 
 // RGMenus.x
 void RGStartMenus(void);
+NSString *RGMenuRowNote(void);   // for the diagnostics
 
 // RGGlass.m
 BOOL RGIsDark(UIView *v);
