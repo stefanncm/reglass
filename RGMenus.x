@@ -402,6 +402,7 @@ static BOOL Ending(UIView *cell, Class c) {
 static __weak UIView *gRowList;
 static NSIndexPath *gRowPath;
 static BOOL gRowPlain, gRowOwn;
+static int gRowTurn;   // counts the menus, so that nothing left from the last one touches the next
 static UIColor *gRowColour, *gRowReal, *gRowCard;   // shown, its own, and for the picture of it next to the menu
 static NSString *gRowNote;   // for the diagnostics
 
@@ -447,6 +448,7 @@ static NSString *RowState(UIView *cell) {
 
 static void RowOver(void);
 static void RowHeld(UIView *view, CGPoint (^where)(UIView *list)) {
+    gRowTurn++;
     RowOver(); gRowPath = nil; gRowList = nil;
     if (!On()) return;
     UIView *list = view;
@@ -535,12 +537,22 @@ static void RowPlain(void) {   // while the menu opens
     gRowNote = [NSString stringWithFormat:@"%@\n  usual %@, raised %@, list %@, after: %@", gRowNote, ColourName(flat, cell), ColourName(raised, cell), behind ? ColourName(behind, cell) : @"-", RowState(cell)];
 }
 
+// Its own colour back once iOS doesn't count it as raised any more, and never while a newer menu is open:
+// the same row opened again within a second got its grey back that way, every second time (0.2.8).
+static void RowOverSoon(int turn, int tries) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((tries ? .3 : .8) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (turn != gRowTurn || !gRowPlain) return;
+        UIView *cell = RowAt(gRowList, gRowPath);
+        if (cell && cell.traitCollection.userInterfaceLevel == UIUserInterfaceLevelElevated && cell.window.traitCollection.userInterfaceLevel != UIUserInterfaceLevelElevated && tries < 12) RowOverSoon(turn, tries + 1);
+        else Safe(^{ RowOver(); });
+    });
+}
+
 static void RowLetGo(void) {   // a while after the menu, when iOS doesn't count the row as raised any more
     if (!gRowPlain) return;
     UIView *cell = RowAt(gRowList, gRowPath);
     if (cell) gRowNote = [NSString stringWithFormat:@"%@\n  closing: %@", gRowNote, RowState(cell)];
-    NSIndexPath *path = gRowPath;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gRowPath == path) RowOver(); });
+    RowOverSoon(gRowTurn, 0);
 }
 
 NSString *RGMenuRowNote(void) { return gRowNote; }
