@@ -11,13 +11,17 @@ static NSString *Page(void) { return NSProcessInfo.processInfo.environment[@"RGP
     UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(open)];
     UIBarButtonItem *more = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis"] style:UIBarButtonItemStylePlain target:self action:@selector(open)];
     self.navigationItem.rightBarButtonItems = @[ add, more ];
-    if ([Page() isEqual:@"late"]) {   // like Settings > Wi-Fi, where Edit arrives after the page
+    if ([Page() isEqual:@"filter"]) {   // like Music: a round filter button the app made itself, and a circled symbol
+        UIButton *f = [UIButton buttonWithType:UIButtonTypeSystem]; [f setImage:[UIImage systemImageNamed:@"line.3.horizontal.decrease.circle.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:25]] forState:UIControlStateNormal];
+        self.navigationItem.rightBarButtonItems = @[ [[UIBarButtonItem alloc] initWithCustomView:f] ];
+        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"] menu:nil];
+    } else if ([Page() isEqual:@"late"]) {   // like Settings > Wi-Fi, where Edit arrives after the page
         self.navigationItem.rightBarButtonItems = nil;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
             [self.navigationItem setRightBarButtonItems:@[ [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(open)] ] animated:YES]; });
     }
     if (self.navigationController.viewControllers.firstObject == self) {
-        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Edit" style:UIBarButtonItemStylePlain target:self action:@selector(open)];
+        if (![Page() isEqual:@"filter"]) self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Edit" style:UIBarButtonItemStylePlain target:self action:@selector(open)];
         self.navigationItem.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
         self.navigationItem.hidesSearchBarWhenScrolling = NO;
     } else self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
@@ -48,6 +52,11 @@ static BOOL dragging;
 @implementation UIScrollView (Fake)
 - (BOOL)rg_dragging { return dragging || [self rg_dragging]; }
 @end
+
+@interface YTPivotBarView : UIView @end
+@implementation YTPivotBarView @end
+@interface YTPivotBarItemView : UIView @end
+@implementation YTPivotBarItemView @end
 
 @interface Delegate : UIResponder <UIApplicationDelegate> @property (nonatomic) UIWindow *window; @end
 @implementation Delegate
@@ -88,9 +97,23 @@ static BOOL dragging;
     if ([Page() isEqual:@"findmy"]) {   // like Find My: a tab bar without a tab bar controller
         UIViewController *c = [UIViewController new]; c.view.backgroundColor = UIColor.systemBrownColor;
         UITabBar *b = [UITabBar new]; b.translatesAutoresizingMaskIntoConstraints = NO; [c.view addSubview:b];
-        [NSLayoutConstraint activateConstraints:@[ [b.leadingAnchor constraintEqualToAnchor:c.view.leadingAnchor], [b.trailingAnchor constraintEqualToAnchor:c.view.trailingAnchor], [b.bottomAnchor constraintEqualToAnchor:c.view.bottomAnchor] ]];
+        [NSLayoutConstraint activateConstraints:@[ [b.leadingAnchor constraintEqualToAnchor:c.view.leadingAnchor], [b.trailingAnchor constraintEqualToAnchor:c.view.trailingAnchor], [b.bottomAnchor constraintEqualToAnchor:c.view.bottomAnchor], [b.heightAnchor constraintEqualToConstant:83] ]];
         NSMutableArray *a = [NSMutableArray new]; for (NSString *n in @[ @"person.2.fill", @"laptopcomputer.and.iphone", @"circle.grid.2x2.fill", @"person.circle.fill" ]) [a addObject:[[UITabBarItem alloc] initWithTitle:@"Item" image:[UIImage systemImageNamed:n] tag:0]];
         b.items = a; b.selectedItem = a[2]; self.window.rootViewController = c;
+    }
+    if ([Page() hasPrefix:@"youtube"]) {   // like YouTube: a tab bar of its own
+        UIViewController *c = [UIViewController new]; c.view = [[List alloc] initWithStyle:UITableViewStylePlain].view; CGSize z = UIScreen.mainScreen.bounds.size;
+        UIViewController *root = [UIViewController new]; List *l = [[List alloc] initWithStyle:UITableViewStylePlain]; [root addChildViewController:l]; l.view.frame = CGRectMake(0, 0, z.width, z.height); [root.view addSubview:l.view];
+        BOOL music = [Page() isEqual:@"youtubemusic"]; NSArray *n = music ? @[ @"house.fill", @"magnifyingglass", @"bookmark", @"tray.and.arrow.down" ] : @[ @"house.fill", @"play.rectangle", @"plus.circle", @"person.crop.circle", @"music.note" ];
+        UIView *b = [[NSClassFromString(@"YTPivotBarView") alloc] initWithFrame:CGRectMake(0, z.height - 82, z.width, 82)]; b.backgroundColor = UIColor.systemGray6Color;
+        UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 0, z.width, .5)]; line.backgroundColor = UIColor.separatorColor; [b addSubview:line];
+        for (int i = 0; i < n.count; i++) {
+            CGFloat w = z.width / n.count; UIView *v = [[NSClassFromString(@"YTPivotBarItemView") alloc] initWithFrame:CGRectMake(w * i, 0, w, 48)];
+            UIButton *k = [UIButton buttonWithType:UIButtonTypeCustom]; k.frame = v.bounds; k.selected = i == 0; k.tintColor = UIColor.labelColor; [k setImage:[UIImage systemImageNamed:n[i]] forState:UIControlStateNormal];
+            if (music) { k.frame = CGRectMake(0, 0, w, 32); UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(0, 32, w, 12)]; t.text = @"Library"; t.font = [UIFont systemFontOfSize:10]; t.textAlignment = NSTextAlignmentCenter; [v addSubview:t]; }
+            [v addSubview:k]; [b addSubview:v];
+        }
+        [root.view addSubview:b]; self.window.rootViewController = root;
     }
     [self.window makeKeyAndVisible];
     UINavigationController *n = tabs[0]; List *l = n.viewControllers[0];
