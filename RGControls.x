@@ -202,15 +202,25 @@ static UIImage *KnobImage(UIColor *colour) {
 
 static BOOL Ours(UIImage *i) { return i && objc_getAssociatedObject(i, &kOursKey) != nil; }
 
-static BOOL SameMethod(Class c, SEL s) { return class_getMethodImplementation(c, s) == class_getMethodImplementation(UISlider.class, s); }
+// What a slider nobody touched answers: nothing on some versions of iOS, its own pictures on others.
+static BOOL AsMade(UIImage *i, UIImage *(^ask)(UISlider *)) {
+    if (!i) return YES;
+    static UISlider *plain; if (!plain) plain = [UISlider new];
+    UIImage *d = ask(plain);
+    return d && (d == i || [d isEqual:i] || CGSizeEqualToSize(d.size, i.size));
+}
 
-// Only sliders that look like iOS's own: no pictures and no measures of the app's making (players,
-// volume, colour pickers keep theirs).
+// Only sliders that look like iOS's own, not with pictures of the app's making (players, volume, colour
+// pickers). Settings has a kind of its own that looks the same: it counts.
+static char kNoKey;
 static BOOL Plain(UISlider *s) {
-    Class c = object_getClass(s);
-    if (!SameMethod(c, @selector(trackRectForBounds:)) || !SameMethod(c, @selector(thumbRectForBounds:trackRect:value:))) return NO;
+    if (objc_getAssociatedObject(s, &kNoKey)) return NO;
+    NSString *k = NSStringFromClass(object_getClass(s));
+    if ([k hasPrefix:@"MP"] || [k hasPrefix:@"AV"] || [k containsString:@"Volume"] || [k containsString:@"Color"]) return NO;
     UIImage *t = [s thumbImageForState:UIControlStateNormal];
-    return (!t || Ours(t)) && ![s minimumTrackImageForState:UIControlStateNormal] && ![s maximumTrackImageForState:UIControlStateNormal];
+    return (Ours(t) || AsMade(t, ^(UISlider *x) { return [x thumbImageForState:UIControlStateNormal]; }))
+        && AsMade([s minimumTrackImageForState:UIControlStateNormal], ^(UISlider *x) { return [x minimumTrackImageForState:UIControlStateNormal]; })
+        && AsMade([s maximumTrackImageForState:UIControlStateNormal], ^(UISlider *x) { return [x maximumTrackImageForState:UIControlStateNormal]; });
 }
 
 static BOOL Dressed(UISlider *s) { return Ours([s thumbImageForState:UIControlStateNormal]); }
@@ -219,13 +229,21 @@ static void ShowSlider(UISlider *s) {
     if (!s.window) return;
     if (!ControlsOn() || !Plain(s)) { if (Dressed(s)) { [s setThumbImage:nil forState:UIControlStateNormal]; [s setNeedsLayout]; } return; }
     UIImage *want = KnobImage(s.thumbTintColor);
-    if ([s thumbImageForState:UIControlStateNormal] != want) { [s setThumbImage:want forState:UIControlStateNormal]; [s setNeedsLayout]; }
+    if ([s thumbImageForState:UIControlStateNormal] == want) return;
+    [s setThumbImage:want forState:UIControlStateNormal];
+    if (Dressed(s)) [s setNeedsLayout];
+    else objc_setAssociatedObject(s, &kNoKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // it didn't take it: never ask again
 }
 
 static void FinishSlider(UIView *v, int depth) {
     CGSize z = v.bounds.size;
     if ([v isKindOfClass:UIImageView.class] && Ours(((UIImageView *)v).image)) {
         CALayer *l = v.layer;
+        if (z.width > 1 && (fabs(z.width - kKnobW) > 1.5 || fabs(z.height - kKnobH) > 1.5)) {   // an app that measures it itself: squeezed
+            UIView *s = v; while (s && ![s isKindOfClass:UISlider.class]) s = s.superview;
+            if (s) { objc_setAssociatedObject(s, &kNoKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); [(UISlider *)s setThumbImage:nil forState:UIControlStateNormal]; [s setNeedsLayout]; }
+            return;
+        }
         if (l.shadowOpacity != .14f) {
             l.shadowOpacity = .14; l.shadowRadius = 4; l.shadowOffset = CGSizeMake(0, 2);
             l.shadowPath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, kKnobW, kKnobH) cornerRadius:kKnobH / 2].CGPath;
@@ -237,7 +255,11 @@ static void FinishSlider(UIView *v, int depth) {
 %group Sliders
 %hook UISlider
 - (void)didMoveToWindow { %orig; Safe(^{ ShowSlider(self); }); }
-- (void)layoutSubviews { %orig; if (Dressed(self)) Safe(^{ FinishSlider(self, 4); }); }
+- (void)layoutSubviews {
+    %orig;
+    if (!Dressed(self) && self.window) Safe(^{ ShowSlider(self); });
+    if (Dressed(self)) Safe(^{ FinishSlider(self, 4); });
+}
 - (CGRect)trackRectForBounds:(CGRect)b {
     CGRect r = %orig;
     if (!Dressed(self) || r.size.height > 5) return r;
@@ -252,6 +274,17 @@ void RGStartControls(void) {
     %init(SwitchRows);
     %init(Sliders);
     WatchSwitches();
+}
+
+// For the diagnostics.
+NSString *RGDescribeSlider(UISlider *s) {
+    CGRect b = s.bounds, t = [s trackRectForBounds:b], k = [s thumbRectForBounds:b trackRect:t value:s.value];
+    UIImage *i = [s thumbImageForState:UIControlStateNormal];
+    BOOL (^own)(SEL) = ^BOOL(SEL m) { return class_getMethodImplementation(object_getClass(s), m) != class_getMethodImplementation(UISlider.class, m); };
+    return [NSString stringWithFormat:@"on %d plain %d dressed %d refused %d knob picture %@ track pictures %d/%d track {%.1f %.1f %.1f %.1f} knob {%.1f %.1f %.1f %.1f} own track %d own knob %d\n",
+        ControlsOn(), Plain(s), Dressed(s), objc_getAssociatedObject(s, &kNoKey) != nil, i ? NSStringFromCGSize(i.size) : @"none",
+        [s minimumTrackImageForState:UIControlStateNormal] != nil, [s maximumTrackImageForState:UIControlStateNormal] != nil,
+        t.origin.x, t.origin.y, t.size.width, t.size.height, k.origin.x, k.origin.y, k.size.width, k.size.height, own(@selector(trackRectForBounds:)), own(@selector(thumbRectForBounds:trackRect:value:))];
 }
 
 void RGRefreshControls(UIView *v) {

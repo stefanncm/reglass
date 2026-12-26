@@ -2440,6 +2440,7 @@ static void CollectControls(UIView *v, NSMutableString *out, int *left) {
         (*left)--;
         CGRect r = [v convertRect:v.bounds toView:nil];
         [out appendFormat:@"\n-- control at {%.0f %.0f}%@\n", r.origin.x, r.origin.y, [v isKindOfClass:UISwitch.class] ? (((UISwitch *)v).isOn ? @" on" : @" off") : @""];
+        if ([v isKindOfClass:UISlider.class]) TRY([out appendString:RGDescribeSlider((UISlider *)v)]);
         Describe(v, 0, out);
         return;
     }

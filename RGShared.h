@@ -28,6 +28,7 @@ void RGGuardWorking(void);   // called just before Reglass changes something on 
 
 // RGControls.x
 void RGStartControls(void);
+NSString *RGDescribeSlider(UISlider *s);
 void RGRefreshControls(UIView *v);   // after a settings change
 
 // RGGlass.m
