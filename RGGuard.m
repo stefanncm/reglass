@@ -43,7 +43,7 @@ void RGGuardWorking(void) {
     }
     sDone = sCounted = YES;
     SetCount(sBefore + 1);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ Survived(); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (RGIsShareHelper() ? 2 : 8) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ Survived(); });
 }
 
 void RGGuardTurn(void) {

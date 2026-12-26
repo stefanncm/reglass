@@ -2421,6 +2421,8 @@ static void Describe(UIView *v, int depth, NSMutableString *out) {
     for (UIView *s in v.subviews) Describe(s, depth + 1, out);
 }
 
+NSString *RGDescribeView(UIView *v) { NSMutableString *o = [NSMutableString new]; Describe(v, 0, o); return o; }
+
 static void CollectBars(UIView *v, NSMutableString *out) {
     if ([v isKindOfClass:UITabBar.class] || [v isKindOfClass:UINavigationBar.class] || [v isKindOfClass:UIToolbar.class] || [v isKindOfClass:UISearchBar.class]) {
         [out appendFormat:@"\n-- in %@\n", NSStringFromClass(v.superview.class)];
@@ -2554,6 +2556,7 @@ static void CopyDiagnostics(void) {
     int left = 8;
     for (UIWindow *w in Windows()) if (!w.hidden) CollectPills(w, out, &left);
     if (RGMenuRowNote()) [out appendFormat:@"\n-- held row\n%@\n", RGMenuRowNote()];
+    [out appendString:RGShareNote()];
     UIPasteboard.generalPasteboard.string = out;
 }
 
@@ -2598,6 +2601,14 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (v.majorVersion < 15 || v.majorVersion > 17) return;
         // SpringBoard: nothing is hooked there; it only passes the settings on.
         if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) { RGStartRelay(); return; }
+        if (RGIsShareHelper()) {
+            RGLoadSettings();
+            if (!RG.enabled || !RG.appOn || !RG.share || !RGGuardAllows()) return;
+            RGGuardStart();
+            StartTurnCounter();
+            RGStartShareHelper();
+            return;
+        }
         if (!WantedHere()) return;
         RGLoadSettings();
         if (!RG.enabled || !RG.appOn || !RGGuardAllows()) return;
@@ -2625,6 +2636,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.controls) { RGStartControls(); RGStartChoices(); }
         if (RG.menus) RGStartMenus();
         if (RG.alerts) RGStartAlerts();
+        if (RG.share) RGStartShare();
         if (RG.whiteText) RGStartText();
         if (RG.searchBars) %init(SearchFields);
         if (RG.searchBars && NSClassFromString(@"_UISearchBarSearchContainerView")) %init(SearchRow);

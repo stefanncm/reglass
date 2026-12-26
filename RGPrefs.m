@@ -37,6 +37,7 @@ static uint64_t PackGlobal(NSDictionary *p) {
     s |= (uint64_t)Pct(p, @"highlights", 70) << 16;
     if (B(p, @"menus", YES))       s |= 1ULL << 40;
     if (B(p, @"alerts", YES))      s |= 1ULL << 41;
+    if (B(p, @"share", YES))       s |= 1ULL << 43;
     if (B(p, @"whiteText", NO))    s |= 1ULL << 42;
     id r = p[@"retry"];
     s |= (uint64_t)([r respondsToSelector:@selector(intValue)] ? [r intValue] & 0xFFFF : 0) << 24;
@@ -113,6 +114,7 @@ void RGLoadSettings(void) {
     RG.controls    = g >> 7 & 1;
     RG.menus       = g >> 40 & 1;
     RG.alerts      = g >> 41 & 1;
+    RG.share       = g >> 43 & 1;
     RG.whiteText   = g >> 42 & 1;
     RG.glass       = (g >> 8 & 0x7F) / 100.f;
     RG.highlights  = (g >> 16 & 0x7F) / 100.f;
