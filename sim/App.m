@@ -75,6 +75,23 @@ static BOOL dragging;
     self.window.tintColor = UIColor.systemOrangeColor;
     BOOL bar = [Page() isEqual:@"toolbar"];
     if (bar) { UINavigationController *n = tabs[0]; t.viewControllers = @[]; n.toolbarHidden = NO; self.window.rootViewController = n; } else self.window.rootViewController = t;
+    if ([Page() isEqual:@"weather"]) {   // like Weather: a toolbar that belongs to no navigation controller, with page dots in it
+        UIViewController *c = [UIViewController new]; c.view.backgroundColor = UIColor.systemTealColor;
+        UIToolbar *b = [UIToolbar new]; b.translatesAutoresizingMaskIntoConstraints = NO; [c.view addSubview:b];
+        [NSLayoutConstraint activateConstraints:@[ [b.leadingAnchor constraintEqualToAnchor:c.view.leadingAnchor], [b.trailingAnchor constraintEqualToAnchor:c.view.trailingAnchor], [b.bottomAnchor constraintEqualToAnchor:c.view.safeAreaLayoutGuide.bottomAnchor] ]];
+        UIPageControl *d = [[UIPageControl alloc] initWithFrame:CGRectMake(0, 0, 120, 28)]; d.numberOfPages = 4; [d setIndicatorImage:[UIImage systemImageNamed:@"location.fill"] forPage:0];
+        UIBarButtonItem *(^i)(NSString *) = ^(NSString *n) { return [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:n] style:UIBarButtonItemStylePlain target:nil action:nil]; };
+        b.items = @[ i(@"map"), UIBarButtonItem.flexibleSpaceItem, [[UIBarButtonItem alloc] initWithCustomView:d], UIBarButtonItem.flexibleSpaceItem, i(@"list.bullet") ];
+        self.window.rootViewController = c;
+    }
+    if ([Page() isEqual:@"browser"]) self.window.rootViewController = [[NSClassFromString(@"UIDocumentBrowserViewController") alloc] initForOpeningContentTypes:nil];   // like Pages
+    if ([Page() isEqual:@"findmy"]) {   // like Find My: a tab bar without a tab bar controller
+        UIViewController *c = [UIViewController new]; c.view.backgroundColor = UIColor.systemBrownColor;
+        UITabBar *b = [UITabBar new]; b.translatesAutoresizingMaskIntoConstraints = NO; [c.view addSubview:b];
+        [NSLayoutConstraint activateConstraints:@[ [b.leadingAnchor constraintEqualToAnchor:c.view.leadingAnchor], [b.trailingAnchor constraintEqualToAnchor:c.view.trailingAnchor], [b.bottomAnchor constraintEqualToAnchor:c.view.bottomAnchor] ]];
+        NSMutableArray *a = [NSMutableArray new]; for (NSString *n in @[ @"person.2.fill", @"laptopcomputer.and.iphone", @"circle.grid.2x2.fill", @"person.circle.fill" ]) [a addObject:[[UITabBarItem alloc] initWithTitle:@"Item" image:[UIImage systemImageNamed:n] tag:0]];
+        b.items = a; b.selectedItem = a[2]; self.window.rootViewController = c;
+    }
     [self.window makeKeyAndVisible];
     UINavigationController *n = tabs[0]; List *l = n.viewControllers[0];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
