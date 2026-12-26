@@ -8,7 +8,7 @@
 #import <notify.h>
 #import <sys/utsname.h>
 
-static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey;
+static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey;
 
 #define TRY(code) @try { code; } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
 
@@ -452,6 +452,8 @@ static void LayoutPivot(UIView *b) {
         if (holds) ClearPivot(v, s);
         else if (v.bounds.size.width > z.width * .9) { [s.hidden addObject:v]; v.hidden = YES; }
     }
+    for (CALayer *l in b.layer.sublayers)   // the thin line on top, where it isn't a view
+        if (![l.delegate isKindOfClass:UIView.class] && l.bounds.size.height <= 1.5 && l.bounds.size.width > z.width * .9) l.hidden = YES;
     [items sortUsingComparator:^NSComparisonResult(UIView *x, UIView *y) { return [@(x.center.x) compare:@(y.center.x)]; }];
     CGFloat w = MIN(z.width - 2 * kTabMargin, 2 * kTabInset + kTabBubble + 86 * (n - 1)), slot = (w - 2 * kTabInset) / n;
     CGRect r = CGRectMake((z.width - w) / 2, MAX(z.height - kTabMargin - kTabHeight, 0), w, kTabHeight);
@@ -459,11 +461,21 @@ static void LayoutPivot(UIView *b) {
     NSInteger sel = -1, picked = 0;
     for (NSInteger i = 0; i < n; i++) {
         UIView *v = items[i], *host = v.superview;
-        CGRect g = Drawn(v);
+        // The symbol and label views say where they are. In YouTube the symbol sits a few points
+        // lower than its view; the drawn picture tells by how much. While a tab is changing the
+        // picture can be anything, so only a small difference counts, and it is remembered.
+        BOOL text = NO;
+        CGRect g = Glyphs(v, v, &text);
+        if (!CGRectIsNull(g)) {
+            CGRect d = Drawn(v);
+            CGFloat low = CGRectIsNull(d) ? -99 : CGRectGetMidY(d) - CGRectGetMidY(g);
+            if (low > -2 && low < 12) objc_setAssociatedObject(v, &kLowKey, @(low > 3 ? low : 0), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            g.origin.y += [objc_getAssociatedObject(v, &kLowKey) doubleValue];
+        }
         CGPoint c = [host convertPoint:v.center toView:b];
         CGFloat x = CGRectGetMinX(r) + kTabInset + slot * (i + .5), y = CGRectIsNull(g) ? c.y : c.y + CGRectGetMidY(g) - v.bounds.size.height / 2;
         CGFloat dx = x - c.x, dy = CGRectGetMidY(r) - y;
-        Move(v, fabs(dx) < z.width / 2 ? dx : 0, fabs(dy) < 30 ? dy : 0);
+        Move(v, fabs(dx) < z.width / 2 ? dx : 0, fabs(dy) < 16 ? dy : 0);
         if (Selected(v, 2)) { sel = i; picked++; }
     }
     s.bubble.alpha = picked == 1 ? 1 : 0;
@@ -1014,11 +1026,55 @@ static void LayoutChatBar(UIView *c) {
 
 // ----------------------------------------------------------- search fields ---
 
+// iOS 27 ends a search with a round glass button with a cross, not the word Cancel. The button stays
+// the app's own; its word is covered and the glass sits inside it, so it fades and moves along.
+// Returns how much further the field's background may reach.
+static CGFloat LayoutCancel(UISearchBar *bar, UITextField *f, BOOL on) {
+    UIButton *b = nil;
+    @try { b = [bar valueForKey:@"cancelButton"]; } @catch (NSException *e) {}
+    if (![b isKindOfClass:UIButton.class]) return 0;
+    RGGlassView *g = objc_getAssociatedObject(b, &kGlassKey);
+    UIImageView *cross = objc_getAssociatedObject(b, &kCrossKey);
+    CGFloat ext = 0;
+    CGRect to = CGRectZero, field = [f convertRect:f.bounds toView:bar];
+    if (on) on = b.superview && !b.hidden && b.bounds.size.width > 20 && b.currentTitle.length && !b.currentImage
+        && bar.effectiveUserInterfaceLayoutDirection != UIUserInterfaceLayoutDirectionRightToLeft;
+    if (on) {
+        CGFloat edge = MAX(CGRectGetMinX(field), 8), x = bar.bounds.size.width - edge - 44;
+        CGRect mine = [b convertRect:b.bounds toView:bar];
+        CGFloat gap = x - CGRectGetMaxX(field);
+        on = gap > 4 && gap < 90 && CGRectIntersectsRect(CGRectInset(mine, -12, 0), CGRectMake(x, CGRectGetMidY(field) - 22, 44, 44));
+        to = [b convertRect:CGRectMake(x, CGRectGetMidY(field) - 22, 44, 44) fromView:bar];
+        ext = on && gap > 10 && gap < 50 ? gap - 10 : 0;
+    }
+    if (!on) {
+        if (g && !g.hidden) { Hide(g, YES); Hide(cross, YES); b.titleLabel.layer.mask = nil; }
+        return 0;
+    }
+    if (!g) {
+        g = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+        g.layer.zPosition = -1;
+        cross = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium]]];
+        cross.tintColor = UIColor.labelColor;
+        cross.contentMode = UIViewContentModeCenter;
+        cross.userInteractionEnabled = NO;
+        objc_setAssociatedObject(b, &kGlassKey, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(b, &kCrossKey, cross, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (g.superview != b) [b insertSubview:g atIndex:0];
+    if (cross.superview != b) [b addSubview:cross];
+    Hide(g, NO); Hide(cross, NO);
+    if (!b.titleLabel.layer.mask) b.titleLabel.layer.mask = [CALayer layer];   // an empty mask: nothing shows, VoiceOver still reads it
+    [UIView performWithoutAnimation:^{ Place(g, to); Place(cross, to); [g layoutIfNeeded]; }];
+    return ext;
+}
+
 static void LayoutSearchField(UITextField *f) {
     UIView *bar = Ancestor(f, UISearchBar.class, 6);
     UIView *mine = objc_getAssociatedObject(f, &kFieldKey), *theirs = nil;
     for (UIView *s in f.subviews) if (IsClass(s, @"_UISearchBarSearchFieldBackgroundView")) theirs = s;
     BOOL on = bar && theirs && RG.enabled && RG.appOn && RG.searchBars && f.bounds.size.height >= 28;
+    if (!on && bar) LayoutCancel((UISearchBar *)bar, f, NO);
     if (!on) { if (mine && !mine.hidden) { Hide(mine, YES); Hide(theirs, NO); SetTint(f.leftView, NO); Move(IsClass(f.superview, @"_UISearchBarSearchContainerView") ? f.superview : f, 0, 0); } return; }
     if (!mine) {
         mine = [UIView new];
@@ -1037,7 +1093,9 @@ static void LayoutSearchField(UITextField *f) {
     Move(row, 0, shift > 0 && shift <= 24 ? shift : 0);
     Hide(mine, NO);
     if (!Same(mine.alpha * 100, theirs.alpha * 100)) mine.alpha = theirs.alpha;
-    Place(mine, CGRectInset(f.bounds, 0, -grow));
+    CGFloat ext = LayoutCancel((UISearchBar *)bar, f, YES);
+    CGRect wide = CGRectInset(f.bounds, 0, -grow); wide.size.width += ext;
+    Place(mine, wide);
     mine.layer.cornerRadius = mine.bounds.size.height / 2;
     Hide(theirs, YES);
     if (f.leftView && !objc_getAssociatedObject(f.leftView, &kTintKey)) SetTint(f.leftView, YES);
