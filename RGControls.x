@@ -33,7 +33,7 @@ static UIColor *OnColour(void) {
 static UIColor *OffColour(void) {
     static UIColor *c;
     if (!c) c = Dynamic(^UIColor *(BOOL dark, BOOL contrast) {
-        if (contrast) return dark ? Rgb(145, 145, 151) : Rgb(142, 142, 147);
+        if (contrast) return dark ? Rgb(145, 145, 151) : Rgb(119, 118, 123);
         return [UIColor colorWithRed:120 / 255. green:120 / 255. blue:128 / 255. alpha:dark ? .36 : .2];
     });
     return c;
