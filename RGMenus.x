@@ -10,7 +10,7 @@ static char kGlassKey, kLineKey, kHomeKey, kPlacesKey, kPhaseKey, kAwayKey;
 static NSHashTable<UIView *> *gMenus, *gAway;
 
 // Measured on iOS 27.0.1, in points: the middle of the symbols, the start of the words, the corners.
-static const CGFloat kIcon = 39, kText = 64, kTightIcon = 29, kTightText = 50, kPlainText = 24, kCorner = 34, kMore = 5, kLineInset = 24;
+static const CGFloat kIcon = 39, kText = 64, kTightIcon = 29, kTightText = 50, kPlainText = 28.5, kCorner = 34, kMore = 5, kLineInset = 24;
 
 static BOOL On(void) { return RG.enabled && RG.appOn && RG.menus; }
 static BOOL Named(UIView *v, NSString *n) { return [NSStringFromClass(v.class) isEqualToString:n]; }
@@ -118,7 +118,7 @@ static CGFloat Words(UIView *v) {
 }
 
 // Where things go in one menu. ok is NO where iOS's own places stay.
-typedef struct { BOOL ok; CGFloat icon, text, shift, width; } RGPlaces;
+typedef struct { BOOL ok; CGFloat icon, text, shift, width, check; } RGPlaces;
 
 static UIView *TitleOf(UIView *collection) {   // the title of an open submenu
     for (UIView *c in collection.subviews) if (Named(c, @"_UIContextMenuSubmenuTitleView") && !c.hidden) return c;
@@ -143,7 +143,7 @@ static void PlaceRow(UIView *content, RGPlaces p) {
     if (!p.ok || !Parts(content, &r)) { PutBack(content); return; }
     if (r.icon) MoveTo(r.icon, p.icon + p.shift);
     if (r.other) MoveTo(r.other, p.icon + p.shift);
-    if (r.arrow) PlaceArrow(r.state, p.width - 28); else if (r.state) MoveTo(r.state, 19);
+    if (r.arrow) PlaceArrow(r.state, p.width - 31); else if (r.state) MoveTo(r.state, p.check);
     MoveTo(r.text, p.text + p.shift + r.text.bounds.size.width / 2);
 }
 
@@ -162,10 +162,10 @@ static void PlaceRows(UIView *list, UIView *collection) {
         if (r.state && !r.arrow) checks = YES;
         widest = MAX(widest, Words(r.text) + (r.arrow ? 26 : 0));
     }
-    CGFloat icon = kIcon, text = icons ? kText : kPlainText, shift = checks ? 16 : 0;
-    if (text + shift + widest > width - 14) { icon = kTightIcon; text = icons ? kTightText : 16; shift = checks ? 14 : 0; }
+    CGFloat icon = kIcon, text = icons ? kText : kPlainText, shift = checks ? (icons ? 16 : 14.5) : 0, check = icons ? 19 : 27.75;
+    if (text + shift + widest > width - 14) { icon = kTightIcon; text = icons ? kTightText : 16; shift = checks ? 14 : 0; check = 19; }
     if (text + shift + widest > width - 8) ok = NO;   // very long words: iOS's own places
-    RGPlaces p = { ok, icon, text, shift, width };
+    RGPlaces p = { ok, icon, text, shift, width, check };
     objc_setAssociatedObject(list, &kPlacesKey, [NSValue valueWithBytes:&p objCType:@encode(RGPlaces)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     for (UIView *c in rows) PlaceRow(c, p);
     // The small title over a group.
@@ -216,12 +216,19 @@ static void Lines(UIView *collection, CGFloat width) {
 // iOS closes a submenu by shrinking it to its title, over the row it came from.
 static BOOL Closing(UIView *collection, UIView *title) { return title && collection.superview.bounds.size.height <= title.bounds.size.height + 3; }
 
+// The title of a submenu starts where the symbols start when it has none itself.
+static RGPlaces ForTitle(RGPlaces p, UIView *content) {
+    RGRow r;
+    if (p.ok && p.text >= kPlainText && Parts(content, &r) && !r.icon) { p.text = kPlainText; p.shift = 0; }
+    return p;
+}
+
 // iOS lays the title out again while it moves: straight back to where it belongs at that moment.
 static void KeepTitle(UIView *list, UIView *content) {
     RGPlaces own, above;
     UIView *parent = Parent(list);
     BOOL from = parent && PlacesOf(parent, &above);
-    if (PlacesOf(list, &own)) PlaceRow(content, from && [objc_getAssociatedObject(list, &kPhaseKey) intValue] != 1 ? above : own);
+    if (PlacesOf(list, &own)) PlaceRow(content, from && [objc_getAssociatedObject(list, &kPhaseKey) intValue] != 1 ? above : ForTitle(own, content));
 }
 
 static void FadeRows(UIView *collection, CGFloat alpha) {
@@ -287,7 +294,7 @@ static void MoveTitle(UIView *list, UIView *collection, RGGlassView *g) {
         if (now == 2) return;   // iOS first makes it as small as the row, then lets it grow
     }
     if (was != now) objc_setAssociatedObject(list, &kPhaseKey, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    RGPlaces p = now == 2 && from ? above : own;
+    RGPlaces p = now == 2 && from ? above : ForTitle(own, content);
     void (^place)(void) = ^{ PlaceRow(content, p); };
     if (was == now || !from) { [UIView performWithoutAnimation:place]; return; }
     UIViewAnimationOptions o = UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction;

@@ -251,11 +251,13 @@ static UIFont *Button(void) { return Scaled(17, UIFontWeightSemibold, UIFontText
 %end
 %end
 
-// A sheet with only one text: it reads like a message, not like a title.
-static BOOL OnlyTitle(id style) {
-    id has = Value(Value(style, @"descriptor"), @"hasMessage");
+static BOOL Without(id style, NSString *what) {
+    id has = Value(Value(style, @"descriptor"), what);
     return [has respondsToSelector:@selector(boolValue)] && ![has boolValue];
 }
+
+// A sheet with only one text: it reads like a message, not like a title.
+static BOOL OnlyTitle(id style) { return Without(style, @"hasMessage"); }
 
 %group SheetNumbers
 %hook UIAlertControllerVisualStyleActionSheet
@@ -279,13 +281,29 @@ static BOOL OnlyTitle(id style) {
 %end
 %end
 
-%group Insets
-%hook UIAlertControllerVisualStyle
-- (double)_labelHorizontalInsets {
+static BOOL Ours(id style) {   // not the TV's, the car's, or an app's own
     static Class alert, sheet;
     if (!alert) { alert = NSClassFromString(@"UIAlertControllerVisualStyleAlert"); sheet = NSClassFromString(@"UIAlertControllerVisualStyleActionSheet"); }
-    return On() && ([(NSObject *)self isMemberOfClass:alert] || [(NSObject *)self isMemberOfClass:sheet]) ? kText : %orig;
+    return On() && ([style isMemberOfClass:alert] || [style isMemberOfClass:sheet]);
 }
+
+%group Insets
+%hook UIAlertControllerVisualStyle
+- (double)_labelHorizontalInsets { return Ours(self) ? kText : %orig; }
+%end
+%end
+
+// iOS makes the margins bigger by how much bigger the text is than its own small one: 26.5 became 38
+// (0.2.10). So the finished numbers are given instead, growing only with the text size in Settings.
+static CGFloat Grown(CGFloat v) { return [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody] scaledValueForValue:v]; }
+
+%group Margins
+%hook UIAlertControllerVisualStyle
+- (double)_scaledMarginAboveTitleLabelFirstBaselineInAlertControllerView:(id)v titleText:(id)t { return Ours(self) ? Grown(37.5) : %orig; }
+- (double)_scaledMarginAboveMessageLabelFirstBaseline { return Ours(self) ? Grown(Without(self, @"hasTitle") ? 37.5 : 26.5) : %orig; }
+- (double)_scaledMarginBelowTitleLabelLastBaseline { return Ours(self) ? Grown(23.5 - kGap / 2) : %orig; }
+- (double)_scaledMarginBelowMessageLabelLastBaseline { return Ours(self) ? Grown(23.5 - kGap / 2) : %orig; }
+- (double)_scaledMarginBelowLastLabelLastBaseline { return Ours(self) ? Grown(23.5 - kGap / 2) : %orig; }
 %end
 %end
 
@@ -325,6 +343,7 @@ void RGStartAlerts(void) {
     if (Owns(@"UIAlertControllerVisualStyleAlert", [margins arrayByAddingObject:@"maximumWidth"])) %init(AlertNumbers);
     if (Owns(@"UIAlertControllerVisualStyleActionSheet", [margins arrayByAddingObjectsFromArray:@[ @"contentInsetsForContainerView:", @"_spacingBetweenDismissButtonAndContent", @"titleLabelFont", @"titleLabelColor", @"vibrancyEffectForTitleAndMessageLabel" ]])) %init(SheetNumbers);
     if (Owns(@"UIAlertControllerVisualStyle", @[ @"_labelHorizontalInsets" ])) %init(Insets);
+    if (Owns(@"UIAlertControllerVisualStyle", @[ @"_scaledMarginAboveTitleLabelFirstBaselineInAlertControllerView:titleText:", @"_scaledMarginAboveMessageLabelFirstBaseline", @"_scaledMarginBelowTitleLabelLastBaseline", @"_scaledMarginBelowMessageLabelLastBaseline", @"_scaledMarginBelowLastLabelLastBaseline" ])) %init(Margins);
     if (Owns(@"UIInterfaceActionConcreteVisualStyle_iOSAlert", @[ @"minimumActionContentSize", @"_regularActionFont", @"_preferredActionFont" ])) %init(AlertButtons);
     if (Owns(@"UIInterfaceActionConcreteVisualStyle_iOSSheet", @[ @"_regularActionFont", @"_preferredActionFont" ])) %init(SheetButtons);
 }
