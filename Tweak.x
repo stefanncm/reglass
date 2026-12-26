@@ -8,7 +8,7 @@
 #import <notify.h>
 #import <sys/utsname.h>
 
-static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey;
+static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey;
 
 #define TRY(code) @try { code; } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
 
@@ -136,9 +136,22 @@ static RGTabState *TabState(UITabBar *b, BOOL create) {
     return s;
 }
 
+static BOOL OwnedBar(UITabBar *b) { return [(id)b.delegate isKindOfClass:UITabBarController.class]; }
+
+// A bar an app put on the screen itself (Find My's tabs, Weather's toolbar) counts when it runs
+// along the bottom of the screen; not above a keyboard or in a panel.
+static BOOL AtBottom(UIView *b) {
+    UIWindow *w = b.window;
+    NSString *k = NSStringFromClass(w.class);
+    if (!w || [k containsString:@"Keyboard"] || [k containsString:@"TextEffects"]) return NO;
+    CGRect r = [b convertRect:b.bounds toView:w];
+    CGFloat gap = w.bounds.size.height - CGRectGetMaxY(r);
+    return r.size.width > w.bounds.size.width - 1 && gap > -1 && gap < w.safeAreaInsets.bottom + 1;
+}
+
 static BOOL ShouldFloat(UITabBar *b) {
     if (!RG.enabled || !RG.appOn || !RG.tabBars) return NO;
-    if (![(id)b.delegate isKindOfClass:UITabBarController.class]) return NO;
+    if (!OwnedBar(b) && !AtBottom(b)) return NO;
     if (b.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact) return NO;   // landscape
     if (b.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular) return NO;
     return !HasOwnColour(b.standardAppearance, b.barTintColor, b);
@@ -199,6 +212,17 @@ static void WhiteTabs(UITabBar *b, RGTabState *s) {
         if (a) i.standardAppearance = a;
         if (e) i.scrollEdgeAppearance = e;
     }
+}
+
+// Photos and Music keep their tabs grey whatever the bar says, so the tabs themselves are asked too.
+static void WhiteTab(UIView *v, UITraitCollection *t) {
+    if ([v isKindOfClass:UILabel.class]) {
+        UILabel *l = (UILabel *)v;
+        if (IsClass(l, @"UITabBarButtonLabel") && l.textColor && Grey(l.textColor, t) && !SameColour(l.textColor, UIColor.labelColor, t)) l.textColor = UIColor.labelColor;
+    } else if (IsClass(v, @"UITabBarSwappableImageView")) {
+        if (Grey(v.tintColor, t) && !SameColour(v.tintColor, UIColor.labelColor, t)) v.tintColor = UIColor.labelColor;
+    }
+    for (UIView *k in v.subviews) WhiteTab(k, t);
 }
 
 static void ResetTabBar(UITabBar *b, RGTabState *s) {
@@ -292,6 +316,7 @@ static void LayoutTabBar(UITabBar *b) {
         if (!Same(v.alpha * 100, al * 100)) v.alpha = al;
         UILabel *l = FindLabel(v);
         if (!Same(l.alpha * 100, ll * 100)) l.alpha = ll;
+        if (sel >= 0 && i != sel) WhiteTab(v, b.traitCollection);
     }
 
     // The bubble glides to the tab that was picked.
@@ -320,7 +345,7 @@ static void LayoutTabBar(UITabBar *b) {
 }
 - (CGSize)sizeThatFits:(CGSize)size {
     CGSize z = %orig;
-    if (ShouldFloat(self)) z.height = MAX(z.height, kTabHeight + kTabMargin);
+    if (OwnedBar(self) && ShouldFloat(self)) z.height = MAX(z.height, kTabHeight + kTabMargin);
     return z;
 }
 // Content runs under a floating bar, so the bar has to count as see-through.
@@ -336,6 +361,104 @@ static void LayoutTabBar(UITabBar *b) {
     if (other && TabState(self, NO).on) { SetMini(self, NO); [self setNeedsLayout]; }
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)old { %orig; [self setNeedsLayout]; }
+%end
+%end
+
+// ------------------------------------------------- YouTube and YouTube Music ---
+
+// Their tab bar isn't iOS's. Its buttons are moved onto the same piece of glass.
+@interface RGPivotState : NSObject
+@property (nonatomic, strong) RGGlassView *glass;
+@property (nonatomic, strong) UIView *bubble;
+@property (nonatomic, strong) NSMapTable<UIView *, id> *colours;   // backgrounds taken away, to give back
+@property (nonatomic, strong) NSHashTable<UIView *> *hidden;
+@end
+@implementation RGPivotState
+@end
+
+static void PivotItems(UIView *v, int depth, NSMutableArray<UIView *> *out) {
+    for (UIView *s in v.subviews) {
+        if (IsClass(s, @"YTPivotBarItemView")) { if (!s.hidden && s.alpha > .01 && s.bounds.size.width > 10) [out addObject:s]; }
+        else if (depth > 0) PivotItems(s, depth - 1, out);
+    }
+}
+
+static BOOL Selected(UIView *v, int depth) {
+    if ([v isKindOfClass:UIControl.class] && ((UIControl *)v).selected) return YES;
+    if (depth > 0) for (UIView *s in v.subviews) if (Selected(s, depth - 1)) return YES;
+    return NO;
+}
+
+static CGRect Glyphs(UIView *v, UIView *root, BOOL *text);
+
+static void ClearPivot(UIView *v, RGPivotState *s) {
+    if (v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor) > .01) { [s.colours setObject:v.backgroundColor forKey:v]; v.backgroundColor = UIColor.clearColor; }
+}
+
+static void LayoutPivot(UIView *b) {
+    RGPivotState *s = objc_getAssociatedObject(b, &kStateKey);
+    NSMutableArray<UIView *> *items = [NSMutableArray new];
+    PivotItems(b, 3, items);
+    NSInteger n = items.count;
+    CGSize z = b.bounds.size;
+    BOOL on = RG.enabled && RG.appOn && RG.tabBars && n > 1 && n < 7 && z.height > 76 && z.height < 110 && AtBottom(b)
+        && b.traitCollection.verticalSizeClass != UIUserInterfaceSizeClassCompact && b.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassRegular;
+    if (!on) {
+        if (!s) return;
+        for (UIView *v in s.colours) v.backgroundColor = [s.colours objectForKey:v];
+        for (UIView *v in s.hidden) v.hidden = NO;
+        for (UIView *v in items) Move(v, 0, 0);
+        [s.glass removeFromSuperview]; [s.bubble removeFromSuperview];
+        objc_setAssociatedObject(b, &kStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    if (!s) {
+        s = [RGPivotState new];
+        s.glass = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+        s.bubble = [UIView new]; s.bubble.userInteractionEnabled = NO;
+        s.bubble.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+            return [UIColor colorWithWhite:0 alpha:t.userInterfaceStyle == UIUserInterfaceStyleDark ? .75 : .058];
+        }];
+        s.colours = [NSMapTable weakToStrongObjectsMapTable];
+        s.hidden = [NSHashTable weakObjectsHashTable];
+        objc_setAssociatedObject(b, &kStateKey, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (s.glass.superview != b) [b insertSubview:s.glass atIndex:0];
+    if (s.bubble.superview != b) [b insertSubview:s.bubble aboveSubview:s.glass];
+    ClearPivot(b, s);
+    for (UIView *v in b.subviews) {   // the bar's own background and the line above it
+        if (v == s.glass || v == s.bubble || v.hidden || [items containsObject:v]) continue;
+        BOOL holds = NO; for (UIView *i in items) if ([i isDescendantOfView:v]) holds = YES;
+        if (holds) ClearPivot(v, s);
+        else if (v.bounds.size.width > z.width * .9) { [s.hidden addObject:v]; v.hidden = YES; }
+    }
+    [items sortUsingComparator:^NSComparisonResult(UIView *x, UIView *y) { return [@(x.center.x) compare:@(y.center.x)]; }];
+    CGFloat w = MIN(z.width - 2 * kTabMargin, 2 * kTabInset + kTabBubble + 86 * (n - 1)), slot = (w - 2 * kTabInset) / n;
+    CGRect r = CGRectMake((z.width - w) / 2, MAX(z.height - kTabMargin - kTabHeight, 0), w, kTabHeight);
+    Place(s.glass, r);
+    NSInteger sel = -1, picked = 0;
+    for (NSInteger i = 0; i < n; i++) {
+        UIView *v = items[i], *host = v.superview;
+        BOOL text = NO;
+        CGRect g = Glyphs(v, v, &text);
+        CGPoint c = [host convertPoint:v.center toView:b];
+        CGFloat x = CGRectGetMinX(r) + kTabInset + slot * (i + .5), y = CGRectIsNull(g) ? c.y : c.y + CGRectGetMidY(g) - v.bounds.size.height / 2;
+        CGFloat dx = x - c.x, dy = CGRectGetMidY(r) - y;
+        Move(v, fabs(dx) < z.width / 2 ? dx : 0, fabs(dy) < 30 ? dy : 0);
+        if (Selected(v, 2)) { sel = i; picked++; }
+    }
+    s.bubble.alpha = picked == 1 ? 1 : 0;
+    if (picked == 1) {
+        CGFloat bw = MIN(kTabBubble, slot + 12);
+        CGFloat bx = MIN(MAX(CGRectGetMinX(r) + kTabInset + slot * (sel + .5) - bw / 2, CGRectGetMinX(r) + kTabInset), CGRectGetMaxX(r) - kTabInset - bw);
+        Place(s.bubble, CGRectMake(bx, CGRectGetMinY(r) + kTabInset, bw, kTabHeight - 2 * kTabInset));
+        s.bubble.layer.cornerRadius = kTabHeight / 2 - kTabInset;
+    }
+}
+
+%group Pivot
+%hook YTPivotBarView
+- (void)layoutSubviews { %orig; Work((UIView *)self, ^{ LayoutPivot((UIView *)self); }); }
 %end
 %end
 
@@ -389,11 +512,17 @@ static BOOL NavOn(UINavigationBar *b) {
     return b && RG.enabled && RG.appOn && RG.navBars && !HasOwnColour(b.standardAppearance, b.barTintColor, b);
 }
 
+static BOOL HasTextInput(UIView *v) {
+    if ([v isKindOfClass:UITextView.class] || [v isKindOfClass:UITextField.class]) return YES;
+    for (UIView *s in v.subviews) if (HasTextInput(s)) return YES;
+    return NO;
+}
+
 static BOOL ToolbarOn(UIToolbar *b) {
     if (!b || !RG.enabled || !RG.appOn || !RG.toolbars) return NO;
-    // Only a navigation controller's own toolbar, not ones an app uses as a panel or above a
-    // keyboard, and not Safari's.
-    if (![b.superview.nextResponder isKindOfClass:UINavigationController.class]) return NO;
+    // A navigation controller's own toolbar, or one along the bottom of the screen that nobody
+    // types in; not Safari's.
+    if (![b.superview.nextResponder isKindOfClass:UINavigationController.class] && (!AtBottom(b) || HasTextInput(b))) return NO;
     if ([NSStringFromClass(b.class) hasPrefix:@"_SF"] || b.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact) return NO;
     return !HasOwnColour(b.standardAppearance, b.barTintColor, b);
 }
@@ -403,6 +532,7 @@ static BOOL BarOn(UIView *bar) { return [bar isKindOfClass:UINavigationBar.class
 
 // An app's own view in a bar that already looks like something: a photo, a coloured circle.
 static BOOL HasOwnLook(UIView *v) {
+    if ([v isKindOfClass:UIPageControl.class]) return NO;   // Weather's dots stand on glass too
     if (v.hidden || v.alpha < .01 || [v isKindOfClass:RGGlassView.class]) return NO;
     if ([v isKindOfClass:UIVisualEffectView.class] || [v isKindOfClass:UITextField.class] || [v isKindOfClass:UISwitch.class] || [v isKindOfClass:UISegmentedControl.class]) return YES;
     if (v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor) > .04 && v.bounds.size.width > 2) return YES;
@@ -443,6 +573,24 @@ static void SetTint(UIView *v, BOOL on) {
     objc_setAssociatedObject(v, &kTintKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+// The glass is the circle now: "..." instead of "... in a circle".
+static UIImage *PlainSymbol(UIImage *img) {
+    if (!img.isSymbolImage) return img;
+    NSString *name = nil;
+    @try { name = [img.imageAsset valueForKey:@"assetName"]; } @catch (NSException *e) {}
+    if (![name isKindOfClass:NSString.class]) return img;
+    NSString *plain = name;
+    if ([plain hasSuffix:@".fill"]) plain = [plain substringToIndex:plain.length - 5];
+    if (![plain hasSuffix:@".circle"]) return img;
+    plain = [plain substringToIndex:plain.length - 7];
+    if (![@[ @"ellipsis", @"line.3.horizontal.decrease", @"plus", @"xmark", @"checkmark", @"arrow.up.arrow.down" ] containsObject:plain]) return img;
+    UIImage *p = [UIImage systemImageNamed:plain withConfiguration:img.symbolConfiguration];
+    if (!p) return img;
+    p = [p imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    p.accessibilityLabel = img.accessibilityLabel; p.accessibilityIdentifier = img.accessibilityIdentifier;
+    return p;
+}
+
 // iOS gives every bar button the app's colour by itself; iOS 27 shows them black or white. A button
 // with a colour of its own (a red Delete) keeps it.
 static void TintButton(UIView *v, UIView *bar, BOOL on) {
@@ -455,13 +603,12 @@ static void TintButton(UIView *v, UIView *bar, BOOL on) {
         objc_setAssociatedObject(v, &kTintKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (on && [v isKindOfClass:UIImageView.class]) {
-        // The glass is the circle now: "..." instead of "... in a circle".
-        UIImage *img = ((UIImageView *)v).image;
-        NSString *name = nil;
-        if (img.isSymbolImage) @try { name = [img.imageAsset valueForKey:@"assetName"]; } @catch (NSException *e) {}
-        if ([name isEqual:@"ellipsis.circle"]) {
-            UIImage *plain = [UIImage systemImageNamed:@"ellipsis" withConfiguration:img.symbolConfiguration];
-            if (plain) ((UIImageView *)v).image = plain;
+        // Some apps put the picture back on every layout; after a few times they win.
+        int times = [objc_getAssociatedObject(v, &kPlainKey) intValue];
+        UIImage *img = ((UIImageView *)v).image, *plain = times < 4 ? PlainSymbol(img) : img;
+        if (plain != img) {
+            objc_setAssociatedObject(v, &kPlainKey, @(times + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            ((UIImageView *)v).image = plain;
         }
     }
     for (UIView *s in v.subviews) TintButton(s, bar, on);
@@ -485,7 +632,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             if (v.hidden || v.alpha < .01 || (button && v.bounds.size.width < 4)) continue;
             // Buttons an app made itself count too, unless they have a look of their own.
             if (!button && v.subviews.count) {
-                button = v.bounds.size.width < bar.bounds.size.width * .6 && !HasOwnLook(v) && !CGRectIsNull(Glyphs(v, v, &text));
+                button = !HasOwnLook(v) && Glyphs(v, v, &text).size.width < bar.bounds.size.width * .6 && !CGRectIsNull(Glyphs(v, v, &text));
                 if (!button) all = NO;
             }
             CGFloat left = v.center.x - v.bounds.size.width / 2;
@@ -582,6 +729,10 @@ static void LayoutBackButton(UIView *content) {
 }
 
 %group BarButtons
+%hook UIBarButtonItem
+- (UIImage *)image { UIImage *i = %orig; return i ? PlainSymbol(i) : i; }
+- (void)setImage:(UIImage *)i { %orig(i ? PlainSymbol(i) : i); }
+%end
 // A button lays its symbol out after the bar has been laid out; the glass is measured then.
 %hook _UIButtonBarButton
 // The app's colour often arrives after the layout. (Asking for a new layout here instead would
@@ -704,7 +855,7 @@ static void LayoutSearchField(UITextField *f) {
     CGFloat room = MAX(0, (bar.bounds.size.height - f.bounds.size.height) / 2 - 2), grow = f.clipsToBounds ? 0 : MIN(MAX((44 - f.bounds.size.height) / 2, 0), room);
     // Moved together with a Cancel button next to it.
     UIView *row = IsClass(f.superview, @"_UISearchBarSearchContainerView") ? f.superview : f;
-    CGFloat shift = bar.bounds.size.height / 2 - [f.superview convertPoint:f.center toView:bar].y + row.transform.ty * (row == f.superview);
+    CGFloat shift = bar.bounds.size.height / 2 + 2 - [f.superview convertPoint:f.center toView:bar].y + row.transform.ty * (row == f.superview);
     Move(row, 0, shift > 0 && shift <= 10 ? shift : 0);
     Hide(mine, NO);
     if (!Same(mine.alpha * 100, theirs.alpha * 100)) mine.alpha = theirs.alpha;
@@ -720,6 +871,20 @@ static void LayoutSearchField(UITextField *f) {
 %end
 %end
 
+// ------------------------------------------------------------ rounder lists ---
+
+// The cards in Settings and other lists: 26 points on iOS 27, 10 before.
+static BOOL RoundLists(void) { return RG.enabled && RG.appOn && RG.lists; }
+
+%group Lists
+%hook UITableConstants_IOS
+- (double)defaultCellCornerRadiusForTableViewStyle:(long long)style isSidebarStyle:(BOOL)sidebar isHeaderFooter:(BOOL)header traitCollection:(id)t {
+    double r = %orig;
+    return RoundLists() && (style == 1 || style == 2) && !sidebar && r > 8 && r < 26 ? 26 : r;
+}
+%end
+%end
+
 // ------------------------------------------------------------- diagnostics ---
 
 // With Troubleshooting on, taking a screenshot in an app copies how its bars are built. Class
@@ -730,12 +895,32 @@ static void Describe(UIView *v, int depth, NSMutableString *out) {
     [out appendFormat:@"%*s%@ {%.1f %.1f %.1f %.1f} a%.2f%@%@ r%.1f%@\n", depth * 2, "", NSStringFromClass(v.class), f.origin.x, f.origin.y, f.size.width, f.size.height,
         v.alpha, v.hidden ? @" hidden" : @"", v.clipsToBounds ? @" clips" : @"", v.layer.cornerRadius,
         CGAffineTransformIsIdentity(v.transform) ? @"" : [NSString stringWithFormat:@" moved %.1f,%.1f", v.transform.tx, v.transform.ty]];
+    NSMutableString *more = [NSMutableString new];
+    CGFloat c[4];
+    if ([v.backgroundColor getRed:c green:c + 1 blue:c + 2 alpha:c + 3] && c[3] > 0) [more appendFormat:@" bg %.2f,%.2f,%.2f,%.2f", c[0], c[1], c[2], c[3]];
+    if ([v isKindOfClass:UIImageView.class]) {
+        UIImage *i = ((UIImageView *)v).image; NSString *name = @"";
+        if (i.isSymbolImage) @try { name = [i.imageAsset valueForKey:@"assetName"]; } @catch (NSException *e) {}
+        [more appendFormat:@" image %@", name];
+    }
+    if (v.layer.compositingFilter) [more appendFormat:@" filter %@", v.layer.compositingFilter];
+    if ([v isKindOfClass:UITabBar.class]) [more appendFormat:@" owner %@", [(id)((UITabBar *)v).delegate class]];
+    if ([v.nextResponder isKindOfClass:UIViewController.class]) [more appendFormat:@" of %@", v.nextResponder.class];
+    if (more.length) [out insertString:more atIndex:out.length - 1];
     for (UIView *s in v.subviews) Describe(s, depth + 1, out);
 }
 
 static void CollectBars(UIView *v, NSMutableString *out) {
     if ([v isKindOfClass:UITabBar.class] || [v isKindOfClass:UINavigationBar.class] || [v isKindOfClass:UIToolbar.class] || [v isKindOfClass:UISearchBar.class]) {
         [out appendFormat:@"\n-- in %@\n", NSStringFromClass(v.superview.class)];
+        Describe(v, 0, out);
+        return;
+    }
+    // Bars an app draws itself: wide and low, along the top or bottom of the screen.
+    CGSize z = v.window.bounds.size;
+    CGRect r = [v convertRect:v.bounds toView:nil];
+    if (!v.hidden && v.subviews.count && r.size.width > z.width * .85 && r.size.height > 20 && r.size.height < 180 && (CGRectGetMaxY(r) < 190 || CGRectGetMinY(r) > z.height - 190) && r.origin.x < z.width && CGRectGetMaxX(r) > 0) {
+        [out appendFormat:@"\n-- own bar in %@\n", NSStringFromClass(v.superview.class)];
         Describe(v, 0, out);
         return;
     }
@@ -771,6 +956,7 @@ static void Refresh(UIView *v) {
 static BOOL WantedHere(void) {
     NSBundle *b = NSBundle.mainBundle;
     NSString *app = b.bundleIdentifier;
+    if (RGIsFilePicker()) return YES;   // the list of documents Pages, Numbers... show is a small app of its own
     if (![b.bundlePath hasSuffix:@".app"] || !app) return NO;   // no daemons, no extensions
     // Some background services are packaged as apps, like the one that delivers messages
     // (imagent.app). They live in the system's library; apps with an icon don't.
@@ -803,10 +989,13 @@ static BOOL WantedHere(void) {
 
         if (RG.tabBars) %init(TabBars);
         if (RG.tabBars && RG.shrink) %init(Shrink);
+        if (RG.tabBars && NSClassFromString(@"YTPivotBarView")) %init(Pivot);
         if ((RG.navBars || RG.toolbars) && NSClassFromString(@"_UIButtonBarStackView")) %init(BarButtons);
         if (RG.navBars && NSClassFromString(@"_UINavigationBarContentView") && NSClassFromString(@"_UIBarBackground")) %init(NavBars);
         if (RG.toolbars) %init(Toolbars);
         if (RG.searchBars) %init(SearchFields);
+        Class lists = NSClassFromString(@"UITableConstants_IOS");
+        if (RG.lists && class_getInstanceMethod(lists, NSSelectorFromString(@"defaultCellCornerRadiusForTableViewStyle:isSidebarStyle:isHeaderFooter:traitCollection:"))) %init(Lists);
 
         int token;
         notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) {
