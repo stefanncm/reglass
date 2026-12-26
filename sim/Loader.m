@@ -15,7 +15,14 @@ static void watch(const char *cls, const char *sel) {
         return small ? (uint64_t)((long (*)(id, SEL))old)(me, sel_registerName(name)) : (uint64_t)((void *(*)(id, SEL))old)(me, sel_registerName(name));
     }));
 }
+// Acts like another tweak (or iOS) that gives buttons a colour on every single layout.
+static void torture(void) {
+    Class c = objc_getClass("_UIButtonBarButton"); SEL sel = @selector(layoutSubviews);
+    void (*old)(id, SEL) = (void *)class_getMethodImplementation(c, sel);
+    class_replaceMethod(c, sel, imp_implementationWithBlock(^(UIView *me) { old(me, sel); me.tintColor = [UIColor colorWithRed:.2 green:.6 blue:1 alpha:1]; }), "v@:");
+}
 __attribute__((constructor)) static void load(void) {
+    if (getenv("RGTORTURE")) torture();
     char *list = getenv("RGLIBS"); if (!list) return;
     watch("UIDevice", "userInterfaceIdiom");
     watch("_UIApplicationConfigurationLoader", "applicationInitializationContext");

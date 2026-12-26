@@ -1,5 +1,6 @@
 // A small app with every kind of bar, to try Reglass in the iPhone simulator.
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 static NSString *Page(void) { return NSProcessInfo.processInfo.environment[@"RGPAGE"] ?: @"root"; }
 
 @interface List : UITableViewController @end
@@ -10,6 +11,11 @@ static NSString *Page(void) { return NSProcessInfo.processInfo.environment[@"RGP
     UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(open)];
     UIBarButtonItem *more = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis"] style:UIBarButtonItemStylePlain target:self action:@selector(open)];
     self.navigationItem.rightBarButtonItems = @[ add, more ];
+    if ([Page() isEqual:@"late"]) {   // like Settings > Wi-Fi, where Edit arrives after the page
+        self.navigationItem.rightBarButtonItems = nil;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            [self.navigationItem setRightBarButtonItems:@[ [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(open)] ] animated:YES]; });
+    }
     if (self.navigationController.viewControllers.firstObject == self) {
         self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Edit" style:UIBarButtonItemStylePlain target:self action:@selector(open)];
         self.navigationItem.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
@@ -32,6 +38,17 @@ static NSString *Page(void) { return NSProcessInfo.processInfo.environment[@"RGP
 }
 @end
 
+// An app's own kind of tab bar, with a layout of its own after iOS's.
+@interface OwnTabBar : UITabBar @end
+@implementation OwnTabBar
+- (void)layoutSubviews { [super layoutSubviews]; for (UIView *v in self.subviews) if ([v isKindOfClass:UIControl.class]) v.frame = CGRectOffset(v.frame, 0, 2); }
+@end
+static BOOL dragging;
+@interface Fake : UITableView @end
+@implementation UIScrollView (Fake)
+- (BOOL)rg_dragging { return dragging || [self rg_dragging]; }
+@end
+
 @interface Delegate : UIResponder <UIApplicationDelegate> @property (nonatomic) UIWindow *window; @end
 @implementation Delegate
 - (BOOL)application:(UIApplication *)a didFinishLaunchingWithOptions:(NSDictionary *)o {
@@ -46,6 +63,14 @@ static NSString *Page(void) { return NSProcessInfo.processInfo.environment[@"RGP
         [tabs addObject:n];
     }
     UITabBarController *t = [UITabBarController new]; t.viewControllers = tabs;
+    if ([Page() isEqual:@"own"]) {
+        t = [UITabBarController new]; [t setValue:[OwnTabBar new] forKey:@"tabBar"]; t.viewControllers = tabs;
+        t.tabBar.unselectedItemTintColor = UIColor.secondaryLabelColor;
+        UITabBarAppearance *ap = [UITabBarAppearance new];
+        ap.stackedLayoutAppearance.normal.iconColor = UIColor.grayColor;
+        ap.stackedLayoutAppearance.normal.titleTextAttributes = @{ NSForegroundColorAttributeName: UIColor.grayColor };
+        t.tabBar.standardAppearance = ap;
+    }
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.tintColor = UIColor.systemOrangeColor;
     BOOL bar = [Page() isEqual:@"toolbar"];
@@ -55,6 +80,13 @@ static NSString *Page(void) { return NSProcessInfo.processInfo.environment[@"RGP
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         if ([Page() isEqual:@"detail"]) { [l open]; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [((List *)n.topViewController).tableView setContentOffset:CGPointMake(0, 330) animated:YES]; }); }
         if ([Page() isEqual:@"scroll"]) [l.tableView setContentOffset:CGPointMake(0, 330) animated:YES];
+        if ([Page() hasPrefix:@"shrink"]) {   // scroll with the finger down, then (shrinkback) up again
+            method_exchangeImplementations(class_getInstanceMethod(UIScrollView.class, @selector(isDragging)), class_getInstanceMethod(UIScrollView.class, @selector(rg_dragging)));
+            dragging = YES;
+            for (int i = 1; i <= 30; i++) [l.tableView setContentOffset:CGPointMake(0, i * 12)];
+            if ([Page() isEqual:@"shrinkback"]) for (int i = 30; i > 20; i--) [l.tableView setContentOffset:CGPointMake(0, i * 12)];
+            dragging = NO;
+        }
         if ([Page() isEqual:@"tab3"]) t.selectedIndex = 2;
     });
     // Alive? Only a main thread that isn't stuck can write this.

@@ -4,7 +4,7 @@ on: { push: { branches: [sim-test] } }
 permissions: { contents: read }
 jobs:
   sim:
-    strategy: { fail-fast: false, matrix: { include: [ { ios: '17.2', phone: iPhone-15-Pro } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { ios: '17.2', phone: iPhone-15-Pro }, { ios: '16.4', phone: iPhone-SE-3rd-generation } ] } }
     runs-on: macos-15
     timeout-minutes: 50
     steps:
@@ -21,8 +21,9 @@ jobs:
             $CC -dynamiclib -DRG_VERSION='"sim"' -Wno-everything "$1"/Tweak.m "$1"/RG*.m -I"$1" -o build/$2
             codesign -fs - build/$2
           }
-          git worktree add -q old 8cc119c
+          git worktree add -q old ab3102c
           make_dylib old old.dylib
+          sed -i '' 's/isEqualToString:@"com.apple.Music"\]; }/isEqualToString:@"com.apple.Music"] || [bundleID isEqualToString:@"com.stefanncm.bars"]; }/' RGPrefs.m; grep -c stefanncm.bars RGPrefs.m
           make_dylib . new.dylib
           $CC -dynamiclib sim/Loader.m -o build/loader.dylib; codesign -fs - build/loader.dylib
           perl "$RUNNER_TEMP/logos/bin/logos.pl" -c generator=internal sim/glasskit/Tweak.x > sim/glasskit/Tweak.m
