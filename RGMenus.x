@@ -39,21 +39,23 @@ static NSString *SymbolName(UIImage *i) {
 
 // ------------------------------------------------------------------- rows ---
 
-typedef struct { __unsafe_unretained UIImageView *icon, *state; __unsafe_unretained UIView *text; BOOL arrow; } RGRow;
+typedef struct { __unsafe_unretained UIImageView *icon, *other, *state; __unsafe_unretained UIView *text; BOOL arrow; } RGRow;
 
 // The parts of a full row; NO for anything built differently (small rows of symbols, an app's own).
 static BOOL Parts(UIView *content, RGRow *r) {
     CGFloat w = content.bounds.size.width;
-    r->icon = r->state = nil; r->text = nil; r->arrow = NO;
+    r->icon = r->other = r->state = nil; r->text = nil; r->arrow = NO;
     for (UIView *k in content.subviews) {
         if (k.hidden) continue;
         if ([k isKindOfClass:UIImageView.class]) {
             if (!((UIImageView *)k).image) continue;
             // By where iOS put it, without our move.
             if (k.center.x > w * .7 && !r->icon) r->icon = (UIImageView *)k;
+            else if (k.center.x > w * .7 && !r->other) r->other = (UIImageView *)k;   // a submenu's title fades from one to another
             else if (k.center.x < w * .3 && !r->state) { r->state = (UIImageView *)k; r->arrow = [SymbolName(((UIImageView *)k).image) hasPrefix:@"chevron"]; }
             else return NO;
         } else if ([k isKindOfClass:UIStackView.class] && !r->text) r->text = k;
+        else if (Named(k, @"_UISlotView")) return NO;   // Paste: iOS draws that one outside the app, always its own way
     }
     return r->text != nil;
 }
@@ -64,12 +66,15 @@ static UIView *Content(UIView *cell) {
 }
 
 static void MoveTo(UIView *v, CGFloat x) {   // its middle; sideways only
+    CGAffineTransform t = v.transform;   // iOS turns the arrow of an open submenu: that stays
     CGFloat dx = x - v.center.x;
-    if (fabs(v.transform.tx - dx) > .25 || v.transform.ty != 0) v.transform = CGAffineTransformMakeTranslation(dx, 0);
+    if (fabs(t.tx - dx) > .25) { t.tx = dx; v.transform = t; }
 }
 
 static void PutBack(UIView *content) {
-    for (UIView *k in content.subviews) if (!CGAffineTransformIsIdentity(k.transform) && ([k isKindOfClass:UIImageView.class] || [k isKindOfClass:UIStackView.class])) k.transform = CGAffineTransformIdentity;
+    BOOL moved = NO;
+    for (UIView *k in content.subviews) if (fabs(k.transform.tx) > .25 && ([k isKindOfClass:UIImageView.class] || [k isKindOfClass:UIStackView.class])) { CGAffineTransform t = k.transform; t.tx = 0; k.transform = t; moved = YES; }
+    if (moved) [content setNeedsLayout];
 }
 
 static NSArray<UIView *> *Rows(UIView *collection, CGFloat width) {
@@ -79,6 +84,7 @@ static NSArray<UIView *> *Rows(UIView *collection, CGFloat width) {
         UIView *k = Content(c);
         if (k && k.bounds.size.width > width - 2) [a addObject:k];
     }
+    for (UIView *c in collection.subviews) if (Named(c, @"_UIContextMenuSubmenuTitleView") && !c.hidden && Content(c)) [a addObject:Content(c)];
     return a;
 }
 
@@ -112,29 +118,49 @@ static void PlaceRows(UIView *list, UIView *collection) {
         RGRow r;
         if (!ok || !Parts(c, &r)) { PutBack(c); continue; }
         if (r.icon) MoveTo(r.icon, icon + shift);
+        if (r.other) MoveTo(r.other, icon + shift);
         if (r.state) MoveTo(r.state, r.arrow ? width - 28 : 19);
         MoveTo(r.text, text + shift + r.text.bounds.size.width / 2);
     }
+    // The small title over a group.
+    for (UIView *c in collection.subviews) if (Named(c, @"_UIContextMenuHeaderView"))
+        for (UIView *l in c.subviews) if ([l isKindOfClass:UILabel.class] && ((UILabel *)l).textAlignment != NSTextAlignmentCenter && l.center.x - l.bounds.size.width / 2 < 60) MoveTo(l, ok ? text + shift + l.bounds.size.width / 2 : l.center.x);
 }
 
 // ------------------------------------------------------------------ lines ---
 
 // None between rows; between groups a thin one instead of a wide dark gap.
+static void ThinLine(UIView *in, CGFloat y, CGFloat width) {
+    UIView *l = objc_getAssociatedObject(in, &kLineKey);
+    if (!l) {
+        l = [UIView new];
+        l.userInteractionEnabled = NO;
+        l.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) { return [UIColor colorWithWhite:t.userInterfaceStyle == UIUserInterfaceStyleDark ? 1 : 0 alpha:.1]; }];
+        objc_setAssociatedObject(in, &kLineKey, l, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (l.superview != in) [in addSubview:l];
+    CGRect f = CGRectMake(kLineInset, y, width - 2 * kLineInset, 1);
+    if (!CGRectEqualToRect(l.frame, f)) l.frame = f;
+}
+
 static void Lines(UIView *collection, CGFloat width) {
+    // The title of an open submenu and of a group stand on the menu's own glass, not on a grey box. In a
+    // menu that scrolls the box stays: the rows go under it.
+    BOOL scrolls = [collection isKindOfClass:UIScrollView.class] && ((UIScrollView *)collection).contentSize.height > collection.superview.bounds.size.height + 2;
     for (UIView *k in collection.subviews) {
+        BOOL title = Named(k, @"_UIContextMenuSubmenuTitleView"), group = Named(k, @"_UIContextMenuHeaderView");
+        if (title || group) {
+            for (UIView *b in k.subviews) {
+                if ([b isKindOfClass:UIVisualEffectView.class] && b.bounds.size.height > 4) { if (b.hidden != !scrolls) b.hidden = !scrolls; }
+                else if (Named(b, @"_UIContextMenuSeparatorView") && b.alpha > 0) b.alpha = 0;
+            }
+            if (title) ThinLine(k, k.bounds.size.height - 1, width);
+            continue;
+        }
         if (Named(k, @"_UIContextMenuReusableSeparatorView")) { if (k.alpha > 0) k.alpha = 0; continue; }
         if (!Named(k, @"UICollectionReusableView") || k.bounds.size.height < 3 || k.bounds.size.height > 14 || k.bounds.size.width < width - 1) continue;
         if (k.backgroundColor && CGColorGetAlpha(k.backgroundColor.CGColor) > 0) k.backgroundColor = UIColor.clearColor;
-        UIView *l = objc_getAssociatedObject(k, &kLineKey);
-        if (!l) {
-            l = [UIView new];
-            l.userInteractionEnabled = NO;
-            l.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) { return [UIColor colorWithWhite:t.userInterfaceStyle == UIUserInterfaceStyleDark ? 1 : 0 alpha:.1]; }];
-            objc_setAssociatedObject(k, &kLineKey, l, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        if (l.superview != k) [k addSubview:l];
-        CGRect f = CGRectMake(kLineInset, k.bounds.size.height / 2 - .5, width - 2 * kLineInset, 1);
-        if (!CGRectEqualToRect(l.frame, f)) l.frame = f;
+        ThinLine(k, k.bounds.size.height / 2 - .5, width);
     }
 }
 

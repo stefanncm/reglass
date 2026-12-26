@@ -205,7 +205,10 @@ static BOOL Plain(UISlider *s) {
     NSString *k = NSStringFromClass(object_getClass(s));
     if ([k hasPrefix:@"MP"] || [k hasPrefix:@"AV"] || [k containsString:@"Volume"] || [k containsString:@"Color"]) return NO;
     UIImage *t = [s thumbImageForState:UIControlStateNormal];
-    return (Ours(t) || AsMade(t, ^(UISlider *x) { return [x thumbImageForState:UIControlStateNormal]; }))
+    BOOL knob = Ours(t) || AsMade(t, ^(UISlider *x) { return [x thumbImageForState:UIControlStateNormal]; });
+    // Settings' slider sets pictures for its line, but only once it is shown: they look like iOS's own.
+    if ([k isEqualToString:@"PSSegmentableSlider"]) return knob;
+    return knob
         && AsMade([s minimumTrackImageForState:UIControlStateNormal], ^(UISlider *x) { return [x minimumTrackImageForState:UIControlStateNormal]; })
         && AsMade([s maximumTrackImageForState:UIControlStateNormal], ^(UISlider *x) { return [x maximumTrackImageForState:UIControlStateNormal]; });
 }
