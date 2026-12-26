@@ -8,7 +8,7 @@
 #import <notify.h>
 #import <sys/utsname.h>
 
-static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey, kWantKey, kPaintKey, kDullKey, kLooseKey;
+static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey, kWantKey, kPaintKey, kDullKey, kLooseKey, kHeadKey;
 
 #define TRY(code) @try { code; } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); }
 
@@ -1383,8 +1383,9 @@ static void Bring(CALayer *l, CGFloat dx, CGFloat dy) {
 static void HoldHeader(void) {
     RGGlassView *g = gHeadGlass;
     if (!g) return;
-    CALayer *top = g.layer; while (top.superlayer) top = top.superlayer;
-    if (![top.delegate isKindOfClass:UIWindow.class]) { gHeadGlass = nil; return; }   // the page is gone
+    // Up to the window, not as far as it goes: iOS keeps layers of its own above a window's.
+    CALayer *top = g.layer; while (top && ![top.delegate isKindOfClass:UIWindow.class]) top = top.superlayer;
+    if (!top) { gHeadGlass = nil; return; }   // the page is gone
     CALayer *x = gCross, *t = gTitle;
     if (!x || !Inside(x, top) || !t || !Inside(t, top)) {   // drawn anew: look for them again
         if (CACurrentMediaTime() - gHeadLooked > .2) {
@@ -1426,7 +1427,8 @@ static void LayoutHeader(void) {
     RGGlassView *g = gHeadGlass;   // one page at a time
     if (g && Inside(g.layer, w.layer) && Inside(g.layer, c.view.layer)) {
         if (g.layer.superlayer != home) { g.frame = [home convertRect:g.layer.bounds fromLayer:g.layer]; [home insertSublayer:g.layer below:h.cross]; }
-    } else g = nil;
+    } else g = objc_getAssociatedObject(home, &kHeadKey);   // back on a page that had it already
+    if (g && !g.layer.superlayer) [home insertSublayer:g.layer below:h.cross];
     if (!g) {
         g = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
         g.overrideUserInterfaceStyle = RGIsDark(w) ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
@@ -1434,6 +1436,7 @@ static void LayoutHeader(void) {
         g.frame = [home convertRect:at fromLayer:w.layer];
         [g refresh]; [g setNeedsLayout]; [g layoutIfNeeded];
         [home insertSublayer:g.layer below:h.cross];
+        objc_setAssociatedObject(home, &kHeadKey, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     // Room for the glass, and for the title a little further right.
     for (CALayer *k = home; k && k != w.layer && k.bounds.size.height < 60; k = k.superlayer) k.masksToBounds = NO;
@@ -2140,7 +2143,10 @@ static void CopyDiagnostics(void) {
     if (gBraked.count) [out appendFormat:@"BRAKED: %@\n", [gBraked componentsJoinedByString:@", "]];
     for (UIWindow *w in Windows()) if (!w.hidden) CollectBars(w, out);
     if (gHeadGlass || [NSBundle.mainBundle.bundleIdentifier hasPrefix:@"com.google"]) {
-        [out appendFormat:@"\n-- header: glass %d moves %d\n", gHeadGlass != nil, gHeadMoves];
+        CALayer *t = gHeadGlass.layer; int up = 0; while (t && ![t.delegate isKindOfClass:UIWindow.class]) t = t.superlayer;
+        for (CALayer *q = t.superlayer; q; q = q.superlayer) up++;
+        CGRect at = t ? [gHeadGlass.layer convertRect:gHeadGlass.layer.bounds toLayer:t] : CGRectZero;
+        [out appendFormat:@"\n-- header: glass %d {%.1f %.1f %.1f %.1f} above window %d moves %d\n", gHeadGlass != nil, at.origin.x, at.origin.y, at.size.width, at.size.height, up, gHeadMoves];
         for (CALayer *l in @[ gCross ?: (id)NSNull.null, gTitle ?: (id)NSNull.null ]) {
             if (![l isKindOfClass:CALayer.class]) { [out appendString:@"gone\n"]; continue; }
             CGRect k = CGRectZero; BOOL ok = LayerInk(l, &k);
