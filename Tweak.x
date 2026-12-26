@@ -1250,12 +1250,16 @@ static BOOL gPhotos;
 static NSHashTable<UIView *> *gStacks;
 static char kLateKey;
 
-// YES if this counts as something still to do, at most 12 times in a row: what doesn't take the glass
-// is left alone until it was fine once.
+// YES if this counts as something to do now: 12 times right away, then twice a second for a while. What
+// doesn't take the glass by then is left alone until it was fine once.
 static BOOL StillLate(id v, BOOL late) {
-    int times = [objc_getAssociatedObject(v, &kLateKey) intValue];
-    if (late ? times < 12 : times > 0) objc_setAssociatedObject(v, &kLateKey, @(late ? times + 1 : 0), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    return late && times < 12;
+    NSArray *was = objc_getAssociatedObject(v, &kLateKey);   // how often, and when last
+    if (!late) { if (was) objc_setAssociatedObject(v, &kLateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); return NO; }
+    int times = [was[0] intValue];
+    CFTimeInterval now = CACurrentMediaTime();
+    if (times >= 30 || (times >= 12 && now - [was[1] doubleValue] < .5)) return NO;
+    objc_setAssociatedObject(v, &kLateKey, @[ @(times + 1), @(now) ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return YES;
 }
 
 // Buttons that still have their old look (a blur, or a grey fill as in Recently Deleted), shown buttons
@@ -1593,9 +1597,12 @@ static void WatchLoose(void) {
     CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000002, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
         static CFTimeInterval last;
         CFTimeInterval now = CACurrentMediaTime();
-        if (now - last < .2 || gLooseBusy) return;
+        if (gLooseBusy) return;
+        // Before every frame, so nothing is seen in its old look first; less often while scrolling.
+        BOOL often = ![NSRunLoop.mainRunLoop.currentMode isEqualToString:UITrackingRunLoopMode];
+        if (often || now - last >= .2) TRY(LateButtons());
+        if (now - last < .2) return;
         last = now;
-        TRY(LateButtons());
         if (!gLoose.count) return;
         UIWindow *w = nil;
         for (UIView *v in gLoose) if (v.window) { w = v.window; break; }
