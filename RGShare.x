@@ -238,8 +238,11 @@ void RGStartShare(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { StartOpening(); }];
 }
 
-// The helper app of iOS that draws the share sheet. Nothing else of Reglass runs in it.
-BOOL RGIsShareHelper(void) { return [NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqualToString:@"com.apple.sharinguiservice"]; }
+// The helper apps of iOS that draw the share sheet, Look Up and Translate. Nothing else of Reglass runs in them.
+BOOL RGIsShareHelper(void) {
+    NSString *me = NSBundle.mainBundle.bundleIdentifier.lowercaseString;
+    return [@[ @"com.apple.sharinguiservice", @"com.apple.datadetectors.ddactionsservice", @"com.apple.translationuiservice" ] containsObject:me ?: @""];
+}
 
 #define kDescribe "com.stefanncm.reglass.describe"
 
@@ -252,7 +255,11 @@ void RGStartShareHelper(void) {
     notify_register_dispatch(kDescribe, &token, dispatch_get_main_queue(), ^(int t) {
         RGLoadSettings();
         if (!RG.diagnostics) return;
-        NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s share sheet, in %@, sheets %d\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, (int)gSheets.count];
+        BOOL open = NO;   // several helpers may be waiting: only the one that shows something answers
+        for (UIScene *c in UIApplication.sharedApplication.connectedScenes) if (c.activationState == UISceneActivationStateForegroundActive || c.activationState == UISceneActivationStateForegroundInactive) open = YES;
+        for (UIView *d in gSheets.allObjects) if (d.window) open = YES;
+        if (!open) return;
+        NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s helper, in %@, sheets %d\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, (int)gSheets.count];
         for (UIScene *c in UIApplication.sharedApplication.connectedScenes) if ([c isKindOfClass:UIWindowScene.class])
             for (UIWindow *w in ((UIWindowScene *)c).windows) if (!w.hidden) [s appendString:RGDescribeView(w)];
         UIPasteboard.generalPasteboard.string = s;
@@ -280,4 +287,13 @@ NSString *RGSheetNote(UIView *d) {
     for (UIView *u = d.superview; u; u = u.superview) [s appendFormat:@" < %@ radius %.1f", NSStringFromClass(u.class), u.layer.cornerRadius];
     [s appendString:@"\n"];
     return s;
+}
+
+// Which helper draws the page that is open, if one does.
+NSString *RGHelperOf(UIViewController *c, int depth) {
+    @try {
+        if ([c respondsToSelector:NSSelectorFromString(@"serviceBundleIdentifier")]) { id n = [c valueForKey:@"serviceBundleIdentifier"]; if ([n isKindOfClass:NSString.class]) return n; }
+    } @catch (NSException *e) {}
+    if (depth > 0) for (UIViewController *k in c.childViewControllers) { NSString *n = RGHelperOf(k, depth - 1); if (n) return n; }
+    return nil;
 }

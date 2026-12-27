@@ -403,12 +403,17 @@ static UIView *PageOf(UIResponder *text, UIView *list) {   // the page the text 
     return c.viewIfLoaded.window ? c.view : nil;
 }
 
-// second: once more with the bar gone, in case iOS shows no menu next to it.
-static void Try(UIView *list, id owner, UIView *page, CGRect at, UIMenu *from, BOOL second) {
+// turn 0: from the text itself, so that iOS finds what can paste (from the page it left Paste out, 0.2.30).
+// 1: from the page. 2: from the page with the bar gone, in case iOS shows no menu next to it.
+static void Try(UIView *list, id owner, UIView *page, CGRect at, UIMenu *from, int turn) {
+    BOOL second = turn == 2;
+    UIResponder *text = First();
+    UIView *home = turn == 0 && [text isKindOfClass:UIView.class] && text != page && ((UIView *)text).window == page.window ? (UIView *)text : page;
+    if (turn == 0 && home == page) turn = 1;
     __weak UIView *weakList = list;
     UIMenu *big = BigMenu(from, ^(UIMenuElement *e) { UIView *l = weakList; Safe(^{ Choose(l, owner, e); }); });
     RGArrowSpot *spot = [RGArrowSpot buttonWithType:UIButtonTypeCustom];
-    spot.frame = at;
+    spot.frame = home == page ? at : [page convertRect:at toView:home];
     spot.isAccessibilityElement = NO;
     spot.menu = big;
     spot.showsMenuAsPrimaryAction = YES;
@@ -418,7 +423,7 @@ static void Try(UIView *list, id owner, UIView *page, CGRect at, UIMenu *from, B
     gSpot = spot;
     gChosenBefore = gChosen;
     gBefore = Selected();
-    [page addSubview:spot];
+    [home addSubview:spot];
     [spot layoutIfNeeded];
     if (!second) Tap(list, NO);
     id interaction = Get(owner, @"delegate"), configuration = Get(owner, @"activeConfiguration");
@@ -428,7 +433,7 @@ static void Try(UIView *list, id owner, UIView *page, CGRect at, UIMenu *from, B
         __block BOOL went = NO;
         Safe(^{ went = Present(spot.contextMenuInteraction, CGPointMake(at.size.width / 2, at.size.height / 2)); });
         id click = Get(spot.contextMenuInteraction, @"presentationInteraction");
-        [gTried appendFormat:@" / %d: page %@ went %d asked %d can %@ active %@", second + 1, NSStringFromClass(page.nextResponder.class), went, spot.asked, Get(click, @"_canPerformPresentation"), Get(click, @"_isActive")];
+        [gTried appendFormat:@" / %d: page %@ went %d asked %d can %@ active %@", turn, NSStringFromClass(home.class), went, spot.asked, Get(click, @"_canPerformPresentation"), Get(click, @"_isActive")];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 4 / 10), dispatch_get_main_queue(), ^{
             BOOL there = !spot.shown || [Get(spot.contextMenuInteraction, @"_hasVisibleMenu") boolValue];
             [gTried appendFormat:@" there %d", there];
@@ -436,11 +441,11 @@ static void Try(UIView *list, id owner, UIView *page, CGRect at, UIMenu *from, B
             spot.shown = spot.ended = nil;
             [spot removeFromSuperview];
             gSpot = nil; gBefore = nil;
-            if (!second) {
+            if (turn < 2) {
                 UIView *l = weakList;
                 if (!l.window) return;
                 Tap(l, YES);
-                Safe(^{ Try(l, owner, page, at, from, YES); });
+                Safe(^{ Try(l, owner, page, at, from, turn + 1); });
                 return;
             }
             gGaveUp = YES;   // from now on the arrow turns pages here
@@ -461,7 +466,7 @@ static BOOL OpenBig(UIView *list) {
     [gTried setString:@""];
     RGGlassView *g = objc_getAssociatedObject(list, &kGlassKey);
     CGRect f = [page convertRect:[page.window convertRect:[list convertRect:g.frame toView:nil] fromWindow:list.window] fromView:nil];
-    Try(list, Get(list, @"delegate"), page, CGRectMake(CGRectGetMaxX(f) - f.size.height, f.origin.y, f.size.height, f.size.height), from, NO);
+    Try(list, Get(list, @"delegate"), page, CGRectMake(CGRectGetMaxX(f) - f.size.height, f.origin.y, f.size.height, f.size.height), from, 0);
     return YES;
 }
 

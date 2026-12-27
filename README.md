@@ -20,6 +20,7 @@ and 16.5.1.
 - **Switches** and **sliders** in the sizes of iOS 27, in every app that uses iOS's own.
 - **Pages that slide up**: rounder upper corners with a line of light.
 - **Share sheet**: the same, and rounder lists; the rest stays iOS's own.
+- **Look Up** and **Translate** (from selected text): the same rounder corners and line.
 - **Choice bars**: fully round inside pages; in Photos, Years / Months / Days / All Photos stand on glass.
 - **Menus** on glass, with the symbols on the left and no lines between the items.
 - **Copy / Paste menu** as one glass capsule, with Delete; the arrow opens the rest as a menu (iOS 16 and later).

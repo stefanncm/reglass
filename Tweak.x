@@ -2623,9 +2623,10 @@ static void CopyDiagnostics(void) {
     for (UIWindow *w in Windows()) if (!w.hidden) CollectPills(w, out, &left);
     if (RGMenuRowNote()) [out appendFormat:@"\n-- held row\n%@\n", RGMenuRowNote()];
     if (RGTextMenuNote()) [out appendFormat:@"\n-- text menu\n%@", RGTextMenuNote()];
+    for (UIWindow *w in Windows()) for (UIViewController *c = w.rootViewController; c; c = c.presentedViewController) if (RGHelperOf(c, 4)) [out appendFormat:@"\n-- drawn by %@\n", RGHelperOf(c, 4)];
     UIPasteboard.generalPasteboard.string = out;
     for (UIWindow *w in Windows()) for (UIViewController *c = w.rootViewController; c; c = c.presentedViewController)
-        if ([c isKindOfClass:NSClassFromString(@"UIActivityViewController")]) { RGAskShareHelper(); return; }
+        if ([c isKindOfClass:NSClassFromString(@"UIActivityViewController")] || RGHelperOf(c, 4)) { RGAskShareHelper(); return; }
 }
 
 // ------------------------------------------------------------------- start ---
