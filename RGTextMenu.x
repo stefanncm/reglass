@@ -313,8 +313,8 @@ static UIMenu *BigMenu(UIMenu *from, void (^choose)(UIMenuElement *)) {
     return all.count ? [UIMenu menuWithTitle:@"" children:all] : nil;
 }
 
-// The big menu comes from a button without a picture, in the app's own window: from inside the bar, which stands
-// in a window of iOS, no menu comes up, neither asked for (0.2.26) nor from the arrow itself (0.2.28).
+// The big menu comes from a button without a picture in the page the text is on: iOS shows menus for a page
+// (a view controller). From the bar (0.2.26, 0.2.28) and straight from the app's window (0.2.29) none came.
 @interface RGArrowSpot : UIButton
 @property (nonatomic, copy) void (^shown)(void);
 @property (nonatomic, copy) void (^ended)(void);
@@ -394,46 +394,21 @@ static UIWindow *AppWindow(UIView *list) {
     return best;
 }
 
-static void NextPage(UIView *list) {
-    gGaveUp = YES;   // from now on the arrow turns pages here, starting with this tap
-    if (!list.window) return;
-    [list setNeedsLayout];
-    ((void (*)(id, SEL, id))objc_msgSend)(list, NSSelectorFromString(@"_didTapRightDirectionalButton:"), Get(list, @"rightButton"));
-}
-
-// iOS's own way for a mouse: the same bar as a normal menu, in iOS's order.
-static void OpenOwn(UIView *list) {
-    UIContextMenuInteraction *i = Get(Get(Get(list, @"delegate"), @"delegate"), @"contextMenuInteraction");
-    if (![i isKindOfClass:UIContextMenuInteraction.class]) { [gTried appendString:@" own: none"]; NextPage(list); return; }
-    RGGlassView *g = objc_getAssociatedObject(list, &kGlassKey);
-    BOOL went = Present(i, [list convertPoint:CGPointMake(CGRectGetMaxX(g.frame) - 22, CGRectGetMidY(g.frame)) toView:i.view]);
-    __weak UIView *weak = list;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
-        BOOL there = [Get(i, @"_hasVisibleMenu") boolValue];
-        [gTried appendFormat:@" own: went %d there %d", went, there];
-        UIView *l = weak;
-        if (there) gShown++; else if (l) Safe(^{ NextPage(l); });
-    });
-}
-
-static BOOL OpenBig(UIView *list) {
-    if (gSpot && !gSpot.window) gSpot = nil;
-    if (!On() || gGaveUp || !list.window || !objc_getAssociatedObject(list, &kGlassKey)) return NO;
-    if (gSpot) return YES;   // it is coming
-    UIMenu *from = Get(list, @"displayedMenu");
+static UIView *PageOf(UIResponder *text, UIView *list) {   // the page the text is on, or else the one in front
     UIWindow *w = AppWindow(list);
-    if (![from isKindOfClass:UIMenu.class] || !w) return NO;
-    id owner = Get(list, @"delegate");
+    for (UIResponder *r = text; r; r = r.nextResponder)
+        if ([r isKindOfClass:UIViewController.class] && ((UIViewController *)r).viewIfLoaded.window == w && w && ((UIViewController *)r).view.bounds.size.height > 200) return ((UIViewController *)r).view;
+    UIViewController *c = w.rootViewController;
+    while (c.presentedViewController && !c.presentedViewController.isBeingDismissed) c = c.presentedViewController;
+    return c.viewIfLoaded.window ? c.view : nil;
+}
+
+// second: once more with the bar gone, in case iOS shows no menu next to it.
+static void Try(UIView *list, id owner, UIView *page, CGRect at, UIMenu *from, BOOL second) {
     __weak UIView *weakList = list;
     UIMenu *big = BigMenu(from, ^(UIMenuElement *e) { UIView *l = weakList; Safe(^{ Choose(l, owner, e); }); });
-    if (!big) return NO;
-    if (!gTried) gTried = [NSMutableString new];
-    [gTried setString:NSStringFromClass(w.class)];
-
-    RGGlassView *g = objc_getAssociatedObject(list, &kGlassKey);
-    CGRect f = [w convertRect:[list convertRect:g.frame toView:nil] fromWindow:list.window];
     RGArrowSpot *spot = [RGArrowSpot buttonWithType:UIButtonTypeCustom];
-    spot.frame = CGRectMake(CGRectGetMaxX(f) - f.size.height, f.origin.y, f.size.height, f.size.height);
+    spot.frame = at;
     spot.isAccessibilityElement = NO;
     spot.menu = big;
     spot.showsMenuAsPrimaryAction = YES;
@@ -443,26 +418,50 @@ static BOOL OpenBig(UIView *list) {
     gSpot = spot;
     gChosenBefore = gChosen;
     gBefore = Selected();
-    [w addSubview:spot];
+    [page addSubview:spot];
     [spot layoutIfNeeded];
-    Tap(list, NO);
+    if (!second) Tap(list, NO);
+    id interaction = Get(owner, @"delegate"), configuration = Get(owner, @"activeConfiguration");
+    if (second && [interaction respondsToSelector:NSSelectorFromString(@"dismissMenu")]) ((void (*)(id, SEL))objc_msgSend)(interaction, NSSelectorFromString(@"dismissMenu"));
     // Not in the middle of iOS's own work with this tap.
-    dispatch_async(dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, second ? NSEC_PER_SEC * 35 / 100 : 0), dispatch_get_main_queue(), ^{
         __block BOOL went = NO;
-        Safe(^{ went = Present(spot.contextMenuInteraction, CGPointMake(spot.bounds.size.width / 2, spot.bounds.size.height / 2)); });
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+        Safe(^{ went = Present(spot.contextMenuInteraction, CGPointMake(at.size.width / 2, at.size.height / 2)); });
+        id click = Get(spot.contextMenuInteraction, @"presentationInteraction");
+        [gTried appendFormat:@" / %d: page %@ went %d asked %d can %@ active %@", second + 1, NSStringFromClass(page.nextResponder.class), went, spot.asked, Get(click, @"_canPerformPresentation"), Get(click, @"_isActive")];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 4 / 10), dispatch_get_main_queue(), ^{
             BOOL there = !spot.shown || [Get(spot.contextMenuInteraction, @"_hasVisibleMenu") boolValue];
-            [gTried appendFormat:@" window: went %d asked %d there %d bar %d", went, spot.asked, there, weakList.window != nil];
+            [gTried appendFormat:@" there %d", there];
             if (there || gSpot != spot) return;
             spot.shown = spot.ended = nil;
             [spot removeFromSuperview];
             gSpot = nil; gBefore = nil;
-            UIView *l = weakList;
-            if (!l) return;
-            Tap(l, YES);
-            Safe(^{ OpenOwn(l); });
+            if (!second) {
+                UIView *l = weakList;
+                if (!l.window) return;
+                Tap(l, YES);
+                Safe(^{ Try(l, owner, page, at, from, YES); });
+                return;
+            }
+            gGaveUp = YES;   // from now on the arrow turns pages here
+            SEL again = NSSelectorFromString(@"presentEditMenuWithConfiguration:");
+            if (configuration && [interaction respondsToSelector:again]) Safe(^{ ((void (*)(id, SEL, id))objc_msgSend)(interaction, again, configuration); });
         });
     });
+}
+
+static BOOL OpenBig(UIView *list) {
+    if (gSpot && !gSpot.window) gSpot = nil;
+    if (!On() || gGaveUp || !list.window || !objc_getAssociatedObject(list, &kGlassKey)) return NO;
+    if (gSpot) return YES;   // it is coming
+    UIMenu *from = Get(list, @"displayedMenu");
+    UIView *page = PageOf(First(), list);
+    if (![from isKindOfClass:UIMenu.class] || !from.children.count || !page) return NO;
+    if (!gTried) gTried = [NSMutableString new];
+    [gTried setString:@""];
+    RGGlassView *g = objc_getAssociatedObject(list, &kGlassKey);
+    CGRect f = [page convertRect:[page.window convertRect:[list convertRect:g.frame toView:nil] fromWindow:list.window] fromView:nil];
+    Try(list, Get(list, @"delegate"), page, CGRectMake(CGRectGetMaxX(f) - f.size.height, f.origin.y, f.size.height, f.size.height), from, NO);
     return YES;
 }
 
