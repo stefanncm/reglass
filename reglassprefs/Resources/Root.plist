@@ -484,7 +484,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Left is iOS's own width, right fills the screen. When notifications come up it goes back together with the height. No respring needed.</string>
+			<string>In between it is as wide as on iOS 27, right fills the screen. When notifications come up it goes back together with the height. No respring needed.</string>
 			<key>label</key>
 			<string>Clock Width</string>
 		</dict>

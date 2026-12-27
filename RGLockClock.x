@@ -38,8 +38,8 @@ static BOOL Dim(UIView *v) {
     return now >= 0 && now < sAwake;
 }
 
-// As on iOS 27, measured there: up to 3.18 times the height, strokes up to 1.32 times as thick.
-static double Taller(void) { return 1 + 2.18 * RG.clockTall; }
+// As on iOS 27, measured there: up to 3.93 times the height.
+static double Taller(void) { return 1 + 2.93 * RG.clockTall; }
 
 // MARK: the outline of the tall digits
 
@@ -153,6 +153,54 @@ static CGPathRef TallPath(UILabel *l, double s, CGFloat most, CGSize *size) CF_R
     return out;
 }
 
+// The time in our own digits (RGDigits.c), as heavy as the font chosen in iOS. nil for anything but digits and a colon.
+static CGPathRef Drawn(UILabel *l, double s, CGFloat most, CGSize *size) CF_RETURNS_RETAINED {
+    NSString *t = [l.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (t.length < 3 || t.length > 5) return NULL;
+    for (NSUInteger i = 0; i < t.length; i++) { unichar c = [t characterAtIndex:i]; if ((c < '0' || c > '9') && c != ':') return NULL; }
+    UIFont *font = [l.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] ?: l.font;
+    UniChar one = '1'; CGGlyph g1 = 0;
+    RGDigit *first = CTFontGetGlyphsForCharacters((__bridge CTFontRef)font, &one, &g1, 1) ? Digit((__bridge CTFontRef)font, g1) : nil;
+    if (!first) return NULL;
+    double tall = 0; for (int i = 0; i < first->o.start[first->o.count]; i++) tall = MAX(tall, first->o.y[i]);
+    double stem = RGInkAt(&first->o, tall * .4);
+    if (tall < 20 || stem <= 0) return NULL;
+    double u = tall / 142, h = 142 * s; h += 2 * RGInset(h + 6);
+    double weight = MIN(MAX(stem / u / 27, .3), 1.7);
+    // Width: at 70 % as measured on iOS 27, below it narrower, above it up to where 00:00 fills the screen. It goes back together with the height.
+    double full = Taller() > 1.02 ? MIN(MAX((s - 1) / (Taller() - 1), 0), 1) : 1, dot, at, wide = 1;
+    double colon = RGColon(h, &dot, &at); dot *= .5 + .5 * weight;
+    RGOutline o;
+    double zero = RGDraw(0, h, weight, 1, &o); RGFree(&o);
+    double rest = 4 * (RGSpace(0, h, 0) + RGSpace(0, h, 1)) + colon, limit = (most / u - rest) / MAX(4 * zero, 1);
+    if (RG.clockWide < .7) wide = 1 - .22 * (1 - RG.clockWide / .7) * full;
+    else wide = 1 + (RG.clockWide - .7) / .3 * MAX(limit - 1, 0) * full;
+    wide = MAX(MIN(wide, limit), .76 + MAX(weight - 1, 0) * .3);
+    CGMutablePathRef out = CGPathCreateMutable(); double x = 0, up = RGInset(h); BOOL ok = YES;
+    for (NSUInteger i = 0; i < t.length && ok; i++) {
+        unichar c = [t characterAtIndex:i];
+        if (c == ':') {
+            for (int k = 0; k < 2; k++) { double y = k ? h - at : at; CGPathAddEllipseInRect(out, NULL, CGRectMake((x + colon / 2 - dot / 2) * u, (y - dot / 2 - up) * u, dot * u, dot * u)); }
+            x += colon; continue;
+        }
+        double w = RGDraw(c - '0', h, weight, wide, &o);
+        if (w <= 0) { ok = NO; break; }
+        RGBolder(&o, 0, 1.7);   // corners a little softer
+        x += RGSpace(c - '0', h, 0);
+        for (int q = 0; q < o.count; q++) for (int j = o.start[q]; j < o.start[q + 1]; j++) {
+            double X = (x + o.x[j]) * u, Y = (o.y[j] - up) * u;
+            if (!isfinite(X) || !isfinite(Y)) { ok = NO; X = Y = 0; }
+            if (j == o.start[q]) CGPathMoveToPoint(out, NULL, X, Y); else CGPathAddLineToPoint(out, NULL, X, Y);
+            if (j == o.start[q + 1] - 1) CGPathCloseSubpath(out);
+        }
+        RGFree(&o);
+        x += w + RGSpace(c - '0', h, 1);
+    }
+    if (!ok || CGPathIsEmpty(out)) { CGPathRelease(out); return NULL; }
+    *size = CGSizeMake(x * u, tall * s);
+    return out;
+}
+
 @interface RGClock : UIView
 @property (nonatomic) CGRect ink;   // tall digits: the box in the label's own coordinates; else null
 @property (nonatomic, weak) UIView *time;
@@ -235,7 +283,7 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
         self.drawn = is;
         CGPathRef path = NULL; CGSize tall = CGSizeZero;
         self.ink = CGRectNull;
-        if (Own()) path = TallPath(l, sNow, most, &tall);
+        if (Own()) path = Drawn(l, sNow, most, &tall) ?: TallPath(l, sNow, most, &tall);   // other scripts: the font's own digits, reshaped
         if (path) {   // the tops of the digits stay where they were
             CGFloat base = (l.bounds.size.height - l.font.lineHeight) / 2 + l.font.ascender;
             self.ink = CGRectMake((l.bounds.size.width - tall.width) / 2, base - tall.height / sNow, tall.width, tall.height);
