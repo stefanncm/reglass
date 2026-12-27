@@ -228,6 +228,7 @@ static id MarkedAll(id keys) {
 // edge around blurred views that are round.
 static NSHashTable *sWindows, *sRounded;
 static NSString *sTop;
+static __weak UIToolbar *sNotes;
 static const char kGlass;
 
 static BOOL Is2(UIView *v, NSString *c) { Class k = NSClassFromString(c); return k && [v isKindOfClass:k]; }
@@ -263,7 +264,7 @@ static void NotesBar(UIView *v) {
     RGGlassView *g = objc_getAssociatedObject(b, &kGlass);
     if (!g) { g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; objc_setAssociatedObject(b, &kGlass, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     CGSize z = b.bounds.size;
-    CGRect f = CGRectMake(10, (z.height - 46) / 2, z.width - 20, 46);
+    CGRect f = CGRectMake(10, (z.height - 48) / 2, z.width - 20, 48);
     if (g.superview != b) [b insertSubview:g atIndex:0];
     if (!CGRectEqualToRect(g.frame, f)) g.frame = f;
     for (UIView *k in b.subviews) if (Is2(k, @"_UIBarBackground") && !k.hidden) k.hidden = YES;
@@ -271,7 +272,14 @@ static void NotesBar(UIView *v) {
     if (b.clipsToBounds) b.clipsToBounds = NO;
     for (UIView *u = box; u; u = u.superview) { if (u.clipsToBounds) u.clipsToBounds = NO; if (u == v) break; }
     UIView *moved = box == v ? b : box;
-    if (CGAffineTransformIsIdentity(moved.transform)) moved.transform = CGAffineTransformMakeTranslation(0, -5);
+    if (CGAffineTransformIsIdentity(moved.transform)) moved.transform = CGAffineTransformMakeTranslation(0, -12);   // 10 between the glass and the keyboard
+    sNotes = b;
+}
+
+// The suggested words are grey there.
+static void Words(UIView *v, int depth) {
+    if (Is2(v, @"TUIPredictionViewCell")) { for (UIView *k in v.subviews) if ([k isKindOfClass:UIScrollView.class] && fabs(k.alpha - .68) > .01 && k.alpha > .99) k.alpha = .68; return; }
+    if (depth > 0) for (UIView *k in v.subviews) Words(k, depth - 1);
 }
 
 static void Corners(void) {
@@ -283,6 +291,7 @@ static void Corners(void) {
             if (!Is2(host, @"UIInputSetHostView") || !Seen(host)) continue;
             Backs(host, all, 3);
             for (UIView *v in host.subviews) {   // the bar of the app
+                if (Is2(v, @"TUISystemInputAssistantView") && Seen(v)) Words(v, 8);
                 CGSize z = v.bounds.size;
                 if (!Seen(v) || z.height < 30 || z.height > 120 || z.width < host.bounds.size.width - 1 || [NSStringFromClass(v.class) containsString:@"Keyboard"] || [NSStringFromClass(v.class) hasPrefix:@"TUI"] || [all containsObject:v]) continue;
                 if (Is2(v, @"ICNoteEditorInputAccessoryView")) { NotesBar(v); continue; }
@@ -303,6 +312,20 @@ static void Corners(void) {
     }
     for (UIView *v in sRounded.allObjects) if (![all containsObject:v]) Round(v, 0);
 }
+
+// The raised bar of Notes reaches out of its place, where iOS wouldn't look for a button. Only
+// what iOS found nothing for is looked up again; everything else stays its answer.
+%group Reach
+%hook UIInputSetHostView
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
+    UIView *hit = %orig;
+    UIToolbar *b = sNotes;
+    if (hit || p.y >= 0 || !b || !On() || !Seen(b) || ![b isDescendantOfView:(UIView *)self]) return hit;
+    CGPoint q = [b convertPoint:p fromView:(UIView *)self];
+    return CGRectContainsPoint(b.bounds, q) ? [b hitTest:q withEvent:e] : nil;
+}
+%end
+%end
 
 %group Back
 %hook UIKBInputBackdropView
@@ -337,6 +360,7 @@ static void Hook(void) {
         if (Owns(@"UIKBRenderFactoryiPhone", @"shiftedControlKeyTraits", 0) && Owns(@"UIKBRenderFactoryiPhone", @"shiftLockControlKeyTraits", 0)) { %init(Shift); sHooks = [sHooks stringByAppendingString:@"shift "]; }
     } else sHooks = [NSString stringWithFormat:@"no keys (%d %d) ", names, traits];
     if (Owns(@"UIKBInputBackdropView", @"layoutInputBackdropToFullWithRect:", 1)) { %init(Back); sHooks = [sHooks stringByAppendingString:@"back "]; }
+    if (Owns(@"UIInputSetHostView", @"hitTest:withEvent:", 2) && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobilenotes"]) %init(Reach);
 }
 
 static NSArray<UIWindow *> *AllWindows(void) {
