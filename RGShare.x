@@ -219,6 +219,106 @@ static void StartOpening(void) {
     %init(Opening);
 }
 
+// ------------------------------------------------- Look Up and Translate ---
+
+// Their round close button: 44 points of glass at iOS 27's place. iOS's button stays and moves along; only its two
+// pictures are out of sight. Around it, where the new circle is larger, a view of ours presses it.
+@interface RGCloseRing : UIControl
+@property (nonatomic, weak) UIControl *button;
+@end
+@implementation RGCloseRing
+- (void)press { [self.button sendActionsForControlEvents:UIControlEventTouchUpInside]; }
+- (BOOL)isAccessibilityElement { return NO; }
+@end
+
+static char kCloseKey;
+static BOOL IsCross(UIImageView *v) {
+    if (![v isKindOfClass:UIImageView.class] || !v.image.isSymbolImage) return NO;
+    @try { id n = [v.image.imageAsset valueForKey:@"assetName"]; return [n isKindOfClass:NSString.class] && [n isEqualToString:@"xmark"]; } @catch (NSException *e) { return NO; }
+}
+static UIImageView *CrossIn(UIView *v, int depth) {
+    for (UIView *k in v.subviews) {
+        if (IsCross((UIImageView *)k)) return (UIImageView *)k;
+        UIImageView *f = depth > 0 ? CrossIn(k, depth - 1) : nil;
+        if (f) return f;
+    }
+    return nil;
+}
+static UINavigationBar *BarIn(UIView *v, int depth) {
+    for (UIView *k in v.subviews) {
+        if ([k isKindOfClass:UINavigationBar.class] && !k.hidden) return (UINavigationBar *)k;
+        UINavigationBar *f = depth > 0 && ![k isKindOfClass:UIScrollView.class] ? BarIn(k, depth - 1) : nil;
+        if (f) return f;
+    }
+    return nil;
+}
+
+static void CloseButton(UIView *drop) {
+    UINavigationBar *bar = BarIn(drop, 8);
+    if (!bar || bar.effectiveUserInterfaceLayoutDirection != UIUserInterfaceLayoutDirectionLeftToRight) return;
+    UIImageView *cross = CrossIn(bar, 9), *plate = nil;
+    UIControl *button = nil;
+    UIView *stack = cross, *content = nil;
+    for (UIView *u = cross; u && u != bar; u = u.superview) {
+        if (!button && [u isKindOfClass:UIControl.class]) button = (UIControl *)u;
+        if (!plate) for (UIView *k in u.superview.subviews)
+            if (k != cross && [k isKindOfClass:UIImageView.class] && ((UIImageView *)k).image && fabs(k.bounds.size.width - k.bounds.size.height) < 1 && k.bounds.size.width > 26 && k.bounds.size.width < 36) plate = (UIImageView *)k;
+        if ([NSStringFromClass(u.class) isEqualToString:@"_UIButtonBarStackView"]) { stack = u; content = u.superview; break; }
+    }
+    if (!cross || !plate || !button || !content) return;
+    UIView *box = objc_getAssociatedObject(content, &kCloseKey);
+    if (!box) {
+        box = [UIView new];
+        RGGlassView *g = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+        g.frame = CGRectMake(0, 0, 44, 44);
+        UIImageView *x = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18.5 weight:UIImageSymbolWeightRegular]]];
+        x.tintColor = UIColor.labelColor;
+        x.contentMode = UIViewContentModeCenter;
+        x.frame = g.frame;
+        x.userInteractionEnabled = NO;
+        RGCloseRing *ring = [[RGCloseRing alloc] initWithFrame:g.frame];
+        [ring addTarget:ring action:@selector(press) forControlEvents:UIControlEventTouchUpInside];
+        [box addSubview:g]; [box addSubview:x]; [box addSubview:ring];
+        objc_setAssociatedObject(content, &kCloseKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    ((RGCloseRing *)box.subviews.lastObject).button = button;
+    CGFloat x = content.bounds.size.width - 16 - 22;
+    CGPoint p = [plate.superview convertPoint:plate.center toView:content];
+    CGAffineTransform t = stack.transform;
+    CGFloat want = x - (p.x - t.tx);
+    CGRect f = CGRectMake(x - 22, p.y - 22, 44, 44);
+    [UIView performWithoutAnimation:^{
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        if (fabs(t.tx - want) > .25 && fabs(want) < 30) { CGAffineTransform n = t; n.tx = want; stack.transform = n; }
+        if (box.superview != content) [content insertSubview:box belowSubview:stack];
+        if (!CGRectEqualToRect(box.frame, f)) box.frame = f;
+        if (plate.layer.opacity > 0) plate.layer.opacity = 0;
+        if (cross.layer.opacity > 0) cross.layer.opacity = 0;
+        [CATransaction commit];
+    }];
+}
+
+// Translate's lists are plain boxes, drawn by SwiftUI, which puts its own corners back now and then.
+static void Boxes(UIView *v, CGFloat width, int depth) {
+    for (UIView *k in v.subviews) {
+        CALayer *l = k.layer;
+        CGFloat h = k.bounds.size.height, r = MIN(kRows, h / 2);
+        if (l.masksToBounds && l.cornerRadius > 9 && l.cornerRadius < 11 && k.bounds.size.width > width - 50 && h >= 40) {
+            l.cornerRadius = r;
+            if (![l.cornerCurve isEqual:kCACornerCurveContinuous]) l.cornerCurve = kCACornerCurveContinuous;
+        }
+        if (depth > 0 && [NSStringFromClass(v.class) rangeOfString:@"PlatformGroupContainer"].location == NSNotFound) Boxes(k, width, depth - 1);
+    }
+}
+
+static void HelperPage(UIView *drop) {
+    static int kind;   // 1: neither, 2: Look Up, 3: Translate
+    if (!kind) { NSString *me = NSBundle.mainBundle.bundleIdentifier.lowercaseString; kind = [me hasSuffix:@"ddactionsservice"] ? 2 : [me hasSuffix:@"translationuiservice"] ? 3 : 1; }
+    if (kind == 1 || !AnySheet()) return;
+    CloseButton(drop);
+    if (kind == 3) [UIView performWithoutAnimation:^{ [CATransaction begin]; [CATransaction setDisableActions:YES]; Boxes(ViewOf(drop, @"contentView"), drop.bounds.size.width, 11); [CATransaction commit]; }];
+}
+
 // ------------------------------------------------------------------- start ---
 
 static void StartSheet(void) {
@@ -227,6 +327,7 @@ static void StartSheet(void) {
     %init(Sheet);
     CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000008, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
         if (!gSheets.count) return;
+        for (UIView *d in gSheets.allObjects) if (d.window) Safe(^{ HelperPage(d); });
         for (UIView *d in gSheets.allObjects) if (d.window && ((UIView *)objc_getAssociatedObject(d, &kEdgeKey)).superview == d) Safe(^{
             if (Hosts(d, 12)) [(UIView *)objc_getAssociatedObject(d, &kEdgeKey) removeFromSuperview];   // another app has just come in
             else NoOtherEdge(d.layer, d.layer, 8);
