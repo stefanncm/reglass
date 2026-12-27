@@ -185,9 +185,16 @@ static void Row(UIView *cell) {
 
 %group Sections
 %hook _UICollectionViewListLayoutSection
-- (double)_effectiveCornerRadius { double r = %orig; return On() && r > 4 && r < kRows ? kRows : r; }
+- (double)_effectiveCornerRadius { double r = %orig; return (On() || AnySheet()) && r > 4 && r < kRows ? kRows : r; }
 %end
 %end
+
+static void StartSections(void) {   // in the helpers only: apps have it from Tweak.x
+    static BOOL done;
+    if (done || !RGIsShareHelper() || !Owns(NSClassFromString(@"_UICollectionViewListLayoutSection"), @"_effectiveCornerRadius")) return;
+    done = YES;
+    %init(Sections);
+}
 
 // The parts of the share sheet are often loaded only when it opens.
 static void StartInside(void) {
@@ -196,7 +203,7 @@ static void StartInside(void) {
     if (done || !c) return;
     done = YES;
     if (Owns(c, @"viewDidLayoutSubviews") && Owns(c, @"collectionView:willDisplayCell:forItemAtIndexPath:")) %init(Contents);
-    if (RGIsShareHelper() && Owns(NSClassFromString(@"_UICollectionViewListLayoutSection"), @"_effectiveCornerRadius")) %init(Sections);   // apps have it from Tweak.x
+    StartSections();
 }
 
 %group Opening
@@ -241,13 +248,14 @@ void RGStartShare(void) {
 // The helper apps of iOS that draw the share sheet, Look Up and Translate. Nothing else of Reglass runs in them.
 BOOL RGIsShareHelper(void) {
     NSString *me = NSBundle.mainBundle.bundleIdentifier.lowercaseString;
-    return [@[ @"com.apple.sharinguiservice", @"com.apple.datadetectors.ddactionsservice", @"com.apple.translationuiservice" ] containsObject:me ?: @""];
+    return [@[ @"com.apple.sharinguiservice", @"com.apple.datadetectors.ddactionsservice", @"com.apple.translationuiservices.translationuiservice" ] containsObject:me ?: @""];
 }
 
 #define kDescribe "com.stefanncm.reglass.describe"
 
 void RGStartShareHelper(void) {
     StartSheet();
+    StartSections();
     StartInside();
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { StartInside(); }];
     // With Troubleshooting on: the app that shares asks for this after a screenshot. It takes the place of what the app copied.
