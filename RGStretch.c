@@ -7,11 +7,13 @@
 
 #define N 512
 #ifndef RG_K
-#define RG_K 6.   // how strictly only upright parts grow
-#define RG_P 1.3
+#define RG_BEND .16
+#define RG_UP .55
+#define RG_K 30.   // how strictly only upright parts grow
+#define RG_P .5
 #define RG_S .06
 #define RG_R .06
-#define RG_CORNER .85
+#define RG_CORNER .5
 #endif
 
 static double Lo(const RGOutline *o, int c) { double m = 1e9; for (int i = o->start[c]; i < o->start[c + 1]; i++) m = fmin(m, o->y[i]); return m; }
@@ -45,7 +47,7 @@ static void Round(double *x, double *y, int k, double tall, double reach, double
     double *L = malloc((k + 1) * sizeof *L), *px = malloc((2 * k + 1) * sizeof *px), *py = malloc((2 * k + 1) * sizeof *py); char *fix = calloc(k, 1);
     if (!L || !px || !py || !fix) { free(L); free(px); free(py); free(fix); return; }
     L[0] = 0; for (int i = 0; i < k; i++) L[i + 1] = L[i] + hypot(x[(i + 1) % k] - x[i], y[(i + 1) % k] - y[i]);
-    double all = L[k], win = .025 * tall; int fixed = 0, first = -1;
+    double all = L[k], win = .012 * tall; int fixed = 0, first = -1;
     for (int i = 0; i < k; i++) {   // the direction a little before and a little after
         double ax = 0, ay = 0, bx = 0, by = 0, t = 0;
         for (int j = 1; j < k && t < win; j++) { int a = (i - j + k) % k, b = (i - j + 1 + k) % k; double q = hypot(x[b] - x[a], y[b] - y[a]); t += q; ax = x[b] - x[a]; ay = y[b] - y[a]; if (t >= win) break; }
@@ -91,8 +93,8 @@ static void Round(double *x, double *y, int k, double tall, double reach, double
 
 // How a change of height is shared out from bottom to top: m[0] = 0 ... m[N] = 1. Returns 0 if it can't be told.
 static int Shares(const RGOutline *o, double lo, double hi, double stem, double *m) {
-    static double d[N], ink[N], w[N], z[N];   // main thread only
-    for (int i = 0; i < N; i++) { d[i] = 1; w[i] = 0; ink[i] = RGInkAt(o, lo + (i + .5) / N * (hi - lo)); }
+    static double d[N], ink[N], w[N], z[N], bent[N];   // main thread only
+    for (int i = 0; i < N; i++) { d[i] = 1; bent[i] = 0; w[i] = 0; ink[i] = RGInkAt(o, lo + (i + .5) / N * (hi - lo)); }
     // How upright the outline is at each height, at its flattest point.
     for (int c = 0; c < o->count; c++) {
         int st = o->start[c], k = o->start[c + 1] - st;
@@ -118,6 +120,17 @@ static int Shares(const RGOutline *o, double lo, double hi, double stem, double 
             int f = (int)floor((a - lo) / (hi - lo) * (N - 1)), g = (int)ceil((b - lo) / (hi - lo) * (N - 1));
             for (int j = f < 0 ? 0 : f; j <= g && j < N; j++) d[j] = fmin(d[j], fabs(dy[i]) / len[i]);
         }
+        // How much the line bends there, over a piece of a tenth of the height; corners don't count.
+        for (int i = 0; i < k; i++) {
+            double fx = 0, fy = 0, gx = 0, gy = 0, t = 0; int a = i, half = 0;
+            while (t < .05 * (hi - lo) && half++ < k) { a = (a + k - 1) % k; fx += dx[a]; fy += dy[a]; t += len[a]; }
+            t = 0; int b = i; half = 0;
+            while (t < .05 * (hi - lo) && half++ < k) { gx += dx[b]; gy += dy[b]; t += len[b]; b = (b + 1) % k; }
+            double turn = fabs(atan2(fx * gy - fy * gx, fx * gx + fy * gy)), sharp = fabs(atan2(dx[(i + k - 1) % k] * dy[i] - dy[(i + k - 1) % k] * dx[i], dx[(i + k - 1) % k] * dx[i] + dy[(i + k - 1) % k] * dy[i]));
+            if (sharp > .4 || turn > 1) continue;
+            int j = (int)((o->y[st + i] - lo) / (hi - lo) * (N - 1));
+            for (int m = j - N / 40; m <= j + N / 40; m++) if (m >= 0 && m < N) bent[m] = fmax(bent[m], turn);
+        }
         free(dx); free(dy); free(len); free(cut);
     }
     // Between two flat places lies either a bar, which stays, or a piece that grows with its height.
@@ -129,8 +142,28 @@ static int Shares(const RGOutline *o, double lo, double hi, double stem, double 
         int bar = (double)(j - i) / N * (hi - lo) < 1.3 * stem && fat > 1.5 * stem;
         if (j - i > N * .06 && !bar) {
             double sum = 0;
-            for (int q = i; q < j; q++) sum += z[q] = pow(d[q], RG_K) * pow(sin(M_PI * (q - i + .5) / (j - i)), RG_P);
-            if (sum > 0) for (int q = i; q < j; q++) all += w[q] = z[q] / sum * (j - i);
+            // A long slanted line, as in 2, 4 and 7: it grows evenly, with the bend that leads into it, up to where that runs upright.
+            int from = -1, to = -1, slant = 0;
+            for (int q = i; q < j; q++) if (bent[q] < RG_BEND * .7 && d[q] < .96) { slant++; if (from < 0) from = q; to = q; }
+            if (slant < .3 * (j - i)) from = -1;
+            else {
+                while (to < j - 1 && d[to] < .985) to++;
+                while (from > i && d[from] < .985) from--;
+            }
+            for (int q = i; q < j; q++) {
+                // Round parts stay round: they grow only where they run straight up. Straight lines grow all along.
+                double line = fmin(fmax((RG_BEND - bent[q]) / (RG_BEND * .6), 0), 1), side = pow(d[q], RG_K);
+                if (from >= 0) { double in = to < j - 1 ? fmin((to - q) / (.06 * N) + .15, 1) : 1; if (from > i) in = fmin(in, (q - from) / (.06 * N) + .15); sum += z[q] = q < from || q > to ? 0 : in; continue; }
+                sum += z[q] = fmax(line * d[q] * d[q], side) * pow(sin(M_PI * (q - i + .5) / (j - i)), RG_P);
+            }
+            if (from >= 0 && to < j - 1 && bent[to] > .1) {   // the hook of a 2 gets its part, where the bowl runs upright
+                double more = .2 * sum, bump = 0;
+                for (int q = i; q < j; q++) bump += exp(-pow((q - to - .035 * N) / (.02 * N), 2));
+                for (int q = i; q < j; q++) z[q] += more * exp(-pow((q - to - .035 * N) / (.02 * N), 2)) / bump;
+                sum += more;
+            }
+            double mid = (i + j) / 2. / N, share = (j - i) * (1 + RG_UP * (2 * mid - 1));   // the upper half a little more than the lower
+            if (sum > 0) for (int q = i; q < j; q++) all += w[q] = z[q] / sum * share;
         }
         i = j;
     }

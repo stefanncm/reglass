@@ -38,8 +38,8 @@ static BOOL Dim(UIView *v) {
     return now >= 0 && now < sAwake;
 }
 
-// As on iOS 27: up to 2.75 times the height, and wider and bolder with it.
-static double Taller(void) { return 1 + 1.75 * RG.clockTall; }
+// As on iOS 27, measured there: up to 3.18 times the height, strokes up to 1.32 times as thick.
+static double Taller(void) { return 1 + 2.18 * RG.clockTall; }
 
 // MARK: the outline of the tall digits
 
@@ -108,7 +108,7 @@ static CGPathRef TallPath(UILabel *l, double s, CGFloat most, CGSize *size) CF_R
     if (fit > .97) fit = 1;
     // Like iOS 27: strokes get bolder with the height. The width follows its own slider, up to where 00:00 fills the
     // screen, so that it doesn't change from one minute to the next; it goes back together with the height.
-    double bold = stem * (1 + .42 * (s - 1)), full = Taller() > 1.02 ? MIN(MAX((s - 1) / (Taller() - 1), 0), 1) : 1;
+    double bold = stem * (1 + .147 * (s - 1)), full = Taller() > 1.02 ? MIN(MAX((s - 1) / (Taller() - 1), 0), 1) : 1;
     double widest = MAX(WidthOf([[NSAttributedString alloc] initWithString:@"00:00" attributes:[t attributesAtIndex:0 effectiveRange:NULL]]), 1);
     double room = most - 4.6 * MAX(bold - stem, 0);   // what bolder strokes and their gaps take
     double k = 1 + RG.clockWide * full * MAX(room / widest - 1, 0);
