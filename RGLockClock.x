@@ -22,6 +22,8 @@ static double sWeight = -1;             // of the digits last drawn; -1: the fon
 static double sNow = 1;                 // the height right now: lower than chosen while notifications need the room
 static __weak UIViewController *sList;  // CSCombinedListViewController
 static void Follow(void);
+static BOOL sEditing;                   // the clock is being changed on the Lock Screen (see the end)
+static void EndEdit(void);
 static void Beat(void);
 static int sBeats;                      // changes that only the slow look has seen
 
@@ -89,7 +91,7 @@ static double WidthOf(NSAttributedString *t) {
     return w;
 }
 
-static BOOL Own(void) { return RG.clockTall > .02 || RG.clockWide > .02; }   // digits of our own shape
+static BOOL Own(void) { return RG.clockTall > .02 || RG.clockWide > .02 || fabs(RG.clockBold - .5) > .02; }   // digits of our own shape
 
 // The digits of the label, s times as tall and at most `most` wide. `size` gets their size; the path starts at its top left, y down.
 static CGPathRef TallPath(UILabel *l, double s, CGFloat most, CGSize *size) CF_RETURNS_RETAINED {
@@ -168,7 +170,7 @@ static CGPathRef Drawn(UILabel *l, double s, CGFloat most, CGSize *size) CF_RETU
     double stem = RGInkAt(&first->o, tall * .4);
     if (tall < 20 || stem <= 0) return NULL;
     double u = tall / 142, h = 142 * s; h += 2 * RGInset(h + 6);
-    double weight = MIN(MAX(stem / u / 27, .3), 1.7);
+    double weight = MIN(MAX(stem / u / 27 * pow(2.4, (RG.clockBold - .5) * 2), .3), 1.7);   // in the middle as heavy as the font
     sWeight = weight;
     // Width: at 70 % as measured on iOS 27, below it narrower, above it up to where 00:00 fills the screen. It goes back together with the height.
     double full = Taller() > 1.02 ? MIN(MAX((s - 1) / (Taller() - 1), 0), 1) : 1, dot, at, wide = 1;
@@ -281,7 +283,7 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
 - (void)showLabel:(UILabel *)l colour:(UIColor *)colour dim:(BOOL)dim {
     CGFloat most = MIN(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height) - 30;
     float s = RG.clockGlass;
-    NSString *is = [NSString stringWithFormat:@"%@|%@|%@|%.2f|%.2f|%.2f|%.2f|%.3f", l.text, l.font, NSStringFromCGSize(l.bounds.size), s, RG.highlights, RG.clockTall, RG.clockWide, sNow];
+    NSString *is = [NSString stringWithFormat:@"%@|%@|%@|%.2f|%.2f|%.2f|%.2f|%.3f|%.3f", l.text, l.font, NSStringFromCGSize(l.bounds.size), s, RG.highlights, RG.clockTall, RG.clockWide, RG.clockBold, sNow];
     if (![is isEqualToString:self.drawn]) {
         self.drawn = is;
         CGPathRef path = NULL; CGSize tall = CGSizeZero;
@@ -507,6 +509,7 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
     UIView *list = sList.viewIfLoaded;
     if (list.window) Look(list.layer, [list convertPoint:CGPointZero toView:sheet].y, 1, 0, high, &top);
     double w = Taller();
+    if (sEditing) top = 1e6;   // nothing pushes the clock while it is being changed
     RGClock *g = objc_getAssociatedObject(t, &kClock);
     if (g && !g.hidden && !CGRectIsNull(g.ink) && top < 1e5) {
         CGFloat one = g.ink.size.height / sNow;
@@ -578,7 +581,8 @@ static void Beat(void) {
     if (sHeart || sLink) return;
     sHeart = [NSTimer timerWithTimeInterval:.12 repeats:YES block:^(NSTimer *t) {
         UIView *time = nil, *screen = nil; double want = sNow; BOOL there = NO;
-        @try { there = RG.lockClock && RG.enabled && RG.clockTall > .02 && Wanted(&time, &screen, &want) && !Dim(screen); } @catch (NSException *e) {}
+        @try { there = RG.lockClock && RG.enabled && (RG.clockTall > .02 || sEditing) && Wanted(&time, &screen, &want) && !Dim(screen); } @catch (NSException *e) {}
+        if (!there && sEditing) EndEdit();   // the light went out, or the phone was unlocked
         if (!there) { [t invalidate]; sHeart = nil; }
         else if (fabs(want - sNow) > .002 || fabs(sPush - screen.layer.sublayerTransform.m42) > .5) { sBeats++; Follow(); }
     }];
@@ -608,6 +612,195 @@ static BOOL Insets(void) {
     });
     method_setImplementation(m, now);
     return YES;
+}
+
+// MARK: changing the clock on the Lock Screen itself
+
+// Hold the clock: a frame with a handle at its corner, as on iOS 27. The handle makes it taller, three sliders set
+// width, thickness and glass. A tap anywhere else ends it and saves.
+static NSString *sEditNote = @"-";
+
+static void SaveClock(void) {
+    CFStringRef dom = (__bridge CFStringRef)kRGDomain;
+    NSDictionary *d = @{ @"clockTall": @(lroundf(RG.clockTall * 100)), @"clockWide": @(lroundf(RG.clockWide * 100)), @"clockGlass": @(lroundf(RG.clockGlass * 100)), @"clockBold": @(lroundf(RG.clockBold * 100)) };
+    for (NSString *k in d) CFPreferencesSetValue((__bridge CFStringRef)k, (__bridge CFNumberRef)d[k], dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR(kRGChanged), NULL, NULL, YES);
+}
+
+@interface RGClockEdit : UIView
+@property (nonatomic, weak) UIView *time;
+- (void)place;
+@end
+
+static RGClockEdit *sEdit;
+
+@implementation RGClockEdit { CAShapeLayer *_frame, *_handle, *_shade; UIView *_grip, *_panel; RGGlassView *_glass; NSArray<UISlider *> *_sliders; NSArray<UILabel *> *_labels; double _from; }
+
+static UIImage *Thumb(void) {
+    static UIImage *t; if (t) return t;
+    CGSize z = CGSizeMake(36, 26);
+    return t = Draw(z, ^(CGContextRef c, CGRect r) {
+        CGContextSetShadowWithColor(c, CGSizeMake(0, 1), 4, [UIColor colorWithWhite:0 alpha:.25].CGColor);
+        [UIColor.whiteColor setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(3, 3, 30, 20) cornerRadius:10] fill];
+    });
+}
+
+- (instancetype)initWithFrame:(CGRect)f {
+    if ((self = [super initWithFrame:f])) {
+        self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        _frame = [CAShapeLayer layer]; _frame.fillColor = nil; _frame.strokeColor = [UIColor colorWithWhite:1 alpha:.45].CGColor; _frame.lineWidth = 3;
+        [self.layer addSublayer:_frame];
+        _grip = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 72, 72)];
+        _handle = [CAShapeLayer layer]; _handle.fillColor = nil; _handle.strokeColor = UIColor.whiteColor.CGColor; _handle.lineWidth = 11; _handle.lineCap = kCALineCapRound;
+        _handle.shadowColor = UIColor.blackColor.CGColor; _handle.shadowOpacity = .35; _handle.shadowRadius = 4; _handle.shadowOffset = CGSizeZero;
+        _handle.path = [UIBezierPath bezierPathWithArcCenter:CGPointMake(16, 16) radius:22 startAngle:.16 endAngle:M_PI_2 - .16 clockwise:YES].CGPath;
+        [_grip.layer addSublayer:_handle];
+        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pulled:)];
+        [_grip addGestureRecognizer:pan];
+        [self addSubview:_grip];
+        _panel = [UIView new];
+        _glass = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+        [_panel addSubview:_glass];
+        NSMutableArray *sliders = [NSMutableArray new], *labels = [NSMutableArray new];
+        for (int i = 0; i < 3; i++) {
+            UISlider *k = [UISlider new];
+            k.minimumTrackTintColor = UIColor.whiteColor; k.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:.3];
+            [k setThumbImage:Thumb() forState:UIControlStateNormal]; [k setThumbImage:Thumb() forState:UIControlStateHighlighted];
+            k.value = i == 0 ? RG.clockWide : i == 1 ? RG.clockBold : RG.clockGlass;
+            NSString *name = i == 0 ? @"Width" : i == 1 ? @"Thickness" : @"Glass";
+            k.accessibilityLabel = name;
+            [k addTarget:self action:@selector(slid:) forControlEvents:UIControlEventValueChanged];
+            UILabel *l = [UILabel new]; l.text = name; l.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium]; l.textColor = UIColor.whiteColor;
+            [_panel addSubview:l]; [_panel addSubview:k]; [labels addObject:l]; [sliders addObject:k];
+        }
+        _sliders = sliders; _labels = labels;
+        [self addSubview:_panel];
+        [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)]];
+    }
+    return self;
+}
+
+- (void)place {
+    RGClock *g = objc_getAssociatedObject(self.time, &kClock);
+    CGSize z = self.bounds.size;
+    if (!g || z.width < 100) return;
+    CGRect ink = [g.superview convertRect:CGRectInset(g.frame, kRoom, kRoom) toView:self];
+    if (CGRectIsNull(g.ink)) {   // iOS's own digits: their box has a lot of air above and below
+        UILabel *l = Of(self.time, @"textLabel"); CGFloat cap = [l isKindOfClass:UILabel.class] ? l.font.capHeight : ink.size.height * .6;
+        ink = CGRectMake(ink.origin.x, CGRectGetMidY(ink) - cap / 2, ink.size.width, cap);
+    }
+    CGRect r = CGRectMake(14, CGRectGetMinY(ink) - 15, z.width - 28, ink.size.height + 30);
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    _frame.frame = self.bounds;
+    _frame.path = [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:22].CGPath;
+    _grip.frame = CGRectMake(CGRectGetMaxX(r) - 22 - 16, CGRectGetMaxY(r) - 22 - 16, 72, 72);
+    CGFloat h = 46 * 3 + 18, y = z.height - 128 - h;
+    _panel.frame = CGRectMake(16, y, z.width - 32, h);
+    _glass.frame = _panel.bounds;
+    _glass.layer.cornerRadius = 26;
+    for (int i = 0; i < 3; i++) {
+        _labels[i].frame = CGRectMake(20, 9 + 46 * i, 84, 46);
+        _sliders[i].frame = CGRectMake(106, 9 + 46 * i, _panel.bounds.size.width - 106 - 20, 46);
+    }
+    [CATransaction commit];
+}
+- (void)layoutSubviews { [super layoutSubviews]; [self place]; }
+
+- (void)show {
+    sNow = Taller();
+    if (self.time) Clock(self.time);
+    UIView *d = self.time; while (d && ![NSStringFromClass(d.class) isEqualToString:@"CSProminentDisplayView"]) d = d.superview;
+    if (d) { Widgets(d); sPush = 0; Hold(self.time, d); }
+    [self place];
+}
+- (void)slid:(UISlider *)k {
+    if (k == _sliders[0]) RG.clockWide = k.value; else if (k == _sliders[1]) RG.clockBold = k.value; else RG.clockGlass = k.value;
+    [self show];
+}
+- (void)pulled:(UIPanGestureRecognizer *)p {
+    if (p.state == UIGestureRecognizerStateBegan) _from = Taller();
+    if (p.state != UIGestureRecognizerStateBegan && p.state != UIGestureRecognizerStateChanged) return;
+    RGClock *g = objc_getAssociatedObject(self.time, &kClock);
+    double one = CGRectIsNull(g.ink) ? 78 : g.ink.size.height / MAX(sNow, 1);
+    double tall = (_from + [p translationInView:self].y / MAX(one, 30) - 1) / 2.93;
+    RG.clockTall = MIN(MAX(tall, 0), 1);
+    [self show];
+}
+- (void)tapped:(UITapGestureRecognizer *)t {
+    CGPoint p = [t locationInView:self];
+    if (CGRectContainsPoint(CGRectInset(_panel.frame, -8, -8), p) || CGRectContainsPoint(_grip.frame, p)) return;
+    EndEdit();
+}
+@end
+
+static void EndEdit(void) {
+    if (!sEditing) return;
+    sEditing = NO;
+    RGClockEdit *e = sEdit; sEdit = nil;
+    TRY(SaveClock());
+    UIView *list = sList.viewIfLoaded;
+    [UIView animateWithDuration:.25 animations:^{ e.alpha = 0; list.alpha = 1; } completion:^(BOOL done) { [e removeFromSuperview]; list.alpha = 1; }];
+    Follow();
+}
+
+@interface RGClockHold : NSObject <UIGestureRecognizerDelegate>
+@end
+@implementation RGClockHold
+// Only on the digits, and only where no notification lies over them.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {
+    if (sEditing || !RG.enabled || !RG.lockClock) return NO;
+    BOOL yes = NO;
+    @try {
+        UIView *time = nil, *screen = nil, *sheet = g.view; double want = 1;
+        if (!Wanted(&time, &screen, &want) || Dim(screen) || Sheet(time) != sheet) return NO;
+        RGClock *c = objc_getAssociatedObject(time, &kClock);
+        if (!c || c.hidden || c.alpha < .9) return NO;
+        CGPoint p = [t locationInView:sheet];
+        CGRect r = CGRectInset([c.superview convertRect:c.frame toView:sheet], 6, 6);
+        CGFloat top = 1e6; UIView *list = sList.viewIfLoaded;
+        if (list.window) Look(list.layer, [list convertPoint:CGPointZero toView:sheet].y, 1, 0, sheet.bounds.size.height, &top);
+        yes = CGRectContainsPoint(r, p) && p.y < top - 4;
+    } @catch (NSException *e) {}
+    return yes;
+}
+// iOS's own holds (the wallpaper page) wait until it is clear that this isn't ours.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)o {
+    return [o isKindOfClass:UILongPressGestureRecognizer.class] || [NSStringFromClass(o.class) containsString:@"LongPress"];
+}
+- (void)held:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan || sEditing) return;
+    TRY({
+        UIView *time = nil, *screen = nil, *sheet = g.view; double want = 1;
+        if (!Wanted(&time, &screen, &want)) return;
+        sEditing = YES;
+        sEditNote = @"used";
+        if (!Own()) RG.clockWide = .7;   // from iOS's own digits: the width of iOS 27 to begin with
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+        RGClockEdit *e = [[RGClockEdit alloc] initWithFrame:sheet.bounds];
+        e.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        e.time = time; e.alpha = 0;
+        sEdit = e;
+        [sheet addSubview:e];
+        [e show];
+        UIView *list = sList.viewIfLoaded;
+        [UIView animateWithDuration:.25 animations:^{ e.alpha = 1; list.alpha = 0; }];
+        Beat();
+    });
+}
+@end
+
+static void Holdable(UIView *sheet) {
+    static char key; static RGClockHold *one;
+    if (!sheet || objc_getAssociatedObject(sheet, &key)) return;
+    if (!one) one = [RGClockHold new];
+    UILongPressGestureRecognizer *g = [[UILongPressGestureRecognizer alloc] initWithTarget:one action:@selector(held:)];
+    g.minimumPressDuration = .35;
+    g.delegate = one;
+    [sheet addGestureRecognizer:g];
+    objc_setAssociatedObject(sheet, &key, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    sEditNote = @"ready";
 }
 
 static BOOL After(NSString *name, NSString *method, void (^after)(id)) {   // see RGHomeGlass.x
@@ -655,7 +848,7 @@ void RGStartLockClock(void) {
     for (NSString *m in @[ @"_layoutListView", @"viewDidLoad" ]) if (After(list, m, ^(id c) { sList = c; Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
     for (NSString *m in @[ @"scrollViewDidScroll:", @"notificationStructuredListViewControllerDidUpdateVisibleContentExtent:" ]) if (AfterSet(list, m, ^(id c) { sList = c; if ([m hasPrefix:@"scroll"]) sScroll = CACurrentMediaTime(); Follow(); if (sLink) Step(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
     // Each layout of a list or of the whole sheet, and the Lock Screen coming back.
-    for (NSString *c in @[ @"NCNotificationListView", @"CSCoverSheetView" ]) if (After(c, @"layoutSubviews", ^(UIView *v) { Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", c];
+    for (NSString *c in @[ @"NCNotificationListView", @"CSCoverSheetView" ]) if (After(c, @"layoutSubviews", ^(UIView *v) { if ([c hasPrefix:@"CS"]) { Holdable(v); if (sEdit.superview == v && v.subviews.lastObject != sEdit) [v bringSubviewToFront:sEdit]; } Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", c];
     [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { if ([NSStringFromClass([n.object class]) isEqualToString:@"SBCoverSheetWindow"]) Follow(); }];
     if (Insets()) sHooks = [sHooks stringByAppendingString:@" insets"];
     // A new minute, font or colour doesn't always bring a layout with it.
@@ -672,4 +865,4 @@ static NSString *RGClockText(void) {   // its characters by number: digits only 
     return s;
 }
 
-NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"clock %d %.2f wide %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d hooks %@ times %d %@ error %@", RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHooks, (int)sTimes.count, sLast, sFailed]; }
+NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d edit %@ hooks %@ times %d %@ error %@", RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sEditNote, sHooks, (int)sTimes.count, sLast, sFailed]; }

@@ -65,6 +65,7 @@ static uint64_t PackApp(NSDictionary *p, NSString *bundleID) {
     s |= (uint64_t)Pct(p, @"clockGlass", 70) << 8;   // to bit 14
     s |= (uint64_t)Pct(p, @"clockTall", 0) << 15;   // to bit 21
     s |= (uint64_t)Pct(p, @"clockWide", Pct(p, @"clockTall", 0) > 2 ? 70 : 0) << 22;   // to bit 28; a taller clock is wider too until told otherwise
+    s |= (uint64_t)Pct(p, @"clockBold", 50) << 29;   // to bit 35
     if (B(p, @"clearWidgets", YES)) s |= 4;   // for the Home Screen; the state for all apps is full
     return s;
 }
@@ -159,4 +160,5 @@ void RGLoadSettings(void) {
     RG.clockGlass   = (a >> 8 & 0x7F) / 100.f;
     RG.clockTall    = (a >> 15 & 0x7F) / 100.f;
     RG.clockWide    = (a >> 22 & 0x7F) / 100.f;
+    RG.clockBold    = (a >> 29 & 0x7F) / 100.f;
 }

@@ -422,7 +422,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>The clock in glass. Left is clear, right is solid. The switch needs a respring, the slider doesn't. On the Always-On display it is dimmed, without the glass.</string>
+			<string>The clock in glass. Hold the clock on the Lock Screen to change it there: pull the corner for the height, three sliders for width, thickness and glass. Left is clear, right is solid. The switch needs a respring, the slider doesn't. On the Always-On display it is dimmed, without the glass.</string>
 			<key>label</key>
 			<string>Lock Screen Clock</string>
 		</dict>
@@ -499,6 +499,30 @@
 			<string>com.stefanncm.reglass.prefs</string>
 			<key>key</key>
 			<string>clockWide</string>
+			<key>max</key>
+			<integer>100</integer>
+			<key>min</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>In the middle the lines are as thick as in the font chosen in iOS, left thinner, right bolder. No respring needed.</string>
+			<key>label</key>
+			<string>Clock Thickness</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.stefanncm.reglass.changed</string>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>default</key>
+			<integer>50</integer>
+			<key>defaults</key>
+			<string>com.stefanncm.reglass.prefs</string>
+			<key>key</key>
+			<string>clockBold</string>
 			<key>max</key>
 			<integer>100</integer>
 			<key>min</key>
