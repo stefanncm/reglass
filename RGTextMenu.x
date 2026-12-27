@@ -204,12 +204,39 @@ static UIMenu *Insert(UIMenu *m, int depth) {   // after the last of Cut, Copy, 
     return m;
 }
 
-// Cut is only there when the text can be changed and some of it is selected: then Delete makes sense too.
+// Where the text can be changed and some of it is selected. Put in where an app would add its own words, before
+// iOS prepares the menu: put into a bar that was already prepared, iOS lost the bar's place and the app
+// crashed (0.2.27).
+static BOOL gNoDelete;
+static NSString *gDelete = @"not asked";   // for the diagnostics
 static UIMenu *WithDelete(UIMenu *m) {
-    if (!On() || ![m isKindOfClass:UIMenu.class]) return m;
+    if (!On() || gNoDelete || ![m isKindOfClass:UIMenu.class]) return m;
     __block UIMenu *n = m;
-    Safe(^{ if (Has(m, ^BOOL(UIMenuElement *e) { return Is(e, @selector(cut:)); }, 3) && !Has(m, ^BOOL(UIMenuElement *e) { return IsDelete(e); }, 3)) n = Insert(m, 3); });
+    Safe(^{
+        UIResponder *r = First();
+        BOOL cut = [r canPerformAction:@selector(cut:) withSender:nil], own = [r canPerformAction:@selector(delete:) withSender:nil];
+        BOOL there = Has(m, ^BOOL(UIMenuElement *e) { return Is(e, @selector(cut:)); }, 3);
+        if (cut && !own && there && [r conformsToProtocol:@protocol(UIKeyInput)] && !Has(m, ^BOOL(UIMenuElement *e) { return !ActionOf(e) && IsDelete(e); }, 3)) n = Insert(m, 3);
+        gDelete = [NSString stringWithFormat:@"%@ cut %d own %d in menu %d added %d", NSStringFromClass(r.class), cut, own, there, n != m];
+    });
     return n;
+}
+
+// Counts an app's crashes while the bar comes up. After two in a row the text menu stays iOS's own there, until
+// "Try paused apps again" is tapped or there is a new version.
+static NSString *MarkFile(void) {
+    return [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:[NSString stringWithFormat:@"com.stefanncm.reglass.text.%@.plist", NSBundle.mainBundle.bundleIdentifier]];
+}
+static int Marked(void) {
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:MarkFile()];
+    return [d[@"version"] isEqual:@RG_VERSION] && [d[@"retry"] isEqual:@(RG.retry)] && [d[@"count"] isKindOfClass:NSNumber.class] ? [d[@"count"] intValue] : 0;
+}
+static int gMarks, gCrashes;
+static void Unmark(void) { gCrashes = 0; [NSFileManager.defaultManager removeItemAtPath:MarkFile() error:nil]; }
+static void Mark(void) {
+    int me = ++gMarks;
+    [@{ @"count": @(gCrashes + 1), @"retry": @(RG.retry), @"version": @RG_VERSION } writeToFile:MarkFile() atomically:YES];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 3 / 2), dispatch_get_main_queue(), ^{ if (me == gMarks) Unmark(); });
 }
 
 // ----------------------------------------------------------- the big menu ---
@@ -283,6 +310,7 @@ static UIMenu *BigMenu(UIMenu *from, void (^choose)(UIMenuElement *)) {
     UIMenu *top = row.count ? Group(row) : nil;
     if (row.count > 1) Set(top, @"preferredElementSize", 1);   // medium: side by side, the word under the symbol
     if (top) [all addObject:top];
+    if (!del.count && Has(from, ^BOOL(UIMenuElement *e) { return Is(e, @selector(cut:)); }, 3)) [del addObject:DeleteAction()];
     [all addObjectsFromArray:del];
     for (NSArray *g in groups) if (g.count) [all addObject:Group(g)];
     return all.count ? [UIMenu menuWithTitle:@"" children:all] : nil;
@@ -409,24 +437,27 @@ static UIView *BarOf(UIView *button) {
 %end
 %end
 
-// The menu a bar is filled from, wherever it came from.
-static Ivar gMenuIvar;
-%group BarFill
-%hook _UIEditMenuListView
-- (void)_reloadMenuAnimated:(BOOL)animated {
-    id me = self;
-    UIMenu *m = object_getIvar(me, gMenuIvar), *n = WithDelete(m);
-    if (n && n != m) object_setIvarWithStrongDefault(me, gMenuIvar, n);
-    %orig;
+%group BarMenu
+%hook _UIEditMenuContentPresentation
+- (void)displayMenu:(UIMenu *)menu configuration:(id)configuration {
+    if (!On()) { %orig; return; }
+    Mark();
+    UIMenu *more = WithDelete(menu);
+    if (more == menu) { %orig; return; }
+    @try { %orig(more, configuration); }
+    @catch (NSException *e) {   // never again in this app, and the bar as iOS has it
+        gNoDelete = YES;
+        gError = e.reason;
+        @try { %orig(menu, configuration); } @catch (NSException *again) { gError = again.reason; }   // no bar this once, but no crash
+    }
 }
 %end
 %end
 
-%group BarMenu
+%group BarAnew
 %hook _UIEditMenuListView
-- (id)initWithDelegate:(id)delegate menu:(UIMenu *)menu titleView:(id)title preferredElementDisplayMode:(unsigned long long)mode { return %orig(delegate, WithDelete(menu), title, mode); }
 - (void)reloadWithMenu:(UIMenu *)menu titleView:(id)title animated:(BOOL)animated {
-    %orig(WithDelete(menu), title, animated);
+    %orig;
     Away((UIView *)self, NO);
 }
 %end
@@ -446,8 +477,9 @@ static void Tree(UIMenu *m, int depth, NSMutableString *out) {   // how it is bu
 
 static NSString *gHooks = @"";
 NSString *RGTextMenuNote(void) {
-    if (!gLast.window && !gShown && !gGaveUp) return nil;
+    if (!gLast.window && !gShown && !gGaveUp && !gError) return nil;
     NSMutableString *s = [NSMutableString stringWithFormat:@"big menu: shown %d chosen %d missed %d gave up %d open %d bar there %d hooks %@\n", gShown, gChosen, gMissed, gGaveUp, gOpen != nil, gLast.window != nil, gHooks];
+    [s appendFormat:@"delete: %@%@\n", gDelete, gNoDelete ? @", given up" : @""];
     if (gError) [s appendFormat:@"error %@\n", gError];
     UIButton *b = Get(gLast, @"rightButton");
     if ([b isKindOfClass:UIButton.class]) [s appendFormat:@"arrow: menu %d primary %d interaction %d\n", (int)b.menu.children.count, b.showsMenuAsPrimaryAction, b.contextMenuInteraction != nil];
@@ -464,11 +496,13 @@ static BOOL Args(Class c, NSString *sel, unsigned count) {
 // Called while the app is loading: nothing here may ask UIKit anything. iOS 16 and 17; iOS 15 has another bar.
 void RGStartTextMenu(void) {
     Class c = NSClassFromString(@"_UIEditMenuListView");
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { if (gMarks) { gMarks++; Unmark(); } }];
+    gCrashes = Marked();
+    if (gCrashes > 1) { gHooks = @"paused"; gError = @"crashed twice"; return; }
     if (!Args(c, @"layoutSubviews", 0) || !Args(c, @"_didTapRightDirectionalButton:", 1)) return;
     %init(Bar);
-    if (Args(c, @"initWithDelegate:menu:titleView:preferredElementDisplayMode:", 4) && Args(c, @"reloadWithMenu:titleView:animated:", 3)) { %init(BarMenu); gHooks = @"menu "; }
-    gMenuIvar = class_getInstanceVariable(c, "_displayedMenu");
-    if (gMenuIvar && Args(c, @"_reloadMenuAnimated:", 1)) { %init(BarFill); gHooks = [gHooks stringByAppendingString:@"fill "]; }
+    if (Args(c, @"reloadWithMenu:titleView:animated:", 3)) { %init(BarAnew); gHooks = @"anew "; }
+    if (Args(NSClassFromString(@"_UIEditMenuContentPresentation"), @"displayMenu:configuration:", 2)) { %init(BarMenu); gHooks = [gHooks stringByAppendingString:@"menu "]; }
     Class u = NSClassFromString(@"UIControl");
     if (Args(u, @"contextMenuInteraction:willDisplayMenuForConfiguration:animator:", 3) && Args(u, @"contextMenuInteraction:willEndForConfiguration:animator:", 3)) { %init(ArrowMenu); gHooks = [gHooks stringByAppendingString:@"arrow"]; }
     else gGaveUp = YES;   // then the arrow turns pages
