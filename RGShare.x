@@ -253,6 +253,14 @@ static UINavigationBar *BarIn(UIView *v, int depth) {
     return nil;
 }
 
+// By an empty mask: iOS puts the opacity of a bar's button back to 1 on its own (Look Up, 0.2.33).
+static void OutOfSight(UIView *v) {
+    if ([v.layer.mask.name isEqualToString:@"RGHide"]) return;
+    CALayer *m = [CALayer layer];
+    m.name = @"RGHide";
+    v.layer.mask = m;
+}
+
 static void CloseButton(UIView *drop) {
     UINavigationBar *bar = BarIn(drop, 8);
     if (!bar || bar.effectiveUserInterfaceLayoutDirection != UIUserInterfaceLayoutDirectionLeftToRight) return;
@@ -292,8 +300,8 @@ static void CloseButton(UIView *drop) {
         if (fabs(t.tx - want) > .25 && fabs(want) < 30) { CGAffineTransform n = t; n.tx = want; stack.transform = n; }
         if (box.superview != content) [content insertSubview:box belowSubview:stack];
         if (!CGRectEqualToRect(box.frame, f)) box.frame = f;
-        if (plate.layer.opacity > 0) plate.layer.opacity = 0;
-        if (cross.layer.opacity > 0) cross.layer.opacity = 0;
+        OutOfSight(plate);
+        OutOfSight(cross);
         [CATransaction commit];
     }];
 }
