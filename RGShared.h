@@ -63,6 +63,7 @@ BOOL RGIsKeyboardHelper(void);
 void RGStartKeyboard(void);
 void RGStartKeyboardHelper(void);
 void RGStartWebBar(void);
+void RGStartSafari(void);
 void RGKeyboardRelay(int retry); // in SpringBoard
 void RGAskKeyboard(void);        // for the diagnostics
 NSString *RGKeyboardNote(void);  // for the diagnostics

@@ -447,10 +447,11 @@ static void Hide(UIView *v, BOOL y) {   // out of sight, whatever iOS does with 
 // Its address field: a glass capsule floating 8 above the keyboard, without the grey.
 static NSHashTable *sFields;
 static const char kField;
+static BOOL sAlways;   // every address pill is glass, with or without a keyboard
 static void Field(UIView *f, BOOL on) {
     RGGlassView *g = objc_getAssociatedObject(f, &kField);
     if (!on) {
-        if (!g) return;
+        if (!g || sAlways) return;
         [g removeFromSuperview];
         objc_setAssociatedObject(f, &kField, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         for (UIView *k in f.subviews) Hide(k, NO);
@@ -458,31 +459,55 @@ static void Field(UIView *f, BOOL on) {
     }
     if (!g) { g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; objc_setAssociatedObject(f, &kField, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     [sFields addObject:f];
-    CGRect at = CGRectMake(0, (f.bounds.size.height - 48) / 2, f.bounds.size.width, 48);
+    UIView *back = [f respondsToSelector:NSSelectorFromString(@"backgroundView")] ? [(id)f valueForKey:@"backgroundView"] : nil;
+    CGRect b = back && back.superview == f && back.bounds.size.height > 1 ? (CGRect){ { back.center.x - back.bounds.size.width / 2, back.center.y - back.bounds.size.height / 2 }, back.bounds.size } : f.bounds;
+    // While a page is scrolled the pill shrinks to a line of small text without a background.
+    CGFloat small = [f respondsToSelector:NSSelectorFromString(@"minimizationPercent")] ? MIN(MAX([[(id)f valueForKey:@"minimizationPercent"] doubleValue], 0), 1) : 0;
+    CGFloat h = b.size.height > 40 ? 48 : b.size.height;
+    CGRect at = CGRectMake(b.origin.x, CGRectGetMidY(b) - h / 2, b.size.width, h);
     if (g.superview != f) [f insertSubview:g atIndex:0];
     if (!CGRectEqualToRect(g.frame, at)) g.frame = at;
+    if (fabs(g.alpha - (1 - small)) > .01) g.alpha = 1 - small;
     for (UIView *k in f.subviews) if ([k isKindOfClass:UIVisualEffectView.class]) Hide(k, YES);
+    // The blue line of a loading page follows the round ends.
+    UIView *in = [f respondsToSelector:NSSelectorFromString(@"contentContainer")] ? [(id)f valueForKey:@"contentContainer"] : nil;
+    CGFloat r = in.bounds.size.height / 2;
+    if (in.clipsToBounds && r > 8 && fabs(in.layer.cornerRadius - r) > .5) in.layer.cornerRadius = r;
 }
 
+%group SafariPill
+%hook SFCapsuleView
+- (void)layoutSubviews {
+    %orig;
+    UIView *f = (UIView *)self;
+    if (!RG.enabled || !RG.toolbars || f.bounds.size.width < 150) return;
+    @try { Field(f, YES); } @catch (NSException *e) { sError = [NSString stringWithFormat:@"pill %@", e.reason]; }
+}
+%end
+%end
+
+
 static void Safari(UIView *spot) {
-    static int again; static BOOL stop;
+    static int again; static BOOL stop, had;
     // Once found it stays, whatever its height does; only without a keyboard everything goes back.
     if (!spot || !sGrey.window || sGrey.hidden) {
         // Should it come and go while the keyboard is there, Safari keeps its own look from then on.
-        if (spot && sFields.count && ++again > 6) stop = YES;
+        if (spot && had && ++again > 6) stop = YES;
+        had = NO;
         if (!spot) again = 0;
         if (sGrey) Hide(sGrey, NO);
         for (UIView *f in sFields.allObjects) Field(f, NO);
-        [sFields removeAllObjects];
+        if (!sAlways) [sFields removeAllObjects];
         sGrey = nil;
         if (!spot || stop) return;
         CGFloat h = spot.bounds.size.height;
         for (UIWindow *w in spot.window.windowScene.windows) if (!w.hidden && ![sWindows containsObject:w] && (sGrey = GreyIn(w, h, 10))) break;
     }
     if (!sGrey) return;
+    had = YES;
     if (!sFields) sFields = [NSHashTable weakObjectsHashTable];
     BOOL any = NO;
-    for (UIView *f in sGrey.superview.subviews) if (Is2(f, @"SFCapsuleView") && Seen(f) && fabs(f.bounds.size.height - 46) < 8) { Field(f, YES); any = YES; }
+    for (UIView *f in sGrey.superview.subviews) if (Is2(f, @"SFCapsuleView") && Seen(f) && f.bounds.size.height > 38 && f.bounds.size.height < 54) { Field(f, YES); any = YES; }
     Hide(sGrey, any);
 }
 
@@ -656,6 +681,18 @@ void RGStartKeyboard(void) {
     CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000010, ^(CFRunLoopObserverRef x, CFRunLoopActivity a) { if (sPlanes.count && On()) TRY(Caps()); if (sWindows.count) TRY(Corners()); });
     CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
     CFRelease(o);
+}
+
+static void HookPill(void) {
+    if (sAlways || !Owns(@"SFCapsuleView", @"layoutSubviews", 0)) return;
+    sAlways = YES;
+    %init(SafariPill);
+}
+void RGStartSafari(void) {
+    HookPill();
+    if (sAlways) return;
+    for (NSNotificationName n in @[ UIApplicationDidFinishLaunchingNotification, UIApplicationDidBecomeActiveNotification ])
+        [NSNotificationCenter.defaultCenter addObserverForName:n object:nil queue:nil usingBlock:^(NSNotification *x) { HookPill(); }];
 }
 
 // ----------------------------------------------------- the bar on web pages ---
