@@ -66,6 +66,7 @@ static NSString *Text(void) {
         NSString *d = RGDescribeView(w);
         [s appendString:d.length > 90000 ? [d substringToIndex:90000] : d];
     }
+    [s appendFormat:@"\n%@\n", RGLockClockNote()];
     [s appendString:Widgets(windows)];
     if (RG.keyboard && RGKeyboardNote()) [s appendFormat:@"\n-- keyboard\n%@", RGKeyboardNote()];
     return s;
@@ -91,8 +92,9 @@ void RGStartHome(void) {
     int token;
     notify_register_dispatch(kRGHome, &token, dispatch_get_main_queue(), ^(int t) { Later(); });
     // The settings as they are now, also for what is described.
-    notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); if (sAllowed) RGRefreshHomeGlass(); });
+    notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); if (sAllowed) { RGRefreshHomeGlass(); RGRefreshLockClock(); } });
     if (sAllowed) RGStartHomeGlass();
+    if (sAllowed) RGStartLockClock();
     if (sAllowed && RG.iconMenu) RGStartMenus();
     if (sAllowed && RG.searchBars) RGStartHomePages();
     if (sAllowed && RG.keyboard) RGStartKeyboard();   // App Library search: SpringBoard draws that keyboard itself

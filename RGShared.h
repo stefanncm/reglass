@@ -8,9 +8,9 @@
 #define kRGState   "com.stefanncm.reglass.state"
 
 typedef struct {
-    BOOL  enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, diagnostics;
+    BOOL  enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, lockClock, diagnostics;
     float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
-    float noteGlass;    // notifications: 1 = as `glass` says, 0 = much clearer than that
+    float noteGlass, clockGlass;    // notifications: 1 = as `glass` says, 0 = much clearer than that
     float highlights;   // 0 - 1; 0.7 is what iOS 27 shows
     int   retry;        // goes up when "Try paused apps again" is tapped
     BOOL  appOn, shrink;
@@ -38,6 +38,9 @@ void RGGuardWorking(void);   // called just before Reglass changes something on 
 
 // RGHome.m
 void RGStartHome(void);      // in SpringBoard
+void RGStartLockClock(void); // in SpringBoard, RGLockClock.x
+void RGRefreshLockClock(void);
+NSString *RGLockClockNote(void);
 void RGStartHomePages(void); // in SpringBoard, in Tweak.x
 BOOL RGHomeAllows(void);
 extern BOOL RGInHome;        // this process is SpringBoard
