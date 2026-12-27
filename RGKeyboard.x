@@ -18,6 +18,7 @@
 - (id)controlKeyTraits;
 - (id)defaultKeyBackgroundColorName;
 - (void)hideKeyCap:(BOOL)y;
+- (UIView *)contentsKeyView;
 - (id)key;
 - (NSString *)displayString;
 - (id)geometry;
@@ -191,28 +192,42 @@ static NSString *ShiftOn(id key, id plane) {
     NSString *w = [key respondsToSelector:@selector(displayString)] ? [key displayString] : nil;
     if ([w isKindOfClass:NSString.class] && [w rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"#+=0123456789"]].location != NSNotFound) return nil;
     id i = [NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"];
-    if (Yes(i, @"isShiftLocked")) return @"capslock.fill";
     // The state of the key says it only when iOS turned shift on by itself, not after a tap. The
     // capital letters are a page of their own: with those showing, shift is on.
     BOOL letters = Yes(plane, @"isLetters") || Yes(plane, @"isAlphabeticPlane") || Named(plane, @"letters");
     BOOL on = Int(key, @"state") == 64 || (letters && (Yes(plane, @"isShiftKeyplane") || Named(plane, @"capital") || Yes(i, @"isShifted")));
-    return on ? @"shift.fill" : nil;
+    return !on ? nil : letters && Yes(i, @"isShiftLocked") ? @"capslock.fill" : @"shift.fill";   // never on the pages of numbers
 }
 
 
 static void Cap(UIView *v, BOOL hide) { sOurs = YES; @try { [(id)v hideKeyCap:hide]; } @finally { sOurs = NO; } }
 
+// Every key with a view of its own. A pressed key gets a second one, in a layer above the keyboard;
+// that of shift stays there while it is on.
+static void KeyViews(UIView *v, NSMutableArray<UIView *> *out, int depth) {
+    if (v.hidden) return;
+    if ([v respondsToSelector:@selector(hideKeyCap:)] && [v respondsToSelector:@selector(key)]) {
+        UIView *in = [v respondsToSelector:@selector(contentsKeyView)] ? [(id)v contentsKeyView] : nil;
+        if (!in || in == v || ![in isDescendantOfView:v]) { [out addObject:v]; return; }   // else it is only a box around the real one
+    }
+    if (depth > 0) for (UIView *k in v.subviews) KeyViews(k, out, depth - 1);
+}
+
 static void Caps(void) {
     sBlank = sArrows = sShifts = 0;
     BOOL plain = PlainReturn();
+    // The space bar is held to move the cursor: everything written on the keys fades away.
+    BOOL cursor = Yes([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"isTrackpadMode");
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     @try {
         for (UIView *plane in sPlanes.allObjects) {
             if (!plane.window || plane.hidden) continue;
             BOOL ours = Ours([(id)plane valueForKey:@"factory"]);
             id page = [(id)plane valueForKey:@"keyplane"];
-            for (UIView *v in plane.subviews) {
-                if (![v respondsToSelector:@selector(hideKeyCap:)] || ![v respondsToSelector:@selector(key)]) continue;
+            NSMutableArray<UIView *> *views = [NSMutableArray new];
+            KeyViews(plane, views, 2);
+            for (UIView *k in plane.superview.subviews) if (k != plane && ![sPlanes containsObject:k]) KeyViews(k, views, 4);
+            for (UIView *v in views) {
                 id key = [(id)v key];
                 BOOL space = ours && Named(key, @"space-key") && !Named(key, @"backspace"), ret = ours && plain && Named(key, @"return-key");
                 BOOL dark = ![[[(id)v valueForKey:@"renderConfig"] valueForKey:@"lightKeyboard"] boolValue];
@@ -233,13 +248,40 @@ static void Caps(void) {
                     CGPoint m = CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds) - 1);   // the key ends a little above its view
                     if (a.superlayer != v.layer) [v.layer addSublayer:a];
                     if (!CGPointEqualToPoint(a.position, m)) a.position = m;
-                    float o = [had intValue] == 2 ? 0 : Int(key, @"state") == 1 ? .4 : 1;
-                    if (a.opacity != o) a.opacity = o;
+                    float o = cursor || [had intValue] == 2 ? 0 : Int(key, @"state") == 1 ? .4 : 1;
+                    if (a.opacity != o) {
+                        if (cursor || a.opacity == 0) { CABasicAnimation *f = [CABasicAnimation animationWithKeyPath:@"opacity"]; f.fromValue = @(a.opacity); f.toValue = @(o); f.duration = .2; [a addAnimation:f forKey:@"fade"]; }
+                        a.opacity = o;
+                    }
                 } else if (a.superlayer) [a removeFromSuperlayer];
             }
         }
     } @finally { [CATransaction commit]; }
 }
+
+// A pressed key is drawn in one piece, with nothing to hide: there the word is left out while iOS draws it.
+static NSMutableSet *sWords;
+static int sLeft;
+static void Learn(id key, id contents) {
+    if (!(Named(key, @"space-key") && !Named(key, @"backspace")) && !(Named(key, @"return-key") && PlainReturn())) return;
+    for (id o in @[ key, contents ?: key ]) {
+        NSString *w = [o respondsToSelector:@selector(displayString)] ? [o displayString] : nil;
+        if ([w isKindOfClass:NSString.class] && w.length > 1) @synchronized (sWords) { [sWords addObject:w.lowercaseString]; }
+    }
+}
+%group Words
+%hook UIKBRenderFactory
+- (id)displayContentsForKey:(id)key { id c = %orig; TRY(if (Ours(self)) Learn(key, c)); return c; }
+%end
+%hook UIKBRenderer
+- (BOOL)_drawKeyString:(NSString *)w inRect:(CGRect)r withStyle:(id)style {
+    BOOL skip = NO;
+    if (On() && [w isKindOfClass:NSString.class]) @synchronized (sWords) { skip = [sWords containsObject:w.lowercaseString]; }
+    if (skip) { sLeft++; return YES; }
+    return %orig;
+}
+%end
+%end
 
 %group CapsGroup
 %hook UIKBKeyplaneView
@@ -434,7 +476,11 @@ static void Hook(void) {
     if (names && traits) {
         %init(Pictures); %init(Traits); sHooks = @"keys ";
         if (Owns(@"UIKBRenderFactory", @"traitsHashStringForKey:withGeometry:withSymbolStyle:controlOpacities:blurBlending:", 5)) { %init(Hash); sHooks = [sHooks stringByAppendingString:@"hash "]; }
-        if (Owns(@"UIKBKeyplaneView", @"layoutSubviews", 0) && Owns(@"UIKBKeyView", @"hideKeyCap:", 1)) { %init(CapsGroup); sHooks = [sHooks stringByAppendingString:@"caps "]; }
+        if (Owns(@"UIKBKeyplaneView", @"layoutSubviews", 0) && Owns(@"UIKBKeyView", @"hideKeyCap:", 1)) {
+            %init(CapsGroup); sHooks = [sHooks stringByAppendingString:@"caps "];
+            sWords = [NSMutableSet new];
+            if (Owns(@"UIKBRenderFactory", @"displayContentsForKey:", 1) && Owns(@"UIKBRenderer", @"_drawKeyString:inRect:withStyle:", 3)) { %init(Words); sHooks = [sHooks stringByAppendingString:@"words "]; }
+        }
         if (Owns(@"UIKBRenderFactoryiPhone", @"shiftedControlKeyTraits", 0) && Owns(@"UIKBRenderFactoryiPhone", @"shiftLockControlKeyTraits", 0)) { %init(Shift); sHooks = [sHooks stringByAppendingString:@"shift "]; }
     } else sHooks = [NSString stringWithFormat:@"no keys (%d %d) ", names, traits];
     if (Owns(@"UIKBInputBackdropView", @"layoutInputBackdropToFullWithRect:", 1)) { %init(Back); sHooks = [sHooks stringByAppendingString:@"back "]; }
@@ -531,13 +577,15 @@ static void Band(UIView *spot, NSMutableString *out, int *left) {
     for (UIWindow *w in AllWindows()) if (![sWindows containsObject:w]) BandIn(w, at, 0, out, left);
 }
 
+static NSArray *ViewsAround(UIView *plane) { NSMutableArray *a = [NSMutableArray new]; KeyViews(plane.superview ?: plane, a, 5); return a; }
+
 // What draws the keyboard and how: names of keys and colours, never what was typed.
 static NSString *Text(void) {
     NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s keyboard, in %@, hooks %@paused %d count %d error %@\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, sHooks, sPaused, (int)Counter(NO, 0), sError];
-    [s appendFormat:@"blank %d arrows %d shift %d planes %d return type %d\ntop: %@\n", sBlank, sArrows, sShifts, (int)sPlanes.count, Int([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"returnKeyType"), sTop];
-    for (UIView *p in sPlanes.allObjects) if (p.window) for (UIView *v in p.subviews) if ([v respondsToSelector:@selector(key)] && (objc_getAssociatedObject(v, &kCap) || Named([(id)v key], @"shift-key"))) {
+    [s appendFormat:@"left out %d blank %d arrows %d shift %d planes %d return type %d\ntop: %@\n", sLeft, sBlank, sArrows, sShifts, (int)sPlanes.count, Int([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"returnKeyType"), sTop];
+    for (UIView *p in sPlanes.allObjects) if (p.window) for (UIView *v in ViewsAround(p)) if ((objc_getAssociatedObject(v, &kCap) || Named([(id)v key], @"shift-key"))) {
         id page = [(id)p valueForKey:@"keyplane"];
-        [s appendFormat:@"key view %@ state %d cap %@ page %@ %d%d%d", [[(id)v key] name], Int([(id)v key], @"state"), objc_getAssociatedObject(v, &kCap), [page name], Yes(page, @"isLetters"), Yes(page, @"isAlphabeticPlane"), Yes(page, @"isShiftKeyplane")];
+        [s appendFormat:@"%@ in %@ %@ state %d cap %@ page %@ %d%d%d", v.class, v.superview.class, [[(id)v key] name], Int([(id)v key], @"state"), objc_getAssociatedObject(v, &kCap), [page name], Yes(page, @"isLetters"), Yes(page, @"isAlphabeticPlane"), Yes(page, @"isShiftKeyplane")];
         for (CALayer *l in v.layer.sublayers) [s appendFormat:@" [%@ {%.0f %.0f %.0f %.0f} o%.2f%@%@]", l.class, l.frame.origin.x, l.frame.origin.y, l.frame.size.width, l.frame.size.height, l.opacity, l.hidden ? @" hidden" : @"", l.contents ? @" drawn" : @""];
         [s appendString:@"\n"];
     }
