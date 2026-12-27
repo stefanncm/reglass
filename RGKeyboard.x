@@ -19,6 +19,7 @@
 - (id)defaultKeyBackgroundColorName;
 - (void)hideKeyCap:(BOOL)y;
 - (id)key;
+- (NSString *)displayString;
 - (id)geometry;
 - (id)symbolStyle;
 - (NSArray *)renderEffects;
@@ -153,34 +154,49 @@ static void Change(id factory, id key, id t) {
 %end
 %end
 
-// The words on the space bar and the return key. iOS can hide what is written on a key: it does so
+// The words on the space bar and the return key, and the black arrow of a shift key that is on. iOS can hide what is written on a key: it does so
 // while the space bar is held to move the cursor. That is used here, and the arrow is a layer on top.
 static NSHashTable *sPlanes;
 static const char kCap, kArrow;   // on a key's view: ours is hidden; the arrow
 static BOOL sOurs;
-static int sBlank, sArrows;
+static int sBlank, sArrows, sShifts;
 
-static CALayer *ArrowLayer(UIView *v, BOOL dark) {
+// wide: how wide iOS draws that symbol itself; 0: as big as the symbol is.
+static CALayer *ArrowLayer(UIView *v, NSString *symbol, CGFloat wide, BOOL dark) {
+    NSString *name = [symbol stringByAppendingString:dark ? @" d" : @" l"];
     CALayer *l = objc_getAssociatedObject(v, &kArrow);
-    if (l && [l.name isEqualToString:dark ? @"d" : @"l"]) return l;
+    if (l && [l.name isEqualToString:name]) return l;
     [l removeFromSuperlayer];
-    UIImage *i = [[UIImage systemImageNamed:@"return" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightRegular]] imageWithTintColor:dark ? UIColor.whiteColor : UIColor.blackColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-    if (!i) return nil;
-    UIGraphicsImageRenderer *p = [[UIGraphicsImageRenderer alloc] initWithSize:i.size];
-    UIImage *flat = [p imageWithActions:^(UIGraphicsImageRendererContext *c) { [i drawAtPoint:CGPointZero]; }];
+    UIImage *i = [[UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightRegular]] imageWithTintColor:dark ? UIColor.whiteColor : UIColor.blackColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+    if (!i || i.size.width < 1) return nil;
+    CGSize z = wide > 0 ? CGSizeMake(wide, i.size.height * wide / i.size.width) : i.size;
+    UIGraphicsImageRenderer *p = [[UIGraphicsImageRenderer alloc] initWithSize:z];
+    UIImage *flat = [p imageWithActions:^(UIGraphicsImageRendererContext *c) { [i drawInRect:(CGRect){ CGPointZero, z }]; }];
     l = [CALayer layer];
-    l.name = dark ? @"d" : @"l";
+    l.name = name;
     l.contents = (id)flat.CGImage; l.contentsScale = flat.scale;
-    l.bounds = (CGRect){ CGPointZero, i.size };
+    l.bounds = (CGRect){ CGPointZero, z };
     l.zPosition = 5;
     objc_setAssociatedObject(v, &kArrow, l, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return l;
 }
 
+// The shift key among letters, on or locked. Among numbers the same key says "#+=" or "123".
+static NSString *ShiftOn(id key) {
+    if (!Named(key, @"shift-key")) return nil;
+    NSString *w = [key respondsToSelector:@selector(displayString)] ? [key displayString] : nil;
+    if ([w isKindOfClass:NSString.class] && [w rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"#+=0123456789"]].location != NSNotFound) return nil;
+    id i = [NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"];
+    SEL lock = NSSelectorFromString(@"isShiftLocked");
+    if ([i respondsToSelector:lock] && ((BOOL (*)(id, SEL))[i methodForSelector:lock])(i, lock)) return @"capslock.fill";
+    return Int(key, @"state") == 64 ? @"shift.fill" : nil;
+}
+
+
 static void Cap(UIView *v, BOOL hide) { sOurs = YES; @try { [(id)v hideKeyCap:hide]; } @finally { sOurs = NO; } }
 
 static void Caps(void) {
-    sBlank = sArrows = 0;
+    sBlank = sArrows = sShifts = 0;
     BOOL plain = PlainReturn();
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     @try {
@@ -191,18 +207,21 @@ static void Caps(void) {
                 if (![v respondsToSelector:@selector(hideKeyCap:)] || ![v respondsToSelector:@selector(key)]) continue;
                 id key = [(id)v key];
                 BOOL space = ours && Named(key, @"space-key") && !Named(key, @"backspace"), ret = ours && plain && Named(key, @"return-key");
+                BOOL dark = ![[[(id)v valueForKey:@"renderConfig"] valueForKey:@"lightKeyboard"] boolValue];
+                NSString *shift = ours && dark ? ShiftOn(key) : nil;
                 NSNumber *had = objc_getAssociatedObject(v, &kCap);
-                if (space || ret) {
+                if (space || ret || shift) {
                     if (!had) objc_setAssociatedObject(v, &kCap, @1, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                     Cap(v, YES);
-                    if (space) sBlank++; else sArrows++;
+                    if (space) sBlank++; else if (ret) sArrows++; else sShifts++;
                 } else if (had) {   // the view went to another key, or the word is wanted again
                     objc_setAssociatedObject(v, &kCap, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                     Cap(v, NO);
                 }
                 CALayer *a = objc_getAssociatedObject(v, &kArrow);
-                if (ret) {
-                    a = ArrowLayer(v, ![[[(id)v valueForKey:@"renderConfig"] valueForKey:@"lightKeyboard"] boolValue]);
+                if (ret || shift) {
+                    a = shift ? ArrowLayer(v, shift, 21, YES) : ArrowLayer(v, @"return", 0, dark);
+                    if (!a) { objc_setAssociatedObject(v, &kCap, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); Cap(v, NO); continue; }
                     CGPoint m = CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds) - 1);   // the key ends a little above its view
                     if (a.superlayer != v.layer) [v.layer addSublayer:a];
                     if (!CGPointEqualToPoint(a.position, m)) a.position = m;
@@ -452,7 +471,7 @@ static void Band(UIView *spot, NSMutableString *out, int *left) {
 // What draws the keyboard and how: names of keys and colours, never what was typed.
 static NSString *Text(void) {
     NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s keyboard, in %@, hooks %@paused %d count %d error %@\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, sHooks, sPaused, (int)Counter(NO, 0), sError];
-    [s appendFormat:@"blank %d arrows %d planes %d return type %d\ntop: %@\n", sBlank, sArrows, (int)sPlanes.count, Int([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"returnKeyType"), sTop];
+    [s appendFormat:@"blank %d arrows %d shift %d planes %d return type %d\ntop: %@\n", sBlank, sArrows, sShifts, (int)sPlanes.count, Int([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"returnKeyType"), sTop];
     for (UIView *p in sPlanes.allObjects) if (p.window) for (UIView *v in p.subviews) if (objc_getAssociatedObject(v, &kCap)) {
         [s appendFormat:@"key view %@", [[(id)v key] name]];
         for (CALayer *l in v.layer.sublayers) [s appendFormat:@" [%@ {%.0f %.0f %.0f %.0f} o%.2f%@%@]", l.class, l.frame.origin.x, l.frame.origin.y, l.frame.size.width, l.frame.size.height, l.opacity, l.hidden ? @" hidden" : @"", l.contents ? @" drawn" : @""];
