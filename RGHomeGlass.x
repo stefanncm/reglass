@@ -99,13 +99,14 @@ static BOOL DarkUnder(UIView *pane) {
 }
 
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { return nil; }
+- (void)didMoveToWindow { [super didMoveToWindow]; if (self.window) [self colour]; }
 
 // White over the grey of a module, black over a dark notification and behind the modules.
 - (void)colour {
     float g = RG.glass, white, alpha;
     if (_part == RGPartModule) { white = 1; alpha = .46f + .12f * g; }
     else if (_part == RGPartBack) { white = 0; alpha = .45f; }
-    else if (DarkUnder(self))   { white = 0; alpha = .36f + .28f * g; }
+    else if (DarkUnder(self))   { white = 0; alpha = ([NSStringFromClass(self.window.class) containsString:@"Banner"] ? .30f : .50f) + .2f * g; }   // a banner is lighter than a card on the Lock Screen
     else                       { white = 1; alpha = .06f + .24f * g; }
     self.backgroundColor = [UIColor colorWithWhite:white alpha:alpha];
     [self setNeedsLayout];
@@ -130,7 +131,7 @@ static BOOL DarkUnder(UIView *pane) {
     if (_rim.hidden) return;
     CGFloat r = MIN(_r, MIN(b.size.width, b.size.height) / 2), q = r / b.size.height;
     // Bright at the top and bottom, almost nothing along the sides.
-    float s = MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? (DarkUnder(self) ? .42f : .8f) : 1);
+    float s = MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? (DarkUnder(self) ? .25f : .8f) : 1);
     id (^w)(float) = ^id(float a) { return (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(a * s, 1)].CGColor; };
     CAGradientLayer *g = (CAGradientLayer *)_rim.layer;
     [CATransaction begin];
@@ -189,6 +190,12 @@ static CGFloat RadiusOf(UIView *v) {
     return r;
 }
 
+// The cross next to "Notification Center": white, not grey.
+static void WhiteCross(UIView *control) {
+    for (UIView *v in control.subviews)
+        if ([v isKindOfClass:UIImageView.class]) { if (v.layer.filters.count) v.layer.filters = nil; if (![v.tintColor isEqual:UIColor.whiteColor]) v.tintColor = UIColor.whiteColor; }
+}
+
 static void Dress(UIView *m) {
     RGPane *pane = PaneOf(m);
     RGPart p = m.window ? PartOf(m) : RGPartNone;
@@ -213,6 +220,7 @@ static void Dress(UIView *m) {
     if (pane.hidden) pane.hidden = NO;
     if (!CGRectEqualToRect(pane.frame, m.bounds)) pane.frame = m.bounds;
     [pane round:MIN(RadiusOf(m), MIN(z.width, z.height) / 2)];
+    if (p == RGPartNote && DarkUnder(pane) && [NSStringFromClass(m.superview.class) isEqualToString:@"NCToggleControl"]) WhiteCross(m.superview);
 }
 
 // --------------------------------------------------- round modules (GlassKit 27) ---
