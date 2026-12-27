@@ -20,14 +20,22 @@ static int Views(UIView *v) { int n = 1; for (UIView *k in v.subviews) n += View
 static NSString *Text(void) {
     NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s Home Screen, iOS %@, screen %@ @%.0fx, dark %d, allowed %d\nglass %.2f notes %.2f highlights %.2f\n%@\n", RG_VERSION, UIDevice.currentDevice.systemVersion,
         NSStringFromCGSize(UIScreen.mainScreen.bounds.size), UIScreen.mainScreen.scale, UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, sAllowed, RG.glass, RG.noteGlass, RG.highlights, RGHomeGlassNote()];
-    for (UIWindow *w in AllWindows()) {
-        NSString *k = NSStringFromClass(w.class), *all = [k stringByAppendingString:NSStringFromClass(w.rootViewController.class) ?: @""];
-        [s appendFormat:@"\n-- window %@ level %.0f root %@ views %d alpha %.2f\n", k, w.windowLevel, w.rootViewController.class, Views(w), w.alpha];
-        BOOL wanted = NO;
-        for (NSString *n in @[ @"ControlCenter", @"CCUI", @"CoverSheet", @"Banner", @"Notif", @"BN" ]) if ([all containsString:n]) wanted = YES;
-        if (!wanted || w.hidden || w.alpha < .01) continue;
+    NSArray *windows = AllWindows();
+    NSArray *over = @[ @"ControlCenter", @"CCUI", @"CoverSheet", @"Banner", @"Notif", @"BN" ], *home = @[ @"HomeScreen", @"Library", @"Folder", @"ContextMenu", @"Switcher", @"Transient" ];
+    BOOL (^has)(UIWindow *, NSArray *) = ^BOOL(UIWindow *w, NSArray *names) {
+        NSString *all = [NSStringFromClass(w.class) stringByAppendingString:NSStringFromClass(w.rootViewController.class) ?: @""];
+        for (NSString *n in names) if ([all containsString:n]) return YES;
+        return NO;
+    };
+    BOOL (^shown)(UIWindow *) = ^BOOL(UIWindow *w) { return !w.hidden && w.alpha >= .01; };
+    // The Home Screen itself only when nothing lies over it.
+    BOOL covered = NO;
+    for (UIWindow *w in windows) if (shown(w) && has(w, over)) covered = YES;
+    for (UIWindow *w in windows) {
+        [s appendFormat:@"\n-- window %@ level %.0f root %@ views %d alpha %.2f\n", NSStringFromClass(w.class), w.windowLevel, w.rootViewController.class, Views(w), w.alpha];
+        if (!shown(w) || !has(w, covered ? over : home)) continue;
         NSString *d = RGDescribeView(w);
-        [s appendString:d.length > 60000 ? [d substringToIndex:60000] : d];
+        [s appendString:d.length > 90000 ? [d substringToIndex:90000] : d];
     }
     return s;
 }

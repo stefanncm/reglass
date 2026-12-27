@@ -396,7 +396,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Tap this, then open Control Center or your notifications within 8 seconds and wait for the vibration. Paste the text to the developer. It contains sizes and class names, no text from the screen.</string>
+			<string>Tap this, then within 8 seconds open what is to be described: the Home Screen, a folder, the App Library, Control Center or your notifications. Wait for the vibration. Paste the text to the developer. It contains sizes and class names, no text from the screen.</string>
 		</dict>
 		<dict>
 			<key>action</key>
