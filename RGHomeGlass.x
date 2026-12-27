@@ -48,7 +48,7 @@ static BOOL Owns(NSString *cls, NSString *sel, unsigned args) {
 
 // --------------------------------------------------------------- the pane ---
 
-typedef NS_ENUM(int, RGPart) { RGPartNone, RGPartModule, RGPartNote, RGPartBack, RGPartDock, RGPartPill, RGPartIcon, RGPartFolder, RGPartSearch, RGPartPod, RGPartWidget, RGPartName, RGPartPlate, RGPartCount };
+typedef NS_ENUM(int, RGPart) { RGPartNone, RGPartModule, RGPartNote, RGPartBack, RGPartDock, RGPartPill, RGPartIcon, RGPartFolder, RGPartSearch, RGPartPod, RGPartWidget, RGPartName, RGPartPlate, RGPartButton, RGPartCount };
 
 // Its shape is being animated.
 static BOOL Moving(CALayer *l) {
@@ -176,7 +176,7 @@ static BOOL HasDock(void) {
     return has && !UIAccessibilityIsReduceTransparencyEnabled();
 }
 // Notifications, and widgets whose background is iOS's: the Dock's material takes the place of theirs.
-static BOOL OnDock(RGPart p) { return p == RGPartNote || p == RGPartPlate; }
+static BOOL OnDock(RGPart p) { return p == RGPartNote || p == RGPartPlate || p == RGPartButton; }
 static double DockThin(RGPart p) { return p == RGPartNote ? NoteThin() : Glass(); }
 static double ThinOf(RGPart p) { return OnDock(p) ? (HasDock() ? 0 : DockThin(p)) : p == RGPartDock || p == RGPartPill || p == RGPartIcon || p == RGPartSearch ? Glass() : 1; }
 // None under a closed folder: iOS fades its background on its own while the folder opens. The clearer a
@@ -932,6 +932,59 @@ static void WhiteSearch(UITextField *f) {
     }
 }
 
+// ------------------------------------------------ flashlight and camera ---
+
+// The two buttons of the Lock Screen: the Dock's glass where iOS has a round grey one. While the flashlight
+// is on, iOS's bright button stays, or it wouldn't tell that it is on.
+static void Button(UIView *button) {
+    if (!button.window || button.subviews.count == 0) return;
+    UIVisualEffectView *back = nil;
+    for (UIView *box in button.subviews) {
+        if ([box isKindOfClass:UIVisualEffectView.class]) back = (UIVisualEffectView *)box;
+        for (UIView *k in box.subviews) if (!back && [k isKindOfClass:UIVisualEffectView.class]) back = (UIVisualEffectView *)k;
+    }
+    CGSize z = back.bounds.size;
+    if (!back || z.width < 30 || fabs(z.width - z.height) > 2) return;
+    BOOL lit = [button isKindOfClass:UIControl.class] && ((UIControl *)button).selected;
+    BOOL on = RG.enabled && RG.lockScreen && HasDock() && !lit;
+    RGPane *pane = on ? PaneOn(back, RGPartButton) : PaneOf(back);
+    if (!pane) return;
+    if (!on) {
+        pane.hidden = YES;
+        Blur(back, RGPartNone, 0); Dock(back, RGPartNone, 0, NO);
+        if ([back.layer.mask.name isEqualToString:@"RGHide"]) back.layer.mask = nil;
+        return;
+    }
+    pane.owner = back; pane.hidden = NO;
+    CGFloat r = z.height / 2;
+    Dock(back, RGPartButton, r, YES);   // its symbol is white in light mode too
+    Blur(back, RGPartButton, r);
+    UIView *home = objc_getAssociatedObject(back, &kDock);
+    if (!home) { pane.hidden = YES; Blur(back, RGPartNone, 0); return; }
+    if (pane.superview != home) [UIView performWithoutAnimation:^{ [home insertSubview:pane atIndex:0]; pane.alpha = 1; [pane colour]; }];
+    if (!CGRectEqualToRect(pane.frame, home.bounds)) pane.frame = home.bounds;
+    [pane round:r];
+    if (!back.layer.mask) { CALayer *m = [CALayer layer]; m.name = @"RGHide"; back.layer.mask = m; }
+}
+
+static NSString *sButtons = @"";
+static void HookButtons(void) {
+    NSString *name = @"CSQuickActionsButton";
+    if (!NSClassFromString(name)) dlopen("/System/Library/PrivateFrameworks/CoverSheet.framework/CoverSheet", RTLD_LAZY);
+    Class c = NSClassFromString(name), up = c ? class_getSuperclass(c) : Nil;
+    if (!c) return;
+    if (After(name, @"layoutSubviews", ^(UIView *v) { Button(v); })) sButtons = [sButtons stringByAppendingString:@"l"];
+    if (After(name, @"didMoveToWindow", ^(UIView *v) { Button(v); })) sButtons = [sButtons stringByAppendingString:@"w"];
+    SEL s = @selector(setSelected:);
+    Method m = class_getInstanceMethod(c, s);
+    if (!m) return;
+    BOOL own = m != class_getInstanceMethod(up, s);
+    void (*before)(id, SEL, BOOL) = (void *)(own ? method_getImplementation(m) : class_getMethodImplementation(up, s));
+    IMP now = imp_implementationWithBlock(^(UIView *v, BOOL y) { before(v, s, y); TRY(Button(v)); });
+    if (own) method_setImplementation(m, now); else class_addMethod(c, s, now, method_getTypeEncoding(m));
+    sButtons = [sButtons stringByAppendingString:@"s"];
+}
+
 static NSString *sLibrary = @"";
 static void HookLibrary(void) {
     NSString *pod = @"SBHLibraryCategoryPodBackgroundView", *stack = @"SBHWidgetStackViewController", *s = @"";
@@ -957,7 +1010,7 @@ static void HookMusicText(void) {
 }
 
 void RGStartHomeGlass(void) {
-    if (!RG.controlCenter && !RG.notifications && !RG.dock && !RG.folders && !RG.library && !RG.widgets) return;   // a respring brings them in
+    if (!RG.controlCenter && !RG.notifications && !RG.dock && !RG.folders && !RG.library && !RG.widgets && !RG.lockScreen) return;   // a respring brings them in
     sPanes = [NSHashTable weakObjectsHashTable];
     if (RG.controlCenter && !NSClassFromString(@"CCUIContentModuleContentContainerView"))
         dlopen("/System/Library/PrivateFrameworks/ControlCenterUI.framework/ControlCenterUI", RTLD_LAZY);
@@ -969,6 +1022,7 @@ void RGStartHomeGlass(void) {
     if (RG.dock && Owns(@"SBDockView", @"setBackgroundAlpha:", 1)) %init(DockAlpha);
     if (RG.folders) HookFolders();
     if (RG.library || RG.widgets) HookLibrary();
+    if (RG.lockScreen) HookButtons();
     if (!RG.controlCenter || !sTile) return;
     if (Owns(@"CCUIContentModuleContentContainerView", @"layoutSubviews", 0)) %init(Tile);
     if (class_getInstanceMethod(sTile, NSSelectorFromString(corner))) %init(TileCorner);
@@ -991,6 +1045,7 @@ void RGRefreshHomeGlass(void) {
         [p colour];
         if (p.part == RGPartWidget) p.hidden = !(RG.enabled && RG.widgets);
         else if (p.part == RGPartName) { if ([p.superview isKindOfClass:UITextField.class]) NameGlass((UITextField *)p.superview); }
+        else if (p.part == RGPartButton) { for (UIView *b = p.owner; b; b = b.superview) if ([NSStringFromClass(b.class) isEqualToString:@"CSQuickActionsButton"]) { Button(b); break; } }
         else if (p.part == RGPartPod) { for (UIView *v in p.superview.subviews) if (PaneOf(v) == p) { Pod(v); break; } }
         else if (p.owner) Dress(p.owner);
     });
@@ -999,6 +1054,6 @@ void RGRefreshHomeGlass(void) {
 NSString *RGHomeGlassNote(void) {
     int n[RGPartCount] = {0};
     for (RGPane *p in sPanes.allObjects) if (p.window) n[p.part]++;
-    return [NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d, library %d panes %d+%d widgets %d panes %d+%d hooks %@", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote],
-        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu, RG.library, n[RGPartSearch], n[RGPartPod], RG.widgets, n[RGPartWidget], n[RGPartPlate], sLibrary];
+    return [NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d, library %d panes %d+%d widgets %d panes %d+%d hooks %@, lock screen %d panes %d hooks %@", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote],
+        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu, RG.library, n[RGPartSearch], n[RGPartPod], RG.widgets, n[RGPartWidget], n[RGPartPlate], sLibrary, RG.lockScreen, n[RGPartButton], sButtons];
 }

@@ -50,6 +50,7 @@ static uint64_t PackGlobal(NSDictionary *p) {
     if (B(p, @"iconMenu", YES)) s |= 1ULL << 59;
     if (B(p, @"library", YES))  s |= 1ULL << 60;
     if (B(p, @"widgets", YES))  s |= 1ULL << 61;
+    if (B(p, @"lockScreen", YES)) s |= 1ULL << 62;
     s |= (uint64_t)Pct(p, @"noteGlass", 100) << 50;   // to bit 56
     id r = p[@"retry"];
     s |= (uint64_t)([r respondsToSelector:@selector(intValue)] ? [r intValue] & 0xFFFF : 0) << 24;
@@ -141,6 +142,7 @@ void RGLoadSettings(void) {
     RG.iconMenu = g >> 59 & 1;
     RG.library  = g >> 60 & 1;
     RG.widgets  = g >> 61 & 1;
+    RG.lockScreen = g >> 62 & 1;
     RG.noteGlass   = (g >> 50 & 0x7F) / 100.f;
     RG.highlights  = (g >> 16 & 0x7F) / 100.f;
     RG.retry       = (int)(g >> 24 & 0xFFFF);
