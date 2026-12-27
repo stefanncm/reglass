@@ -626,16 +626,23 @@ static void Recolour(UIView *button) {
 
 // The name of an open folder: bold, over the left edge of its icons and nearer to it (iOS 27: 34 points,
 // 25 in from the card, its line 36 above it).
+static NSString *sFolder = @"-", *sFolderHooks = @"";   // for the description
+
 static CGRect Flat(UIView *v) {   // its frame without a transform
     CGRect b = v.bounds; CGPoint a = v.layer.anchorPoint;
     return CGRectMake(v.center.x - b.size.width * a.x, v.center.y - b.size.height * a.y, b.size.width, b.size.height);
 }
 
 static void FolderName(UIView *folder) {
-    SEL s = NSSelectorFromString(@"titleTextField");
-    UITextField *f = [folder respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(folder, s) : nil;
-    UIView *card = IvarOf(folder, "_scrollClipView");
-    if (![f isKindOfClass:UITextField.class] || ![card isKindOfClass:UIView.class] || !f.superview || !card.superview) return;
+    // Found by what is there: the names inside the class are not the same in every iOS 17 (0.2.53).
+    UITextField *f = nil; UIView *card = nil;
+    for (UIView *k in folder.subviews) {
+        if ([k isKindOfClass:UITextField.class]) f = (UITextField *)k;
+        for (UIView *j in k.subviews) if ([NSStringFromClass(j.class) containsString:@"FolderBackgroundClipView"]) card = j;
+        if ([NSStringFromClass(k.class) containsString:@"FolderBackgroundClipView"]) card = k;
+    }
+    sFolder = !f ? @"no name" : !card ? @"no card" : @"found";
+    if (!f || !card) return;
     // Shrunk or moved by a transform while it opens: only its own layout counts.
     CGRect c = Flat(card);
     int up = 0;
@@ -644,6 +651,7 @@ static void FolderName(UIView *folder) {
         CGRect o = Flat(v), b = v.bounds;
         c = CGRectOffset(c, o.origin.x - b.origin.x, o.origin.y - b.origin.y);
     }
+    sFolder = [NSString stringWithFormat:@"card %@ name %@", NSStringFromCGRect(c), NSStringFromCGRect(f.frame)];
     if (c.size.width < 150 || c.origin.y < 100) return;   // sideways, or no room over it
     if (f.textAlignment != NSTextAlignmentLeft) f.textAlignment = NSTextAlignmentLeft;
     UIFont *bold = [UIFont systemFontOfSize:34 weight:UIFontWeightBold];
@@ -655,11 +663,39 @@ static void FolderName(UIView *folder) {
     f.frame = want;
 }
 
-%group FolderTitle
+static void Named(UIView *v) {
+    if (RG.enabled && RG.folders && [NSStringFromClass(v.class) isEqualToString:@"SBFloatyFolderView"]) TRY(FolderName(v));
+}
+
+// Whichever of these this iOS has. Each one works out the same place, so it doesn't matter if several run.
+%group FolderA
 %hook SBFloatyFolderView
-- (void)_layoutSubviews { %orig; if (RG.enabled && RG.folders) TRY(FolderName(self)); }
+- (void)_layoutSubviews { %orig; Named(self); }
 %end
 %end
+%group FolderB
+%hook SBFloatyFolderView
+- (void)layoutSubviews { %orig; Named(self); }
+%end
+%end
+%group FolderC
+%hook SBFolderView
+- (void)_layoutSubviews { %orig; Named((UIView *)self); }
+%end
+%end
+%group FolderD
+%hook SBFolderView
+- (void)layoutSubviews { %orig; Named((UIView *)self); }
+%end
+%end
+
+static void HookFolders(void) {
+    NSString *floaty = @"SBFloatyFolderView", *base = @"SBFolderView", *a = @"_layoutSubviews", *b = @"layoutSubviews";
+    if (Owns(floaty, a, 0)) { %init(FolderA); sFolderHooks = [sFolderHooks stringByAppendingString:@"A"]; }
+    if (Owns(floaty, b, 0)) { %init(FolderB); sFolderHooks = [sFolderHooks stringByAppendingString:@"B"]; }
+    if (Owns(base, a, 0))   { %init(FolderC); sFolderHooks = [sFolderHooks stringByAppendingString:@"C"]; }
+    if (Owns(base, b, 0))   { %init(FolderD); sFolderHooks = [sFolderHooks stringByAppendingString:@"D"]; }
+}
 
 %group MusicText
 %hook MRUNowPlayingLabelView
@@ -684,7 +720,7 @@ void RGStartHomeGlass(void) {
     %init(Materials);
     if (Owns(m, @"_reduceMotionStatusDidChange", 0)) %init(MotionSwitch);
     if (RG.dock && Owns(@"SBDockView", @"setBackgroundAlpha:", 1)) %init(DockAlpha);
-    if (RG.folders && Owns(@"SBFloatyFolderView", @"_layoutSubviews", 0)) %init(FolderTitle);
+    if (RG.folders) HookFolders();
     if (!RG.controlCenter || !sTile) return;
     if (Owns(@"CCUIContentModuleContentContainerView", @"layoutSubviews", 0)) %init(Tile);
     if (class_getInstanceMethod(sTile, NSSelectorFromString(corner))) %init(TileCorner);
@@ -709,6 +745,6 @@ void RGRefreshHomeGlass(void) {
 NSString *RGHomeGlassNote(void) {
     int n[RGPartCount] = {0};
     for (RGPane *p in sPanes.allObjects) if (p.window) n[p.part]++;
-    return [NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d, dock %d panes %d+%d, folders %d panes %d+%d, menu %d", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote],
-        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], RG.iconMenu];
+    return [NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote],
+        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu];
 }
