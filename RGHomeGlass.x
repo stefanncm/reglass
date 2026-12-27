@@ -276,9 +276,33 @@ static void Elastic(UIView *v, CGSize whole, int depth) {
         CGSize z = s.bounds.size;
         if (z.width > .8 * whole.width && z.height > .8 * whole.height) {
             CGFloat r = MIN(z.width, z.height) / 2, now = s.layer.cornerRadius;
-            if (now > 0 && (now > r + .01 || Differs(s, r))) Round(s, r);
+            if (s.clipsToBounds && ![s isKindOfClass:NSClassFromString(@"MTMaterialView")] && now > 0) {
+                // Exactly half was sometimes a hair too much once iOS had rounded the size (0.2.45).
+                CGFloat px = 1 / UIScreen.mainScreen.scale;
+                r = floor(r / px) * px - px;
+                if (fabs(now - r) > .01) { Round(s, r); if (fabs(s.layer.cornerRadius - r) > .01) s.layer.cornerRadius = r; }
+            } else if (now > 0 && (now > r + .01 || Differs(s, r))) Round(s, r);
         }
         if (depth > 0) Elastic(s, whole, depth - 1);
+    }
+}
+
+static id IvarOf(id o, const char *name) { Ivar i = class_getInstanceVariable([o class], name); return i ? object_getIvar(o, i) : nil; }
+
+// The flashlight's steps: plain white instead of white that is worked out from what is behind it, which iOS
+// gives up on whenever it has to draw the slider apart. The lowest one stays grey: it means "off".
+static void Steps(UIView *slider) {
+    NSArray *steps = IvarOf(slider, "_stepBackgroundViews");
+    if (![steps isKindOfClass:NSArray.class] || steps.count < 2) return;
+    UIView *low = nil;
+    for (UIView *v in steps) if (![v isKindOfClass:UIView.class]) return; else if (!low || v.frame.origin.y > low.frame.origin.y) low = v;
+    SEL q = NSSelectorFromString(@"firstStepIsOff"), d = NSSelectorFromString(@"firstStepIsDisabled");
+    BOOL off = Flag(slider, NSStringFromSelector(q)) || Flag(slider, NSStringFromSelector(d));
+    for (UIView *v in steps) {
+        if (v.layer.filters.count) v.layer.filters = nil;
+        if (v.layer.compositingFilter) v.layer.compositingFilter = nil;
+        UIColor *c = [UIColor colorWithWhite:1 alpha:v == low && off ? .24 : 1];
+        if (![v.backgroundColor isEqual:c]) v.backgroundColor = c;
     }
 }
 
@@ -289,6 +313,7 @@ static void RoundSliders(UIView *v, int depth) {
         if (r <= 0) continue;
         if (Differs(s, r)) Round(s, r);
         Elastic(s, s.bounds.size, 8);
+        Steps(s);
         for (UIView *a = s.superview; a && a != v.superview && Same(a.bounds.size, s.bounds.size); a = a.superview) {
             if (a.layer.cornerRadius > 0 && Differs(a, r)) Round(a, r);
             RoundInside(a, a.bounds.size, r, 3);
@@ -320,12 +345,30 @@ static CGFloat SliderRadius(UIView *v) {   // for a slider or a layer in one, el
     return -1;
 }
 
+// "Not Playing": white, not pale.
+static void WhiteText(UIView *v, int depth) {
+    if (v.layer.filters.count) v.layer.filters = nil;
+    if (v.layer.compositingFilter) v.layer.compositingFilter = nil;
+    if (v.alpha > 0 && v.alpha < 1) v.alpha = 1;
+    if ([v isKindOfClass:UILabel.class]) { UILabel *l = (UILabel *)v; if (![l.textColor isEqual:UIColor.whiteColor]) l.textColor = UIColor.whiteColor; }
+    if (depth > 0) for (UIView *s in v.subviews) WhiteText(s, depth - 1);
+}
+static void Placeholder(UIView *labels) {
+    SEL s = NSSelectorFromString(@"placeholderMarqueeView");
+    UIView *v = CCOn() && [labels respondsToSelector:s] && TileOf(labels) ? ((id (*)(id, SEL))objc_msgSend)(labels, s) : nil;
+    if ([v isKindOfClass:UIView.class]) WhiteText(v, 5);
+}
+static void HookMusicText(void);
+
 // Music without a cover: a square that is hardly lighter than the glass.
 static void Cover(UIView *v, int depth) {
     for (UIView *s in v.subviews) {
         if ([NSStringFromClass(s.class) isEqualToString:@"MRUArtworkView"]) {
             UIView *back = s.subviews.firstObject;
             if (back.class == UIView.class && back.backgroundColor && back.alpha > .9) back.alpha = .15;
+        } else if ([NSStringFromClass(s.class) isEqualToString:@"MRUNowPlayingLabelView"]) {
+            HookMusicText();
+            Placeholder(s);
         } else if (depth > 0) Cover(s, depth - 1);
     }
 }
@@ -431,7 +474,7 @@ static void Recolour(UIView *button) {
 
 %group SliderSteps
 %hook CCUISteppedSliderView
-- (void)layoutElasticContentViews { %orig; if (CCOn() && TileOf(self)) TRY(Elastic(self, self.bounds.size, 8)); }
+- (void)layoutElasticContentViews { %orig; if (CCOn() && TileOf(self)) TRY({ Elastic(self, self.bounds.size, 8); Steps(self); }); }
 %end
 %end
 
@@ -469,6 +512,18 @@ static void Recolour(UIView *button) {
 - (void)layoutSubviews { %orig; TRY(Recolour(self)); }
 %end
 %end
+
+%group MusicText
+%hook MRUNowPlayingLabelView
+- (void)updateVisualStyling { %orig; TRY(Placeholder((UIView *)self)); }
+%end
+%end
+
+// Its framework comes with the module, after the start.
+static void HookMusicText(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ if (Owns(@"MRUNowPlayingLabelView", @"updateVisualStyling", 0)) %init(MusicText); });
+}
 
 void RGStartHomeGlass(void) {
     if (!RG.controlCenter && !RG.notifications) return;   // a respring brings them in
