@@ -24,6 +24,7 @@ and 16.5.1.
 - **Choice bars**: fully round inside pages; in Photos, Years / Months / Days / All Photos stand on glass.
 - **Menus** on glass, with the symbols on the left and no lines between the items.
 - **Copy / Paste menu** as one glass capsule, with Delete; the arrow opens the rest as a menu (iOS 16 and later).
+- **Keyboard**: rounder keys in one colour, an arrow on the return key, round upper corners. Looks only.
 - **Pop-ups** on one glass panel, with the text on the left and round buttons.
 - **White Text Instead of Blue**, off by default: blue text and buttons in white (black in light mode); links and tabs stay blue.
 

@@ -2624,7 +2624,9 @@ static void CopyDiagnostics(void) {
     if (RGMenuRowNote()) [out appendFormat:@"\n-- held row\n%@\n", RGMenuRowNote()];
     if (RGTextMenuNote()) [out appendFormat:@"\n-- text menu\n%@", RGTextMenuNote()];
     for (UIWindow *w in Windows()) for (UIViewController *c = w.rootViewController; c; c = c.presentedViewController) if (RGHelperOf(c, 4)) [out appendFormat:@"\n-- drawn by %@\n", RGHelperOf(c, 4)];
+    if (RGKeyboardNote()) [out appendFormat:@"\n-- keyboard\n%@", RGKeyboardNote()];
     UIPasteboard.generalPasteboard.string = out;
+    RGAskKeyboard();
     for (UIWindow *w in Windows()) for (UIViewController *c = w.rootViewController; c; c = c.presentedViewController)
         if ([c isKindOfClass:NSClassFromString(@"UIActivityViewController")] || RGHelperOf(c, 4)) { RGAskShareHelper(); return; }
 }
@@ -2679,6 +2681,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
             RGStartShareHelper();
             return;
         }
+        if (RGIsKeyboardHelper()) { RGLoadSettings(); RGStartKeyboardHelper(); return; }
         if (!WantedHere()) return;
         RGLoadSettings();
         if (!RG.enabled || !RG.appOn || !RGGuardAllows()) return;
@@ -2706,6 +2709,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.controls) { RGStartControls(); RGStartChoices(); }
         if (RG.menus) RGStartMenus();
         if (RG.textMenu) RGStartTextMenu();
+        if (RG.keyboard) RGStartKeyboard();
         if (RG.alerts) RGStartAlerts();
         if (RG.share || RG.sheets) RGStartShare();
         if (RG.whiteText) RGStartText();
