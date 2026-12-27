@@ -135,7 +135,9 @@ jobs:
             'Or install the deb by hand with Sileo or Filza:' \
             '- normal Dopamine (rootless): the file ending in _rootless_iphoneos-arm64.deb' \
             '- Dopamine RootHide: the file ending in _roothide_iphoneos-arm64e.deb' > notes.md
-          gh release create latest newdeb/*.deb --repo "${{ github.repository }}" --title "Reglass (latest build)" --notes-file notes.md --latest --target "${{ github.sha }}"
+          # The files after the release, not with it: otherwise it starts as a draft, whose links change once it is public.
+          gh release create latest --repo "${{ github.repository }}" --title "Reglass (latest build)" --notes-file notes.md --latest --target "${{ github.sha }}"
+          gh release upload latest newdeb/*.deb --repo "${{ github.repository }}"
 
       - name: Get the current Sileo source (gh-pages branch)
         run: |
