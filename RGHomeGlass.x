@@ -26,13 +26,11 @@
 @end
 
 #define TRY(x) @try { x; } @catch (NSException *e) {}
-// Notifications: the left half of their slider thins iOS's own material, down to what the clear glass in apps
-// shows (about 9 + .55 x background). From the middle on it is whole, as on iOS 27. The black over it is not
-// thinned along: measured on 0.2.47, which was too dark (45 instead of 66) for having it made up for.
-static double Thin(void) { return RG.noteGlass < .5f ? .30 + .70 * RG.noteGlass * 2 : 1; }
-static float Ramp(float clear, float middle, float tinted) {
-    return RG.noteGlass < .5f ? clear + (middle - clear) * RG.noteGlass * 2 : middle + (tinted - middle) * (RG.noteGlass * 2 - 1);
-}
+// Notifications: their slider goes on where Liquid Glass ends on its left. At its right end they look as
+// Liquid Glass says (at its left: like iOS 27); from there to the left iOS's own material gets thinner, down
+// to about 9 + .55 x background. The black over it is not thinned along (measured on 0.2.47).
+static double Thin(void) { return .30 + .70 * RG.noteGlass; }
+static float Clearer(float clear, float full) { return clear + (full - clear) * RG.noteGlass; }
 
 static BOOL CCOn(void)    { return RG.enabled && RG.controlCenter; }
 static BOOL NotesOn(void) { return RG.enabled && RG.notifications; }
@@ -111,14 +109,14 @@ static BOOL DarkUnder(UIView *pane) {
 
 // White over the grey of a module, black over a dark notification and behind the modules.
 - (void)colour {
-    float g = _part == RGPartNote ? RG.noteGlass : RG.glass, white, alpha;
+    float g = RG.glass, white, alpha;
     if (_part == RGPartModule) { white = 1; alpha = .46f + .12f * g; }
     else if (_part == RGPartBack) { white = 0; alpha = .45f; }
     else if (DarkUnder(self)) {   // a banner is lighter than a card on the Lock Screen
         BOOL banner = [NSStringFromClass(self.window.class) containsString:@"Banner"];
-        white = 0; alpha = banner ? Ramp(.10f, .34f, .50f) : Ramp(.10f, .55f, .70f);
+        white = 0; alpha = Clearer(.10f, (banner ? .30f : .50f) + .2f * g);
     }
-    else                       { white = 1; alpha = .06f + .24f * g; }
+    else                       { white = 1; alpha = Clearer(.04f, .06f + .24f * g); }
     self.backgroundColor = [UIColor colorWithWhite:white alpha:alpha];
     [self setNeedsLayout];
 }
@@ -142,7 +140,7 @@ static BOOL DarkUnder(UIView *pane) {
     if (_rim.hidden) return;
     CGFloat r = MIN(_r, MIN(b.size.width, b.size.height) / 2), q = r / b.size.height;
     // Bright at the top and bottom, almost nothing along the sides.
-    float s = (float)MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? (DarkUnder(self) ? Ramp(.55f, .25f, .25f) : .8f) : 1);
+    float s = (float)MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? (DarkUnder(self) ? Clearer(.55f, .25f) : .8f) : 1);
     id (^w)(float) = ^id(float a) { return (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(a * s, 1)].CGColor; };
     CAGradientLayer *g = (CAGradientLayer *)_rim.layer;
     [CATransaction begin];

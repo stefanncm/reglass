@@ -300,7 +300,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Left is the most see-through, the middle is like iOS 27, right is the darkest. No respring needed.</string>
+			<string>Makes notifications clearer than Liquid Glass can. Right: they follow the Liquid Glass slider. Further left: more and more see-through. No respring needed.</string>
 			<key>label</key>
 			<string>Notifications Glass</string>
 		</dict>
@@ -310,7 +310,7 @@
 			<key>cell</key>
 			<string>PSSliderCell</string>
 			<key>default</key>
-			<integer>50</integer>
+			<integer>100</integer>
 			<key>defaults</key>
 			<string>com.stefanncm.reglass.prefs</string>
 			<key>key</key>
