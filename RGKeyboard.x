@@ -335,6 +335,7 @@ static NSString *sTop;
 static __weak UIToolbar *sNotes;
 static __weak UIView *sSpot;
 static int sStrips;
+static CGFloat sRoom;
 static const char kGlass;
 
 static BOOL Is2(UIView *v, NSString *c) { Class k = NSClassFromString(c); return k && [v isKindOfClass:k]; }
@@ -390,7 +391,6 @@ static void Words(UIView *v, int depth) {
 
 // Safari draws its address bar, with a grey behind it, in its own window.
 static __weak UIView *sGrey;
-static const char kTint;
 static UIView *GreyIn(UIView *v, CGFloat h, int depth) {
     if (Is2(v, @"SFCapsuleCollectionView")) {
         for (UIView *k in v.subviews) if (Is2(k, @"UIKBVisualEffectView") && Seen(k) && fabs(k.bounds.size.height - h) < 1.5) return k;
@@ -399,29 +399,19 @@ static UIView *GreyIn(UIView *v, CGFloat h, int depth) {
     if (depth > 0) for (UIView *k in v.subviews) { UIView *g = GreyIn(k, h, depth - 1); if (g) return g; }
     return nil;
 }
-// The curve cut out of the layers in a blurred view, begun `above` points higher. The faint tint of
-// the view itself moves into its upper layer, or it would stay square.
-static void Cut(UIView *g, CGFloat above, BOOL on) {
-    if (!Is2(g, @"UIVisualEffectView")) return;
-    UIView *in = ((UIVisualEffectView *)g).contentView;
-    UIColor *tint = objc_getAssociatedObject(g, &kTint);
-    if (!on && !tint) return;
-    if (on && (!tint || (g.backgroundColor && CGColorGetAlpha(g.backgroundColor.CGColor) > 0))) {
-        objc_setAssociatedObject(g, &kTint, g.backgroundColor ?: UIColor.clearColor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        in.backgroundColor = g.backgroundColor; g.backgroundColor = UIColor.clearColor;
-    } else if (!on) {
-        g.backgroundColor = tint; in.backgroundColor = nil;
-        objc_setAssociatedObject(g, &kTint, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+// Only the background behind the keys grows upward, into the room the app left free; its lower edge
+// and the keys stay where they are. By a transform, which iOS's own layout doesn't undo.
+#define kStrip 17   // see Strip below
+static const char kGrown;
+static void Grow(UIView *v, CGFloat by) {
+    CGFloat h = v.bounds.size.height;
+    if (by <= 0 || h < 1) {
+        if (objc_getAssociatedObject(v, &kGrown)) { v.transform = CGAffineTransformIdentity; objc_setAssociatedObject(v, &kGrown, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        return;
     }
-    NSString *name = [NSString stringWithFormat:@"RGCurve %.1f %.1f %.1f", above, g.bounds.size.width, g.bounds.size.height];
-    for (UIView *k in g.subviews) {
-        if (!on) { if ([k.layer.mask.name hasPrefix:@"RGCurve"]) k.layer.mask = nil; continue; }
-        if ([k.layer.mask.name isEqualToString:name]) continue;
-        CAShapeLayer *m = [CAShapeLayer layer];
-        m.name = name;
-        m.path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, -above, g.bounds.size.width, g.bounds.size.height + above + 60) cornerRadius:27].CGPath;
-        k.layer.mask = m;
-    }
+    CGAffineTransform t = CGAffineTransformMake(1, 0, 0, (h + by) / h, 0, -by / 2);
+    if (!CGAffineTransformEqualToTransform(v.transform, t)) v.transform = t;
+    objc_setAssociatedObject(v, &kGrown, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 static void Hide(UIView *v, BOOL y) {   // out of sight, whatever iOS does with its alpha
     if (y && !v.layer.mask) { CALayer *m = [CALayer layer]; m.name = @"RGHide"; v.layer.mask = m; }
@@ -480,12 +470,15 @@ static void Corners(void) {
     if (!On() || !sWindows.count) return;
     NSMutableArray<UIView *> *all = [NSMutableArray new], *bars = [NSMutableArray new];
     UIView *spot = nil;
+    CGFloat room = 0, real = 0;   // what the app keeps free for the keyboard; the keys and the suggestions
     for (UIWindow *w in sWindows.allObjects) {
         if (w.hidden) continue;
         for (UIView *box in w.subviews) for (UIView *host in box.subviews) {
             if (!Is2(host, @"UIInputSetHostView") || !Seen(host)) continue;
             Backs(host, all, 3);
             for (UIView *v in host.subviews) {   // the bar of the app
+                if (Is2(v, @"_UIRemoteKeyboardPlaceholderView") && v.bounds.size.height > 150) room = v.bounds.size.height;
+                if (Is2(v, @"_UIKBCompatInputView")) real += v.bounds.size.height;
                 if (Is2(v, @"TUISystemInputAssistantView") && Seen(v)) Words(v, 8);
                 CGSize z = v.bounds.size;
                 if (!Seen(v) || z.height < 30 || z.height > 120 || z.width < host.bounds.size.width - 1 || [NSStringFromClass(v.class) containsString:@"Keyboard"] || [NSStringFromClass(v.class) hasPrefix:@"TUI"] || [all containsObject:v]) continue;
@@ -504,25 +497,23 @@ static void Corners(void) {
         NoBack(v, 3); [all removeObject:v];
         break;
     }
+    CGFloat grown = 0;
+    if (room > 0 && real > 150) {
+        for (UIView *v in all) if (Is2(v, @"UIKBInputBackdropView") && v.bounds.size.height < 120 && Is2(v.window, @"UIRemoteKeyboardWindow")) real += v.bounds.size.height;
+        grown = room - real;
+        sRoom = grown;
+        if (fabs(grown - kStrip) > 1.5) grown = 0;
+    }
+    for (UIView *v in all) if (Is2(v, @"UIKBInputBackdropView") && v.bounds.size.height > 120) Grow(v, grown);
     CGFloat top = CGFLOAT_MAX;
     for (UIView *v in all) top = MIN(top, [v convertRect:v.bounds toView:nil].origin.y);
     if (spot || sGrey) Safari(spot, top);
-    // The empty strip and the keys under it have a background each: one curve over both.
-    UIView *strip = nil, *keys = nil;
-    for (UIView *v in all) if (Is2(v, @"UIKBInputBackdropView")) {
-        CGRect r = [v convertRect:v.bounds toView:nil];
-        if (r.origin.y < top + 1 && r.size.height < 27) strip = v;
-        else if (r.size.height > 120) keys = v;
-    }
-    CGFloat high = strip.bounds.size.height;
-    if (!keys || fabs([keys convertRect:keys.bounds toView:nil].origin.y - top - high) > 1) strip = nil;
     sTop = @"";
     for (UIView *v in all) {
         CGRect r = [v convertRect:v.bounds toView:nil];
         // Straight under the keys' own corners a small curve, so it stays clear of the first key.
-        CGFloat want = strip || r.origin.y > top + 1 || r.size.width < r.size.height * .8 ? 0 : r.size.height > 120 ? 18 : 27;
+        CGFloat want = r.origin.y > top + 1 || r.size.width < r.size.height * .8 ? 0 : r.size.height > 120 && grown < 1 ? 18 : 27;
         Round(v, want);
-        if (Is2(v, @"UIKBInputBackdropView")) for (UIView *k in v.subviews) Cut(k, v == keys ? high : 0, strip && (v == strip || v == keys));
         if (RG.diagnostics) sTop = [sTop stringByAppendingFormat:@"%@ y%.0f h%.0f -> %.0f; ", v.class, r.origin.y, r.size.height, want];
     }
     for (UIView *v in sRounded.allObjects) if (![all containsObject:v]) Round(v, 0);
@@ -546,7 +537,6 @@ static void Corners(void) {
 // Without word suggestions iOS's keyboard starts 8 points above the first keys, too little for the big
 // curve; on iOS 27 it is 25. The place for the suggestions, then empty, stays 17 high: iOS counts it
 // as part of the keyboard, and apps make room for it.
-#define kStrip 17
 static BOOL RealKeyboard(id set) {
     UIView *in = [set valueForKey:@"inputView"];
     NSString *k = NSStringFromClass(in.class);
@@ -702,7 +692,7 @@ static NSArray *ViewsAround(UIView *plane) { NSMutableArray *a = [NSMutableArray
 // What draws the keyboard and how: names of keys and colours, never what was typed.
 static NSString *Text(void) {
     NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s keyboard, in %@, hooks %@paused %d count %d error %@\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, sHooks, sPaused, (int)Counter(NO, 0), sError];
-    [s appendFormat:@"left out %d blank %d arrows %d shift %d planes %d return type %d\ntop: %@ strips %d grey %@\n", sLeft, sBlank, sArrows, sShifts, (int)sPlanes.count, Int([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"returnKeyType"), sTop, sStrips, sGrey ? NSStringFromCGRect(sGrey.frame) : @"-"];
+    [s appendFormat:@"left out %d blank %d arrows %d shift %d planes %d return type %d\ntop: %@ strips %d room %.1f grey %@\n", sLeft, sBlank, sArrows, sShifts, (int)sPlanes.count, Int([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"returnKeyType"), sTop, sStrips, sRoom, sGrey ? NSStringFromCGRect(sGrey.frame) : @"-"];
     for (UIView *p in sPlanes.allObjects) if (p.window) for (UIView *v in ViewsAround(p)) if ((objc_getAssociatedObject(v, &kCap) || Named([(id)v key], @"shift-key"))) {
         id page = [(id)p valueForKey:@"keyplane"];
         [s appendFormat:@"%@ in %@ %@ state %d cap %@ page %@ %d%d%d", v.class, v.superview.class, [[(id)v key] name], Int([(id)v key], @"state"), objc_getAssociatedObject(v, &kCap), [page name], Yes(page, @"isLetters"), Yes(page, @"isAlphabeticPlane"), Yes(page, @"isShiftKeyplane")];
