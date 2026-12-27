@@ -298,7 +298,9 @@ static void Steps(UIView *slider) {
     for (UIView *v in steps) if (![v isKindOfClass:UIView.class]) return; else if (!low || v.frame.origin.y > low.frame.origin.y) low = v;
     SEL q = NSSelectorFromString(@"firstStepIsOff"), d = NSSelectorFromString(@"firstStepIsDisabled");
     BOOL off = Flag(slider, NSStringFromSelector(q)) || Flag(slider, NSStringFromSelector(d));
+    BOOL knows = [slider respondsToSelector:q] || [slider respondsToSelector:d];
     for (UIView *v in steps) {
+        if (v == low && !knows) continue;   // unsure what it means: as iOS draws it
         if (v.layer.filters.count) v.layer.filters = nil;
         if (v.layer.compositingFilter) v.layer.compositingFilter = nil;
         UIColor *c = [UIColor colorWithWhite:1 alpha:v == low && off ? .24 : 1];
