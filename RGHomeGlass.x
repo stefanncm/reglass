@@ -442,8 +442,9 @@ static void Recolour(UIView *button) {
     UIView *v = [button respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(button, s) : nil;
     CGFloat r, g, b, a;
     if (![v isKindOfClass:UIView.class] || ![[v.backgroundColor resolvedColorWithTraitCollection:v.traitCollection] getRed:&r green:&g blue:&b alpha:&a] || a < .9) return;
-    if (b > .95 && r < .3 && g > .4 && g < .7) v.backgroundColor = [UIColor colorWithRed:83 / 255. green:131 / 255. blue:239 / 255. alpha:1];
-    else if (r > .95 && b < .4 && g > .5 && g < .8) v.backgroundColor = [UIColor colorWithRed:221 / 255. green:112 / 255. blue:45 / 255. alpha:1];
+    // Also the darker ones iOS takes with Increase Contrast: blue 0 64 221, orange 201 52 0.
+    if (b > .8 && r < .3 && g > .2 && g < .7) v.backgroundColor = [UIColor colorWithRed:83 / 255. green:131 / 255. blue:239 / 255. alpha:1];
+    else if ((r > .95 && b < .4 && g > .5 && g < .8) || (r > .7 && r < .95 && b < .05 && g > .15 && g < .4)) v.backgroundColor = [UIColor colorWithRed:221 / 255. green:112 / 255. blue:45 / 255. alpha:1];
 }
 
 // ----------------------------------------------------------------- hooks ---
@@ -546,6 +547,11 @@ static void Recolour(UIView *button) {
 - (void)layoutSubviews { %orig; TRY(Recolour(self)); }
 %end
 %end
+%group ConnectState
+%hook CCUIRoundButton
+- (void)_updateForStateChange { %orig; TRY(Recolour(self)); }
+%end
+%end
 
 %group MusicText
 %hook MRUNowPlayingLabelView
@@ -582,6 +588,7 @@ void RGStartHomeGlass(void) {
     if (Owns(fill, anew, 1)) %init(FillCornerNew);
     if (Owns(@"CCUIButtonModuleView", @"layoutSubviews", 0) && Owns(@"CCUIButtonModuleView", @"setSelected:", 1)) %init(Button);
     if (Owns(@"CCUIRoundButton", @"layoutSubviews", 0)) %init(Connect);
+    if (Owns(@"CCUIRoundButton", @"_updateForStateChange", 0)) %init(ConnectState);
 }
 
 void RGRefreshHomeGlass(void) {
