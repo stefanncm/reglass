@@ -179,11 +179,20 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
         CGFloat round = r;
         if (_keepsEdge && _corner > 0) { panel = YES; round = _corner; }
         UIImage *img = b.size.width > 1 ? EdgeImage(panel ? 2 * round : tall ? b.size.width : b.size.height, dark) : nil;
+        // Only the middle of the picture may stretch. Never animated: on its way there the whole picture would
+        // be pulled over the glass (the oval in the share sheet, 0.2.22).
+        CGFloat pw = img.size.width * img.scale, ph = img.size.height * img.scale;
+        CGRect middle = CGRectMake(0, 0, 1, 1);
+        if (img) {
+            BOOL across = panel || !tall, down = panel || tall;
+            middle = CGRectMake(across ? (pw / 2 - .5) / pw : 0, down ? (ph / 2 - .5) / ph : 0, across ? 1 / pw : 1, down ? 1 / ph : 1);
+        }
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
         _edge.contents = (__bridge id)img.CGImage;
         _edge.contentsScale = img ? img.scale : 1;
-        _edge.contentsCenter = img ? CGRectMake((img.size.width * img.scale / 2 - .5) / (img.size.width * img.scale), 0, 1 / (img.size.width * img.scale), 1) : CGRectMake(0, 0, 1, 1);
-        if (img && panel) _edge.contentsCenter = CGRectMake((img.size.width * img.scale / 2 - .5) / (img.size.width * img.scale), (img.size.height * img.scale / 2 - .5) / (img.size.height * img.scale), 1 / (img.size.width * img.scale), 1 / (img.size.height * img.scale));
-        else if (img && tall) _edge.contentsCenter = CGRectMake(0, (img.size.height * img.scale / 2 - .5) / (img.size.height * img.scale), 1, 1 / (img.size.height * img.scale));
+        if (!CGRectEqualToRect(_edge.contentsCenter, middle)) _edge.contentsCenter = middle;
+        [CATransaction commit];
         self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:b cornerRadius:r].CGPath;
     }
     [CATransaction commit];
