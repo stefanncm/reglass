@@ -30,11 +30,12 @@
 @end
 
 #define TRY(x) @try { x; } @catch (NSException *e) {}
-// Notifications: their slider goes on where Liquid Glass ends on its left. At its right end they look as
-// Liquid Glass says (at its left: like iOS 27); from there to the left iOS's own material gets thinner, down
-// to about 9 + .55 x background. The black over it is not thinned along (measured on 0.2.47).
-static double Thin(void) { return .30 + .70 * RG.noteGlass; }
-static float Clearer(float clear, float full) { return clear + (full - clear) * RG.noteGlass; }
+// Notifications are the same glass as the Dock, whatever Liquid Glass says: the Dock's own material lies under
+// the card and iOS's goes (0.2.56 kept it, and it covered nearly all of Liquid Glass). Their own slider only
+// takes away from that: at its right end nothing, at its left a quarter of the black and half the material stay.
+static double Glass(void) { return .30 + .70 * RG.glass; }
+static double NoteThin(void) { return Glass() * (.5 + .5 * RG.noteGlass); }
+static float NoteShade(void) { return .25f + .75f * RG.noteGlass; }
 
 static BOOL CCOn(void)    { return RG.enabled && RG.controlCenter; }
 static BOOL NotesOn(void) { return RG.enabled && RG.notifications; }
@@ -117,17 +118,13 @@ static BOOL DarkUnder(UIView *pane) {
     if (_part == RGPartModule) { white = 1; alpha = .46f + .12f * g; }
     else if (_part == RGPartBack) { white = 0; alpha = .45f; }
     else if (_part == RGPartWidget) { white = 1; alpha = 0; }   // a widget keeps its own look: only the edge
-    else if (_part >= RGPartDock) {   // measured on the SE and the 15 Pro: Dock .5, folder .35. A closed folder is like the
+    else {   // measured on the SE and the 15 Pro: Dock .5, folder .35. A closed folder is like the
         // Dock; next to black, as on the SE among dark icons, was too dark among coloured ones (0.2.53)
         BOOL dark = DarkUnder(self);
         white = !dark;
         alpha = _part == RGPartIcon ? (dark ? .36f : .08f) + .25f * g : _part == RGPartFolder ? (dark ? .40f : .08f) + .25f * g : (dark ? .42f : .10f) + .25f * g;
+        if (_part == RGPartNote) alpha *= NoteShade();
     }
-    else if (DarkUnder(self)) {   // a banner is lighter than a card on the Lock Screen
-        BOOL banner = [NSStringFromClass(self.window.class) containsString:@"Banner"];
-        white = 0; alpha = MIN(Clearer(.10f, banner ? .30f : .50f) + .25f * g, .85f);
-    }
-    else                       { white = 1; alpha = Clearer(.04f, .06f) + .24f * g; }
     self.backgroundColor = [UIColor colorWithWhite:white alpha:alpha];
     [self setNeedsLayout];
 }
@@ -151,7 +148,7 @@ static BOOL DarkUnder(UIView *pane) {
     if (_rim.hidden) return;
     CGFloat r = MIN(_r, MIN(b.size.width, b.size.height) / 2), q = r / b.size.height;
     // Bright at the top and bottom, almost nothing along the sides.
-    float s = (float)MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? (DarkUnder(self) ? Clearer(.55f, .25f) : .8f) : _part == RGPartIcon ? .28f : _part >= RGPartDock ? .32f : 1);
+    float s = (float)MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? .32f + .18f * (1 - RG.noteGlass) : _part == RGPartIcon ? .28f : _part >= RGPartDock ? .32f : 1);
     id (^w)(float) = ^id(float a) { return (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(a * s, 1)].CGColor; };
     CAGradientLayer *g = (CAGradientLayer *)_rim.layer;
     [CATransaction begin];
@@ -164,13 +161,31 @@ static BOOL DarkUnder(UIView *pane) {
 
 // How much of iOS's own material stays, and the blur under a thinned one. On iOS 27 the Dock is hardly
 // blurred at all; an open folder keeps its material and only gets darker.
-static double ThinOf(RGPart p) { return p == RGPartNote ? Thin() : p == RGPartDock || p == RGPartPill || p == RGPartIcon || p == RGPartSearch ? .30 + .70 * RG.glass : 1; }
-// None under a closed folder: iOS fades its background on its own while the folder opens.
-static float BlurOf(RGPart p) { return p == RGPartNote ? 6 : p == RGPartIcon ? 0 : 3; }
+static UIView *DockMaterial(void) {
+    Class c = NSClassFromString(@"MTMaterialView"); SEL make = NSSelectorFromString(@"materialViewWithRecipe:"), name = NSSelectorFromString(@"recipeName");
+    if (![c respondsToSelector:make] || ![c instancesRespondToSelector:@selector(weighting)]) return nil;
+    UIView *v = ((id (*)(Class, SEL, long long))objc_msgSend)(c, make, 19);
+    NSString *n = [v respondsToSelector:name] ? ((id (*)(id, SEL))objc_msgSend)(v, name) : nil;
+    return [n isKindOfClass:NSString.class] && ![n containsString:@"dock"] ? nil : v;   // another number in another iOS
+}
+static BOOL HasDock(void) {
+    static int has = -1;
+    if (has < 0) has = DockMaterial() != nil;
+    return has && !UIAccessibilityIsReduceTransparencyEnabled();
+}
+static double ThinOf(RGPart p) { return p == RGPartNote ? (HasDock() ? 0 : NoteThin()) : p == RGPartDock || p == RGPartPill || p == RGPartIcon || p == RGPartSearch ? Glass() : 1; }
+// None under a closed folder: iOS fades its background on its own while the folder opens. The clearer a
+// notification, the more blur, or its text gets lost.
+static float BlurOf(RGPart p) { return p == RGPartNote ? 3 + roundf(5 * (1 - RG.noteGlass)) : p == RGPartIcon ? 0 : 3; }
 
 static NSHashTable *sPanes;
-static char kPane, kPart, kClip, kWeight, kBlur;
+static char kPane, kPart, kClip, kWeight, kBlur, kDock, kOurs;
 static BOOL sMine;   // Reglass itself sets the strength of a material
+
+// What lies under a material fades with it.
+static void Below(UIView *m, CGFloat a) {
+    for (int i = 0; i < 2; i++) { UIView *b = objc_getAssociatedObject(m, i ? &kDock : &kBlur); if (b && fabs(b.alpha - a) > .01) b.alpha = a; }
+}
 
 static RGPane *PaneOf(UIView *m) { return objc_getAssociatedObject(m, &kPane); }
 
@@ -192,6 +207,7 @@ static long long Recipe(id m) { SEL s = NSSelectorFromString(@"recipe"); return 
 static RGPart PartOf(UIView *m) {
     NSNumber *known = objc_getAssociatedObject(m, &kPart);
     if (known) return (RGPart)known.intValue;
+    if (objc_getAssociatedObject(m, &kOurs)) return RGPartNone;   // the Dock's material under a notification
     RGPart p = RGPartNone;
     long long recipe = Recipe(m);
     if (!Flag(m, @"isCaptureOnly")) {
@@ -254,15 +270,17 @@ static void Still(UIView *m, BOOL on) {
 // (0.2.50 over a photo). So there is a blur under it.
 static void Blur(UIView *m, RGPart p, CGFloat radius) {   // RGPartNone: away with it
     UIView *b = objc_getAssociatedObject(m, &kBlur);
-    if (p == RGPartNone || BlurOf(p) <= 0 || ThinOf(p) > .97 || !m.superview || UIAccessibilityIsReduceTransparencyEnabled()) { if (b) { [b removeFromSuperview]; objc_setAssociatedObject(m, &kBlur, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); } return; }
+    if (p == RGPartNone || BlurOf(p) <= 0 || (p == RGPartNote ? NoteThin() : ThinOf(p)) > .97 || !m.superview || UIAccessibilityIsReduceTransparencyEnabled()) { if (b) { [b removeFromSuperview]; objc_setAssociatedObject(m, &kBlur, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); } return; }
+    if (b && b.tag != (int)BlurOf(p)) { [b removeFromSuperview]; b = nil; }
     if (!b) {
         b = RGBlurView(BlurOf(p));
         if (!b) return;
+        b.tag = (int)BlurOf(p);
         b.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         Untouchable(b.layer);
         objc_setAssociatedObject(m, &kBlur, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (b.superview != m.superview) [UIView performWithoutAnimation:^{ b.frame = m.frame; [m.superview insertSubview:b belowSubview:m]; }];
+    if (b.superview != m.superview) [UIView performWithoutAnimation:^{ b.frame = m.frame; UIView *d = objc_getAssociatedObject(m, &kDock); [m.superview insertSubview:b belowSubview:d.superview == m.superview ? d : m]; }];
     if (!CGRectEqualToRect(b.frame, m.frame)) b.frame = m.frame;
     if (fabs(b.layer.cornerRadius - radius) > .1) b.layer.cornerRadius = radius;
     NSNumber *own = objc_getAssociatedObject(m, &kWeight);
@@ -272,6 +290,33 @@ static void Blur(UIView *m, RGPart p, CGFloat radius) {   // RGPartNone: away wi
 
 static void Round(UIView *v, CGFloat r);
 static BOOL Differs(UIView *v, CGFloat r);
+
+// The Dock's material under a notification.
+static void Dock(UIView *m, RGPart p, CGFloat radius, BOOL dark) {
+    UIView *d = objc_getAssociatedObject(m, &kDock);
+    if (p != RGPartNote || !HasDock() || !m.superview) { if (d) { [d removeFromSuperview]; objc_setAssociatedObject(m, &kDock, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); } return; }
+    if (!d) {
+        d = DockMaterial();
+        if (!d) return;
+        objc_setAssociatedObject(d, &kOurs, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        d.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        d.userInteractionEnabled = NO;
+        d.accessibilityElementsHidden = YES;
+        Untouchable(d.layer);
+        objc_setAssociatedObject(m, &kDock, d, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSNumber *own = objc_getAssociatedObject(m, &kWeight);
+    CGFloat a = (own ? own.doubleValue : 1) * m.alpha;
+    if (d.superview != m.superview) [UIView performWithoutAnimation:^{ d.frame = m.frame; d.alpha = a; [m.superview insertSubview:d belowSubview:m]; Round(d, radius); }];
+    UIUserInterfaceStyle style = dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    if (d.overrideUserInterfaceStyle != style) d.overrideUserInterfaceStyle = style;
+    if (!CGRectEqualToRect(d.frame, m.frame)) d.frame = m.frame;
+    if (Differs(d, radius)) Round(d, radius);
+    if (fabs(d.alpha - a) > .01) d.alpha = a;
+    if (fabs(((MTMaterialView *)d).weighting - NoteThin()) > .002) { sMine = YES; ((MTMaterialView *)d).weighting = NoteThin(); sMine = NO; }
+    Still(d, YES);
+}
+
 static BOOL InSearch(UIView *m) { return RG.enabled && RG.library && [NSStringFromClass(m.superview.class) isEqualToString:@"SBHSearchTextField"]; }
 static void Capsule(UIView *m) { CGFloat r = m.bounds.size.height / 2; if (Differs(m, r)) Round(m, r); }
 
@@ -286,7 +331,7 @@ static void Dress(UIView *m) {
               p == RGPartIcon || p == RGPartFolder ? RG.enabled && RG.folders && z.width >= 20 && z.height >= 20 :
               p == RGPartSearch ? RG.enabled && RG.library && z.width >= 60 && z.height >= 20 : NO;
     if (m.window) Weigh(m, on ? ThinOf(p) : 1);
-    if (!on) { if (pane && m.window) { pane.hidden = YES; Still(m, NO); Blur(m, RGPartNone, 0); } return; }
+    if (!on) { if (pane && m.window) { pane.hidden = YES; Still(m, NO); Blur(m, RGPartNone, 0); Dock(m, RGPartNone, 0, NO); } return; }
     if (!pane) {
         static BOOL counted[RGPartCount];
         if (!counted[p]) { counted[p] = YES; RGGuardHomePart(); }
@@ -308,6 +353,7 @@ static void Dress(UIView *m) {
     if (p == RGPartSearch) Capsule(m);
     CGFloat r = MIN(RadiusOf(m), MIN(z.width, z.height) / 2);
     [pane round:r];
+    Dock(m, p, r, DarkUnder(pane));
     Blur(m, p, r);
     if (p == RGPartNote && DarkUnder(pane) && [NSStringFromClass(m.superview.class) isEqualToString:@"NCToggleControl"]) WhiteCross(m.superview);
 }
@@ -529,8 +575,7 @@ static void Recolour(UIView *button) {
     if (p || objc_getAssociatedObject(self, &kWeight)) objc_setAssociatedObject(self, &kWeight, @(w), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     %orig(w * thin);
     if (p) p.alpha = w;
-    UIView *b = objc_getAssociatedObject(self, &kBlur);
-    if (b) b.alpha = w * self.alpha;
+    Below(self, w * self.alpha);
 }
 - (void)_setContinuousCornerRadius:(double)r {
     CGFloat c = SliderRadius(self);
@@ -538,7 +583,12 @@ static void Recolour(UIView *button) {
     else if (InSearch(self) && self.bounds.size.height > 20) r = self.bounds.size.height / 2;
     %orig(r);
     RGPane *p = PaneOf(self);
-    if (p && r > 0) [p round:MIN(r, MIN(self.bounds.size.width, self.bounds.size.height) / 2)];
+    if (p && r > 0) {
+        CGFloat q = MIN(r, MIN(self.bounds.size.width, self.bounds.size.height) / 2);
+        [p round:q];
+        UIView *d = objc_getAssociatedObject(self, &kDock);
+        if (d && Differs(d, q)) Round(d, q);
+    }
 }
 %end
 %end
@@ -631,7 +681,7 @@ static void Recolour(UIView *button) {
 %hook SBDockView
 - (void)setBackgroundAlpha:(double)a {
     %orig;
-    for (UIView *m in self.subviews) { UIView *b = objc_getAssociatedObject(m, &kBlur); if (b) b.alpha = m.alpha; }
+    for (UIView *m in self.subviews) if (objc_getAssociatedObject(m, &kBlur)) Below(m, m.alpha);
 }
 %end
 %end
