@@ -97,11 +97,12 @@ static BOOL Named(id key, NSString *what) {
     return [n isKindOfClass:NSString.class] && [[n lowercaseString] containsString:what];
 }
 
-// Only where the key says "return": "search", "send", "go" stay words.
-static BOOL PlainReturn(void) {
+// What iOS 27 draws there: an arrow for "return" and one for "go". "search", "send" and the others stay words.
+static NSString *ReturnArrow(void) {
     Class c = NSClassFromString(@"UIKeyboardImpl");
     id i = [c respondsToSelector:NSSelectorFromString(@"activeInstance")] ? [c valueForKey:@"activeInstance"] : nil;
-    return Int(i, @"returnKeyType") == 0;
+    int t = Int(i, @"returnKeyType");
+    return t == UIReturnKeyDefault ? @"return" : t == UIReturnKeyGo ? @"arrow.right" : nil;
 }
 
 static NSString *Mark(void) { return [NSString stringWithFormat:@"-RG%s", RG_VERSION]; }
@@ -215,7 +216,7 @@ static void KeyViews(UIView *v, NSMutableArray<UIView *> *out, int depth) {
 
 static void Caps(void) {
     sBlank = sArrows = sShifts = 0;
-    BOOL plain = PlainReturn();
+    NSString *arrow = ReturnArrow();
     // The space bar is held to move the cursor: everything written on the keys fades away.
     BOOL cursor = Yes([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"isTrackpadMode");
     [CATransaction begin]; [CATransaction setDisableActions:YES];
@@ -229,7 +230,7 @@ static void Caps(void) {
             for (UIView *k in plane.superview.subviews) if (k != plane && ![sPlanes containsObject:k]) KeyViews(k, views, 4);
             for (UIView *v in views) {
                 id key = [(id)v key];
-                BOOL space = ours && Named(key, @"space-key") && !Named(key, @"backspace"), ret = ours && plain && Named(key, @"return-key");
+                BOOL space = ours && Named(key, @"space-key") && !Named(key, @"backspace"), ret = ours && arrow && Named(key, @"return-key");
                 BOOL dark = ![[[(id)v valueForKey:@"renderConfig"] valueForKey:@"lightKeyboard"] boolValue];
                 NSString *shift = ours && dark ? ShiftOn(key, page) : nil;
                 NSNumber *had = objc_getAssociatedObject(v, &kCap);
@@ -243,7 +244,7 @@ static void Caps(void) {
                 }
                 CALayer *a = objc_getAssociatedObject(v, &kArrow);
                 if (ret || shift) {
-                    a = shift ? ArrowLayer(v, shift, 21, YES) : ArrowLayer(v, @"return", 0, dark);
+                    a = shift ? ArrowLayer(v, shift, 21, YES) : ArrowLayer(v, arrow, 0, dark || ([arrow isEqualToString:@"arrow.right"] && Int(key, @"state") != 1));
                     if (!a) { objc_setAssociatedObject(v, &kCap, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); Cap(v, NO); continue; }
                     CGPoint m = CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds) - 1);   // the key ends a little above its view
                     if (a.superlayer != v.layer) [v.layer addSublayer:a];
@@ -263,7 +264,7 @@ static void Caps(void) {
 static NSMutableSet *sWords;
 static int sLeft;
 static void Learn(id key, id contents) {
-    if (!(Named(key, @"space-key") && !Named(key, @"backspace")) && !(Named(key, @"return-key") && PlainReturn())) return;
+    if (!(Named(key, @"space-key") && !Named(key, @"backspace")) && !(Named(key, @"return-key") && ReturnArrow())) return;
     for (id o in @[ key, contents ?: key ]) {
         NSString *w = [o respondsToSelector:@selector(displayString)] ? [o displayString] : nil;
         if ([w isKindOfClass:NSString.class] && w.length > 1) @synchronized (sWords) { [sWords addObject:w.lowercaseString]; }
@@ -333,6 +334,7 @@ static NSHashTable *sWindows, *sRounded;
 static NSString *sTop;
 static __weak UIToolbar *sNotes;
 static __weak UIView *sSpot;
+static int sStrips;
 static const char kGlass;
 
 static BOOL Is2(UIView *v, NSString *c) { Class k = NSClassFromString(c); return k && [v isKindOfClass:k]; }
@@ -386,8 +388,7 @@ static void Words(UIView *v, int depth) {
     if (depth > 0) for (UIView *k in v.subviews) Words(k, depth - 1);
 }
 
-// Safari draws the grey behind its address bar in its own window. The two layers in it are rounded,
-// not the blurred view that holds them, and its faint tint moves into the upper one.
+// Safari draws its address bar, with a grey behind it, in its own window.
 static __weak UIView *sGrey;
 static const char kTint;
 static UIView *GreyIn(UIView *v, CGFloat h, int depth) {
@@ -398,28 +399,76 @@ static UIView *GreyIn(UIView *v, CGFloat h, int depth) {
     if (depth > 0) for (UIView *k in v.subviews) { UIView *g = GreyIn(k, h, depth - 1); if (g) return g; }
     return nil;
 }
-static void RoundGrey(UIView *g, BOOL on) {
+// The curve cut out of the layers in a blurred view, begun `above` points higher. The faint tint of
+// the view itself moves into its upper layer, or it would stay square.
+static void Cut(UIView *g, CGFloat above, BOOL on) {
     if (!Is2(g, @"UIVisualEffectView")) return;
     UIView *in = ((UIVisualEffectView *)g).contentView;
     UIColor *tint = objc_getAssociatedObject(g, &kTint);
-    if (on && g.backgroundColor && CGColorGetAlpha(g.backgroundColor.CGColor) > 0) {
-        objc_setAssociatedObject(g, &kTint, g.backgroundColor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!on && !tint) return;
+    if (on && (!tint || (g.backgroundColor && CGColorGetAlpha(g.backgroundColor.CGColor) > 0))) {
+        objc_setAssociatedObject(g, &kTint, g.backgroundColor ?: UIColor.clearColor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         in.backgroundColor = g.backgroundColor; g.backgroundColor = UIColor.clearColor;
-    } else if (!on && tint) {
+    } else if (!on) {
         g.backgroundColor = tint; in.backgroundColor = nil;
         objc_setAssociatedObject(g, &kTint, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    for (UIView *k in g.subviews) Round(k, on ? 27 : 0);
+    NSString *name = [NSString stringWithFormat:@"RGCurve %.1f %.1f %.1f", above, g.bounds.size.width, g.bounds.size.height];
+    for (UIView *k in g.subviews) {
+        if (!on) { if ([k.layer.mask.name hasPrefix:@"RGCurve"]) k.layer.mask = nil; continue; }
+        if ([k.layer.mask.name isEqualToString:name]) continue;
+        CAShapeLayer *m = [CAShapeLayer layer];
+        m.name = name;
+        m.path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, -above, g.bounds.size.width, g.bounds.size.height + above + 60) cornerRadius:27].CGPath;
+        k.layer.mask = m;
+    }
 }
-static void Safari(UIView *spot) {
+static void Hide(UIView *v, BOOL y) {   // out of sight, whatever iOS does with its alpha
+    if (y && !v.layer.mask) { CALayer *m = [CALayer layer]; m.name = @"RGHide"; v.layer.mask = m; }
+    else if (!y && [v.layer.mask.name isEqualToString:@"RGHide"]) v.layer.mask = nil;
+}
+
+// Its address field: a glass capsule floating 8 above the keyboard, without the grey.
+static NSHashTable *sFields;
+static const char kField;
+static void Field(UIView *f, CGFloat panel, BOOL on) {
+    RGGlassView *g = objc_getAssociatedObject(f, &kField);
+    if (!on) {
+        if (!g) return;
+        [g removeFromSuperview];
+        objc_setAssociatedObject(f, &kField, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        for (UIView *k in f.subviews) Hide(k, NO);
+        CGAffineTransform t = f.transform; if (t.ty < 0 && t.ty > -24) { t.ty = 0; f.transform = t; }
+        return;
+    }
+    if (!g) { g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; objc_setAssociatedObject(f, &kField, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    [sFields addObject:f];
+    CGRect at = CGRectMake(0, (f.bounds.size.height - 48) / 2, f.bounds.size.width, 48);
+    if (g.superview != f) [f insertSubview:g atIndex:0];
+    if (!CGRectEqualToRect(g.frame, at)) g.frame = at;
+    for (UIView *k in f.subviews) if ([k isKindOfClass:UIVisualEffectView.class]) Hide(k, YES);
+    // Safari puts the field where it wants; it is only moved by what is missing.
+    CGFloat low = CGRectGetMaxY([f convertRect:at toView:nil]), by = panel - 8 - low, was = f.transform.ty;
+    if (fabs(by) > .5 && was + by <= 0 && was + by > -24) {
+        CGAffineTransform t = f.transform; t.ty += by; f.transform = t;
+    }
+}
+
+static void Safari(UIView *spot, CGFloat panel) {
     CGFloat h = spot.bounds.size.height;
     if (!spot || !sGrey.window || sGrey.hidden || fabs(sGrey.bounds.size.height - h) > 1.5) {
-        if (sGrey) RoundGrey(sGrey, NO);
+        if (sGrey) Hide(sGrey, NO);
+        for (UIView *f in sFields.allObjects) Field(f, 0, NO);
+        [sFields removeAllObjects];
         sGrey = nil;
         if (!spot) return;
         for (UIWindow *w in spot.window.windowScene.windows) if (!w.hidden && ![sWindows containsObject:w] && (sGrey = GreyIn(w, h, 10))) break;
     }
-    if (sGrey) RoundGrey(sGrey, YES);
+    if (!sGrey) return;
+    if (!sFields) sFields = [NSHashTable weakObjectsHashTable];
+    BOOL any = NO;
+    for (UIView *f in sGrey.superview.subviews) if (Is2(f, @"SFCapsuleView") && Seen(f) && fabs(f.bounds.size.height - 46) < 8) { Field(f, panel, YES); any = YES; }
+    Hide(sGrey, any);
 }
 
 static void NoBack(UIView *v, int depth) {
@@ -441,8 +490,8 @@ static void Corners(void) {
                 CGSize z = v.bounds.size;
                 if (!Seen(v) || z.height < 30 || z.height > 120 || z.width < host.bounds.size.width - 1 || [NSStringFromClass(v.class) containsString:@"Keyboard"] || [NSStringFromClass(v.class) hasPrefix:@"TUI"] || [all containsObject:v]) continue;
                 if (Is2(v, @"ICNoteEditorInputAccessoryView")) { NotesBar(v); continue; }
-                // Safari only leaves room here and draws its address bar in its own window: nothing under it is round.
-                if ([NSStringFromClass(v.class) containsString:@"Spacer"]) { sSpot = spot = v; [all addObject:v]; continue; }
+                // Safari only leaves room here and draws its address bar in its own window.
+                if ([NSStringFromClass(v.class) containsString:@"Spacer"]) { sSpot = spot = v; continue; }
                 UIToolbar *b = BarOf(v, 3);
                 if (Is2(v, @"UIInputView") || (b && b.bounds.size.width > z.width - 1)) { [all addObject:v]; [bars addObject:v]; }
             }
@@ -455,15 +504,25 @@ static void Corners(void) {
         NoBack(v, 3); [all removeObject:v];
         break;
     }
-    if (spot || sGrey) Safari(spot);
     CGFloat top = CGFLOAT_MAX;
     for (UIView *v in all) top = MIN(top, [v convertRect:v.bounds toView:nil].origin.y);
+    if (spot || sGrey) Safari(spot, top);
+    // The empty strip and the keys under it have a background each: one curve over both.
+    UIView *strip = nil, *keys = nil;
+    for (UIView *v in all) if (Is2(v, @"UIKBInputBackdropView")) {
+        CGRect r = [v convertRect:v.bounds toView:nil];
+        if (r.origin.y < top + 1 && r.size.height < 27) strip = v;
+        else if (r.size.height > 120) keys = v;
+    }
+    CGFloat high = strip.bounds.size.height;
+    if (!keys || fabs([keys convertRect:keys.bounds toView:nil].origin.y - top - high) > 1) strip = nil;
     sTop = @"";
     for (UIView *v in all) {
         CGRect r = [v convertRect:v.bounds toView:nil];
         // Straight under the keys' own corners a small curve, so it stays clear of the first key.
-        CGFloat want = v == spot || r.origin.y > top + 1 || r.size.width < r.size.height * .8 ? 0 : r.size.height > 120 ? 18 : 27;
+        CGFloat want = strip || r.origin.y > top + 1 || r.size.width < r.size.height * .8 ? 0 : r.size.height > 120 ? 18 : 27;
         Round(v, want);
+        if (Is2(v, @"UIKBInputBackdropView")) for (UIView *k in v.subviews) Cut(k, v == keys ? high : 0, strip && (v == strip || v == keys));
         if (RG.diagnostics) sTop = [sTop stringByAppendingFormat:@"%@ y%.0f h%.0f -> %.0f; ", v.class, r.origin.y, r.size.height, want];
     }
     for (UIView *v in sRounded.allObjects) if (![all containsObject:v]) Round(v, 0);
@@ -480,6 +539,28 @@ static void Corners(void) {
     UIView *box = b.superview;   // with the button at the right, which isn't in the bar
     CGPoint q = [box convertPoint:p fromView:(UIView *)self];
     return CGRectContainsPoint(box.bounds, q) ? [box hitTest:q withEvent:e] : nil;
+}
+%end
+%end
+
+// Without word suggestions iOS's keyboard starts 8 points above the first keys, too little for the big
+// curve; on iOS 27 it is 25. The place for the suggestions, then empty, stays 17 high: iOS counts it
+// as part of the keyboard, and apps make room for it.
+#define kStrip 17
+static BOOL RealKeyboard(id set) {
+    UIView *in = [set valueForKey:@"inputView"];
+    NSString *k = NSStringFromClass(in.class);
+    return in && ![k containsString:@"Placeholder"] && ([k hasPrefix:@"UIKeyboard"] || [k isEqualToString:@"_UIKBCompatInputView"]) && [set valueForKey:@"inputAssistantView"] != nil;
+}
+%group Strip
+%hook UIInputViewSetPlacement
+- (double)inputAssistantViewHeightForInputViewSet:(id)set {
+    double h = %orig;
+    @try {
+        CGSize z = UIScreen.mainScreen.bounds.size;
+        if (On() && h >= 0 && h < 1 && z.height > z.width && [NSStringFromClass(((NSObject *)self).class) hasPrefix:@"UIInputViewSetPlacementOnScreen"] && RealKeyboard(set)) { sStrips++; return kStrip; }
+    } @catch (NSException *e) { Failed(e); }
+    return h;
 }
 %end
 %end
@@ -523,6 +604,7 @@ static void Hook(void) {
     } else sHooks = [NSString stringWithFormat:@"no keys (%d %d) ", names, traits];
     if (Owns(@"UIKBInputBackdropView", @"layoutInputBackdropToFullWithRect:", 1)) { %init(Back); sHooks = [sHooks stringByAppendingString:@"back "]; }
     if (Owns(@"UIInputSetHostView", @"hitTest:withEvent:", 2) && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobilenotes"]) %init(Reach);
+    if (Owns(@"UIInputViewSetPlacement", @"inputAssistantViewHeightForInputViewSet:", 1)) { %init(Strip); sHooks = [sHooks stringByAppendingString:@"strip "]; }
 }
 
 static NSArray<UIWindow *> *AllWindows(void) {
@@ -620,7 +702,7 @@ static NSArray *ViewsAround(UIView *plane) { NSMutableArray *a = [NSMutableArray
 // What draws the keyboard and how: names of keys and colours, never what was typed.
 static NSString *Text(void) {
     NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s keyboard, in %@, hooks %@paused %d count %d error %@\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, sHooks, sPaused, (int)Counter(NO, 0), sError];
-    [s appendFormat:@"left out %d blank %d arrows %d shift %d planes %d return type %d\ntop: %@ grey %@\n", sLeft, sBlank, sArrows, sShifts, (int)sPlanes.count, Int([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"returnKeyType"), sTop, sGrey ? NSStringFromCGRect(sGrey.frame) : @"-"];
+    [s appendFormat:@"left out %d blank %d arrows %d shift %d planes %d return type %d\ntop: %@ strips %d grey %@\n", sLeft, sBlank, sArrows, sShifts, (int)sPlanes.count, Int([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"returnKeyType"), sTop, sStrips, sGrey ? NSStringFromCGRect(sGrey.frame) : @"-"];
     for (UIView *p in sPlanes.allObjects) if (p.window) for (UIView *v in ViewsAround(p)) if ((objc_getAssociatedObject(v, &kCap) || Named([(id)v key], @"shift-key"))) {
         id page = [(id)p valueForKey:@"keyplane"];
         [s appendFormat:@"%@ in %@ %@ state %d cap %@ page %@ %d%d%d", v.class, v.superview.class, [[(id)v key] name], Int([(id)v key], @"state"), objc_getAssociatedObject(v, &kCap), [page name], Yes(page, @"isLetters"), Yes(page, @"isAlphabeticPlane"), Yes(page, @"isShiftKeyplane")];
