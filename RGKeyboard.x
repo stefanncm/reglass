@@ -321,8 +321,9 @@ static void Corners(void) {
     UIView *hit = %orig;
     UIToolbar *b = sNotes;
     if (hit || p.y >= 0 || !b || !On() || !Seen(b) || ![b isDescendantOfView:(UIView *)self]) return hit;
-    CGPoint q = [b convertPoint:p fromView:(UIView *)self];
-    return CGRectContainsPoint(b.bounds, q) ? [b hitTest:q withEvent:e] : nil;
+    UIView *box = b.superview;   // with the button at the right, which isn't in the bar
+    CGPoint q = [box convertPoint:p fromView:(UIView *)self];
+    return CGRectContainsPoint(box.bounds, q) ? [box hitTest:q withEvent:e] : nil;
 }
 %end
 %end
