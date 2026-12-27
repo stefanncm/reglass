@@ -182,14 +182,21 @@ static CALayer *ArrowLayer(UIView *v, NSString *symbol, CGFloat wide, BOOL dark)
 }
 
 // The shift key among letters, on or locked. Among numbers the same key says "#+=" or "123".
-static NSString *ShiftOn(id key) {
+static BOOL Yes(id o, NSString *sel) {
+    SEL s = NSSelectorFromString(sel);
+    return [o respondsToSelector:s] && ((BOOL (*)(id, SEL))[o methodForSelector:s])(o, s);
+}
+static NSString *ShiftOn(id key, id plane) {
     if (!Named(key, @"shift-key")) return nil;
     NSString *w = [key respondsToSelector:@selector(displayString)] ? [key displayString] : nil;
     if ([w isKindOfClass:NSString.class] && [w rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"#+=0123456789"]].location != NSNotFound) return nil;
     id i = [NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"];
-    SEL lock = NSSelectorFromString(@"isShiftLocked");
-    if ([i respondsToSelector:lock] && ((BOOL (*)(id, SEL))[i methodForSelector:lock])(i, lock)) return @"capslock.fill";
-    return Int(key, @"state") == 64 ? @"shift.fill" : nil;
+    if (Yes(i, @"isShiftLocked")) return @"capslock.fill";
+    // The state of the key says it only when iOS turned shift on by itself, not after a tap. The
+    // capital letters are a page of their own: with those showing, shift is on.
+    BOOL letters = Yes(plane, @"isLetters") || Yes(plane, @"isAlphabeticPlane") || Named(plane, @"letters");
+    BOOL on = Int(key, @"state") == 64 || (letters && (Yes(plane, @"isShiftKeyplane") || Named(plane, @"capital") || Yes(i, @"isShifted")));
+    return on ? @"shift.fill" : nil;
 }
 
 
@@ -203,12 +210,13 @@ static void Caps(void) {
         for (UIView *plane in sPlanes.allObjects) {
             if (!plane.window || plane.hidden) continue;
             BOOL ours = Ours([(id)plane valueForKey:@"factory"]);
+            id page = [(id)plane valueForKey:@"keyplane"];
             for (UIView *v in plane.subviews) {
                 if (![v respondsToSelector:@selector(hideKeyCap:)] || ![v respondsToSelector:@selector(key)]) continue;
                 id key = [(id)v key];
                 BOOL space = ours && Named(key, @"space-key") && !Named(key, @"backspace"), ret = ours && plain && Named(key, @"return-key");
                 BOOL dark = ![[[(id)v valueForKey:@"renderConfig"] valueForKey:@"lightKeyboard"] boolValue];
-                NSString *shift = ours && dark ? ShiftOn(key) : nil;
+                NSString *shift = ours && dark ? ShiftOn(key, page) : nil;
                 NSNumber *had = objc_getAssociatedObject(v, &kCap);
                 if (space || ret || shift) {
                     if (!had) objc_setAssociatedObject(v, &kCap, @1, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -336,9 +344,14 @@ static void Words(UIView *v, int depth) {
     if (depth > 0) for (UIView *k in v.subviews) Words(k, depth - 1);
 }
 
+static void NoBack(UIView *v, int depth) {
+    if ([v isKindOfClass:UIToolbar.class]) { for (UIView *k in v.subviews) if (Is2(k, @"_UIBarBackground") && !k.hidden) k.hidden = YES; return; }
+    if (depth > 0) for (UIView *k in v.subviews) NoBack(k, depth - 1);
+}
+
 static void Corners(void) {
     if (!On() || !sWindows.count) return;
-    NSMutableArray<UIView *> *all = [NSMutableArray new];
+    NSMutableArray<UIView *> *all = [NSMutableArray new], *bars = [NSMutableArray new];
     for (UIWindow *w in sWindows.allObjects) {
         if (w.hidden) continue;
         for (UIView *box in w.subviews) for (UIView *host in box.subviews) {
@@ -352,9 +365,16 @@ static void Corners(void) {
                 // Safari only leaves room here and draws its address bar in its own window: nothing under it is round.
                 if ([NSStringFromClass(v.class) containsString:@"Spacer"]) { sSpot = v; [all addObject:v]; continue; }
                 UIToolbar *b = BarOf(v, 3);
-                if (Is2(v, @"UIInputView") || (b && b.bounds.size.width > z.width - 1)) [all addObject:v];
+                if (Is2(v, @"UIInputView") || (b && b.bounds.size.width > z.width - 1)) { [all addObject:v]; [bars addObject:v]; }
             }
         }
+    }
+    // A bar with iOS's keyboard background behind it (the one on web pages) needs none of its own, and
+    // isn't round itself then: GlassKit 27 draws a bright edge around a round bar.
+    for (UIView *v in bars) for (UIView *k in [all copy]) {
+        if (!Is2(k, @"UIKBInputBackdropView") || !CGRectEqualToRect(CGRectIntegral([k convertRect:k.bounds toView:nil]), CGRectIntegral([v convertRect:v.bounds toView:nil]))) continue;
+        NoBack(v, 3); [all removeObject:v];
+        break;
     }
     CGFloat top = CGFLOAT_MAX;
     for (UIView *v in all) top = MIN(top, [v convertRect:v.bounds toView:nil].origin.y);
@@ -515,8 +535,9 @@ static void Band(UIView *spot, NSMutableString *out, int *left) {
 static NSString *Text(void) {
     NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s keyboard, in %@, hooks %@paused %d count %d error %@\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, sHooks, sPaused, (int)Counter(NO, 0), sError];
     [s appendFormat:@"blank %d arrows %d shift %d planes %d return type %d\ntop: %@\n", sBlank, sArrows, sShifts, (int)sPlanes.count, Int([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"returnKeyType"), sTop];
-    for (UIView *p in sPlanes.allObjects) if (p.window) for (UIView *v in p.subviews) if (objc_getAssociatedObject(v, &kCap)) {
-        [s appendFormat:@"key view %@", [[(id)v key] name]];
+    for (UIView *p in sPlanes.allObjects) if (p.window) for (UIView *v in p.subviews) if ([v respondsToSelector:@selector(key)] && (objc_getAssociatedObject(v, &kCap) || Named([(id)v key], @"shift-key"))) {
+        id page = [(id)p valueForKey:@"keyplane"];
+        [s appendFormat:@"key view %@ state %d cap %@ page %@ %d%d%d", [[(id)v key] name], Int([(id)v key], @"state"), objc_getAssociatedObject(v, &kCap), [page name], Yes(page, @"isLetters"), Yes(page, @"isAlphabeticPlane"), Yes(page, @"isShiftKeyplane")];
         for (CALayer *l in v.layer.sublayers) [s appendFormat:@" [%@ {%.0f %.0f %.0f %.0f} o%.2f%@%@]", l.class, l.frame.origin.x, l.frame.origin.y, l.frame.size.width, l.frame.size.height, l.opacity, l.hidden ? @" hidden" : @"", l.contents ? @" drawn" : @""];
         [s appendString:@"\n"];
     }
