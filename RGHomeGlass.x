@@ -236,7 +236,7 @@ static RGPart PartOf(UIView *m) {
         else if ([up isEqualToString:@"SBHSearchTextField"]) p = RGPartSearch;
         else if ([up isEqualToString:@"SBFolderIconImageView"]) p = RGPartIcon;
         else if ([up isEqualToString:@"SBFolderBackgroundView"]) p = RGPartFolder;
-        else if (recipe == 3 && InStack(m)) p = RGPartPlate;
+        else if (InStack(m)) p = RGPartPlate;
         else if ([up containsString:@"PLPlatterView"]) {
             for (UIView *s = m.superview.superview; s && p == RGPartNone; s = s.superview)
                 if ([NSStringFromClass(s.class) containsString:@"NCNotificationShortLookView"]) p = RGPartNote;
@@ -336,16 +336,18 @@ static void Dock(UIView *m, RGPart p, CGFloat radius, BOOL dark) {
 static BOOL InSearch(UIView *m) { return RG.enabled && RG.library && [NSStringFromClass(m.superview.class) isEqualToString:@"SBHSearchTextField"]; }
 static void Capsule(UIView *m) { CGFloat r = m.bounds.size.height / 2; if (Differs(m, r)) Round(m, r); }
 
+static void WidgetAround(UIView *v);
+
 static void Dress(UIView *m) {
     RGPane *pane = PaneOf(m);
     RGPart p = m.window ? PartOf(m) : RGPartNone;
+    if (p == RGPartPlate) { WidgetAround(m); return; }   // the glass belongs to the widget's place, not to iOS's material there
     CGSize z = m.bounds.size;
     BOOL on = p == RGPartModule ? CCOn() && z.width >= 30 && z.height >= 30 && Same(z, m.superview.bounds.size) :
               p == RGPartNote   ? NotesOn() && z.width >= 20 && z.height >= 20 :
               p == RGPartBack   ? CCOn() :
               p == RGPartDock || p == RGPartPill   ? RG.enabled && RG.dock && z.width >= 20 && z.height >= 20 :
               p == RGPartIcon || p == RGPartFolder ? RG.enabled && RG.folders && z.width >= 20 && z.height >= 20 :
-              p == RGPartPlate ? RG.enabled && RG.widgets && z.width >= 60 && z.height >= 60 :
               p == RGPartSearch ? RG.enabled && RG.library && z.width >= 60 && z.height >= 20 : NO;
     if (m.window) Weigh(m, on ? ThinOf(p) : 1);
     if (!on) { if (pane && m.window) { pane.hidden = YES; Still(m, NO); Blur(m, RGPartNone, 0); Dock(m, RGPartNone, 0, NO); } return; }
@@ -909,11 +911,47 @@ static void SetPolicy(id host, unsigned long long n) {
     sPolicy = YES;
     @try { ((void (*)(id, SEL, unsigned long long))objc_msgSend)(host, NSSelectorFromString(@"setBackgroundViewPolicy:"), n); } @finally { sPolicy = NO; }
 }
-// Weather paints its sky itself as long as it believes it has a background, so it is told (0.2.59).
+// Weather paints its sky itself as long as it believes it has a background, so it is told (0.2.59). Then
+// iOS also takes the margins away, and its text is cut off at the edges (0.2.60): it gets a copy of its
+// measures in which the margins without a background are those with one. Without that it keeps its sky.
+static char kMeasured;
+static BOOL Margins(id host) {
+    NSNumber *done = objc_getAssociatedObject(host, &kMeasured);
+    if (done) return done.boolValue;
+    BOOL ok = NO;
+    @try {
+        Ivar mine = class_getInstanceVariable([host class], "_widgetMetrics") ?: class_getInstanceVariable([host class], "_metrics");
+        SEL change = NSSelectorFromString(@"modifySceneSettings:");
+        id old = mine ? object_getIvar(host, mine) : nil;
+        if (!old) return NO;   // not yet
+        NSData *d = [NSKeyedArchiver archivedDataWithRootObject:old requiringSecureCoding:YES error:nil];
+        id copy = d ? [NSKeyedUnarchiver unarchivedObjectOfClass:[old class] fromData:d error:nil] : nil;
+        id edges = [copy valueForKey:@"margins"];
+        Ivar with = class_getInstanceVariable([edges class], "_contentMargins"), without = class_getInstanceVariable([edges class], "_backgroundRemovedContentMargins"), safe = class_getInstanceVariable([edges class], "_safeAreaInsets");
+        BOOL (^four)(Ivar) = ^BOOL(Ivar v) { NSUInteger n = 0; if (!v) return NO; NSGetSizeAndAlignment(ivar_getTypeEncoding(v), &n, NULL); return n == 4 * sizeof(double); };
+        if (copy && copy != old && edges != [old valueForKey:@"margins"] && four(with) && four(without) && [host respondsToSelector:change]) {
+            char *base = (char *)(__bridge void *)edges;
+            double m[4]; memcpy(m, base + ivar_getOffset(with), sizeof m);
+            if (m[0] + m[1] + m[2] + m[3] < 4 && four(safe)) memcpy(m, base + ivar_getOffset(safe), sizeof m);
+            if (m[0] + m[1] + m[2] + m[3] < 4) m[0] = m[1] = m[2] = m[3] = 16;
+            memcpy(base + ivar_getOffset(without), m, sizeof m);
+            object_setIvar(host, mine, copy);
+            static NSMutableSet *kept; if (!kept) kept = [NSMutableSet new];
+            [kept addObject:copy];   // object_setIvar doesn't say who holds it
+            ((void (*)(id, SEL, id))objc_msgSend)(host, change, ^(id settings) {
+                SEL set = NSSelectorFromString(@"setMetrics:");
+                if ([settings respondsToSelector:set]) ((void (*)(id, SEL, id))objc_msgSend)(settings, set, copy);
+            });
+            ok = YES;
+        }
+    } @catch (NSException *e) { ok = NO; }
+    objc_setAssociatedObject(host, &kMeasured, @(ok), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return ok;
+}
 static unsigned long long Without(id host) {
     @try {
         NSString *app = [[host valueForKey:@"widget"] valueForKey:@"extensionBundleIdentifier"];
-        if ([app isKindOfClass:NSString.class] && [app hasPrefix:@"com.apple.weather"]) return 1;
+        if ([app isKindOfClass:NSString.class] && [app hasPrefix:@"com.apple.weather"] && Margins(host)) return 1;
     } @catch (NSException *e) {}
     return 2;
 }
@@ -924,30 +962,27 @@ static BOOL CanBare(id host) {
         return [[d valueForKey:@"backgroundRemovable"] boolValue] && ![[d valueForKey:@"transparent"] boolValue] && !([app isKindOfClass:NSString.class] && [app containsString:@"mobileslideshow"]);
     } @catch (NSException *e) { return NO; }
 }
-// Returns whether a widget in there has no background now.
-static BOOL Bare(UIView *v, BOOL on, int depth) {
+static void Bare(UIView *v, BOOL on, int depth) {
     UIResponder *h = v.nextResponder;
     if ([h isKindOfClass:NSClassFromString(@"CHUISWidgetHostViewController")]) {
-        if (![h respondsToSelector:NSSelectorFromString(@"setBackgroundViewPolicy:")] || ![h respondsToSelector:NSSelectorFromString(@"backgroundViewPolicy")]) return NO;
+        if (![h respondsToSelector:NSSelectorFromString(@"setBackgroundViewPolicy:")] || ![h respondsToSelector:NSSelectorFromString(@"backgroundViewPolicy")]) return;
         BOOL ours = objc_getAssociatedObject(h, &kBare) != nil;
         if (on && !ours && Policy(h) == 0 && CanBare(h)) {
-            objc_setAssociatedObject(h, &kBare, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); ours = YES;
+            objc_setAssociatedObject(h, &kBare, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             dispatch_async(dispatch_get_main_queue(), ^{ if (objc_getAssociatedObject(h, &kBare)) TRY(SetPolicy(h, Without(h))); });
         } else if (!on && ours) {
             objc_setAssociatedObject(h, &kBare, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            TRY(if (Policy(h) == Without(h)) SetPolicy(h, 0));
-            ours = NO;
+            TRY(if (Policy(h) != 0) SetPolicy(h, 0));
         }
-        return ours;
+        return;
     }
-    BOOL any = NO;
-    if (depth > 0) for (UIView *k in v.subviews) if (![k isKindOfClass:RGPane.class] && Bare(k, on, depth - 1)) any = YES;
-    return any;
+    if (depth > 0) for (UIView *k in v.subviews) if (![k isKindOfClass:RGPane.class]) Bare(k, on, depth - 1);
 }
-// The Dock's glass behind such a widget. An empty view marks the place, for iOS has no material there.
+// The Dock's glass behind a widget. It belongs to the widget's place, whatever is in it right now: iOS moves a
+// widget to another place and back while it is dragged, edited or its app closes, without laying the place out
+// again (0.2.60 lost the glass there). An empty view marks where it is.
 static void Sheet(UIView *box, CGFloat r, BOOL on) {
     UIView *a = objc_getAssociatedObject(box, &kAnchor);
-    if (on) for (UIView *k in box.subviews) if (!k.hidden && k.alpha > .01 && PartOf(k) == RGPartPlate) on = NO;   // that one has the glass
     if (!on) {
         if (!a) return;
         Blur(a, RGPartNone, 0); Dock(a, RGPartNone, 0, NO);
@@ -978,23 +1013,56 @@ static void Sheet(UIView *box, CGFloat r, BOOL on) {
 
 // A widget: its own process draws it and gets the taps, so nothing in front of it but a light edge that no
 // finger can meet (GlassKit 27 stopped widgets from working by doing more).
+static BOOL Theirs(UIView *k) { return [k respondsToSelector:@selector(weighting)] && !objc_getAssociatedObject(k, &kOurs) && !Flag(k, @"isCaptureOnly"); }
+static void Mask(UIView *k, BOOL y) {   // iOS's own material: out of sight, whatever iOS does with its alpha
+    if (y && !k.layer.mask) { CALayer *m = [CALayer layer]; m.name = @"RGHide"; k.layer.mask = m; }
+    else if (!y && [k.layer.mask.name isEqualToString:@"RGHide"]) k.layer.mask = nil;
+}
+static void Fill(UIView *box, CGFloat r, BOOL on) {
+    BOOL material = NO;
+    for (UIView *k in box.subviews) if (Theirs(k)) material = YES;
+    on = on && HasDock() && (RG.clearWidgets || material);
+    Sheet(box, r, on);
+    for (UIView *k in box.subviews) if (Theirs(k)) Mask(k, on);
+}
+
 static void Widget(UIViewController *c) {
+    static BOOL busy;
     UIView *v = c.viewIfLoaded;
-    if (!v.window || v.bounds.size.width < 60) return;
-    for (UIView *k in v.subviews) for (UIView *m in [k.subviews copy]) if (objc_getAssociatedObject(m, &kDock) && [m respondsToSelector:@selector(weighting)]) Dress(m);
+    if (busy || !v.window || v.bounds.size.width < 60) return;
     BOOL on = RG.enabled && RG.widgets;
     RGPane *pane = on ? PaneOn(v, RGPartWidget) : PaneOf(v);
     if (!pane) return;
-    pane.hidden = !on;
-    if (!on) { UIView *box = v.subviews.firstObject; if (box) { Bare(box, NO, 8); Sheet(box, 0, NO); } return; }
-    if (pane.superview != v) { [UIView performWithoutAnimation:^{ pane.frame = v.bounds; [v addSubview:pane]; [pane colour]; }]; }
-    else if (v.subviews.lastObject != pane) [v bringSubviewToFront:pane];
-    if (!CGRectEqualToRect(pane.frame, v.bounds)) pane.frame = v.bounds;
-    CGFloat r = RadiusOf(v);
-    for (UIView *k = v.subviews.firstObject; r <= 0 && k && Same(k.bounds.size, v.bounds.size); k = k.subviews.firstObject) r = k.layer.cornerRadius;
-    [pane round:r];
-    UIView *box = v.subviews.firstObject;
-    if (box && ![box isKindOfClass:RGPane.class] && Same(box.bounds.size, v.bounds.size)) Sheet(box, r, Bare(box, RG.clearWidgets && HasDock(), 8));
+    busy = YES;
+    @try {
+        pane.hidden = !on;
+        if (pane.superview != v) { [UIView performWithoutAnimation:^{ pane.frame = v.bounds; [v addSubview:pane]; [pane colour]; }]; }
+        else if (v.subviews.lastObject != pane) [v bringSubviewToFront:pane];
+        if (!CGRectEqualToRect(pane.frame, v.bounds)) pane.frame = v.bounds;
+        CGFloat r = RadiusOf(v);
+        for (UIView *k = v.subviews.firstObject; r <= 0 && k && Same(k.bounds.size, v.bounds.size); k = k.subviews.firstObject) r = k.layer.cornerRadius;
+        [pane round:r];
+        UIView *box = v.subviews.firstObject;
+        if (box && box != pane && Same(box.bounds.size, v.bounds.size)) {
+            Bare(box, on && RG.clearWidgets && HasDock(), 8);
+            Fill(box, r, on);
+        }
+    } @finally { busy = NO; }
+}
+
+// Something inside a widget's place has changed.
+static void WidgetAround(UIView *v) {
+    Class stack = NSClassFromString(@"SBHWidgetStackViewController");
+    int n = 0;
+    for (UIResponder *r = v; r && n < 14; r = r.nextResponder, n++) {
+        if ([r isKindOfClass:stack]) { Widget((UIViewController *)r); return; }
+        if ([r isKindOfClass:UIView.class] && objc_getAssociatedObject(r, &kZoom)) {
+            RGPane *edge = PaneOf((UIView *)r);
+            Fill((UIView *)r, edge ? edge.layer.cornerRadius : 21.6, YES);
+            if (Theirs(v)) Mask(v, YES);
+            return;
+        }
+    }
 }
 
 // While an app opens from its widget or closes into it, iOS shows a copy of the widget: the same glass and
@@ -1007,15 +1075,14 @@ static void Zoomed(UIViewController *c, UIView *copy) {
     objc_setAssociatedObject(copy, &kZoom, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // its own material, if it has one, is dressed like the widget's
     CGFloat r = RadiusOf(v);
     for (UIView *k = v.subviews.firstObject; r <= 0 && k && Same(k.bounds.size, v.bounds.size); k = k.subviews.firstObject) r = k.layer.cornerRadius;
-    UIView *box = v.subviews.firstObject;
     [UIView performWithoutAnimation:^{
-        Sheet(copy, r, box && objc_getAssociatedObject(box, &kAnchor) != nil);
         RGPane *edge = PaneOn(copy, RGPartWidget);
         edge.hidden = NO;
         if (edge.superview != copy) [copy addSubview:edge]; else [copy bringSubviewToFront:edge];
         edge.frame = copy.bounds;
         [edge round:r];
         [edge colour];
+        Fill(copy, r, YES);
     }];
 }
 
@@ -1098,6 +1165,11 @@ static void HookLibrary(void) {
         if (After(@"SBHSearchTextField", @"layoutSubviews", ^(UITextField *f) { WhiteSearch(f); })) s = [s stringByAppendingString:@"s"];
     }
     if (RG.widgets && After(stack, @"viewDidLayoutSubviews", ^(UIViewController *c) { Widget(c); })) s = [s stringByAppendingString:@"v"];
+    if (RG.widgets) {
+        for (NSString *m in @[ @"didMoveToWindow", @"layoutSubviews" ]) if (After(@"SBHWidgetContainerView", m, ^(UIView *v) { if (v.window) WidgetAround(v); })) s = [s stringByAppendingString:@"c"];
+        if (After(@"CHUISWidgetHostViewControllerView", @"didMoveToWindow", ^(UIView *v) { if (v.window) WidgetAround(v); })) s = [s stringByAppendingString:@"h"];
+        if (After(@"CHUISWidgetHostViewController", @"_updateBackgroundMaterialAndColor", ^(UIViewController *c) { if (c.viewIfLoaded.window) WidgetAround(c.view); })) s = [s stringByAppendingString:@"b"];
+    }
     if (RG.widgets && Owns(stack, @"snapshotView", 0)) {
         SEL snap = NSSelectorFromString(@"snapshotView");
         Method m = class_getInstanceMethod(NSClassFromString(stack), snap);
