@@ -413,7 +413,7 @@ static void Words(UIView *v, int depth) {
 static __weak UIView *sGrey;
 static UIView *GreyIn(UIView *v, CGFloat h, int depth) {
     if (Is2(v, @"SFCapsuleCollectionView")) {
-        for (UIView *k in v.subviews) if (Is2(k, @"UIKBVisualEffectView") && Seen(k) && fabs(k.bounds.size.height - h) < 1.5) return k;
+        for (UIView *k in v.subviews) if (Is2(k, @"UIKBVisualEffectView") && Seen(k) && fabs(k.bounds.size.height - h) < 12) return k;
         return nil;
     }
     if (depth > 0) for (UIView *k in v.subviews) { UIView *g = GreyIn(k, h, depth - 1); if (g) return g; }
@@ -422,6 +422,12 @@ static UIView *GreyIn(UIView *v, CGFloat h, int depth) {
 // Only the background behind the keys grows upward, into the room the app left free; its lower edge
 // and the keys stay where they are. By a transform, which iOS's own layout doesn't undo.
 #define kStrip 17   // see Strip below
+// In Safari 6 more, so its address field keeps 8 points from the keyboard. Moving the field itself
+// makes Safari lay out everything around it again, frame after frame (0.2.40).
+static CGFloat Room(void) {
+    static CGFloat h; if (!h) h = [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobilesafari"] ? kStrip + 6 : kStrip;
+    return h;
+}
 static const char kGrown;
 static void Grow(UIView *v, CGFloat by) {
     CGFloat h = v.bounds.size.height;
@@ -441,14 +447,13 @@ static void Hide(UIView *v, BOOL y) {   // out of sight, whatever iOS does with 
 // Its address field: a glass capsule floating 8 above the keyboard, without the grey.
 static NSHashTable *sFields;
 static const char kField;
-static void Field(UIView *f, CGFloat panel, BOOL on) {
+static void Field(UIView *f, BOOL on) {
     RGGlassView *g = objc_getAssociatedObject(f, &kField);
     if (!on) {
         if (!g) return;
         [g removeFromSuperview];
         objc_setAssociatedObject(f, &kField, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         for (UIView *k in f.subviews) Hide(k, NO);
-        CGAffineTransform t = f.transform; if (t.ty < 0 && t.ty > -24) { t.ty = 0; f.transform = t; }
         return;
     }
     if (!g) { g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; objc_setAssociatedObject(f, &kField, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
@@ -457,33 +462,41 @@ static void Field(UIView *f, CGFloat panel, BOOL on) {
     if (g.superview != f) [f insertSubview:g atIndex:0];
     if (!CGRectEqualToRect(g.frame, at)) g.frame = at;
     for (UIView *k in f.subviews) if ([k isKindOfClass:UIVisualEffectView.class]) Hide(k, YES);
-    // Safari puts the field where it wants; it is only moved by what is missing.
-    CGFloat low = CGRectGetMaxY([f convertRect:at toView:nil]), by = panel - 8 - low, was = f.transform.ty;
-    if (fabs(by) > .5 && was + by <= 0 && was + by > -24) {
-        CGAffineTransform t = f.transform; t.ty += by; f.transform = t;
-    }
 }
 
-static void Safari(UIView *spot, CGFloat panel) {
-    CGFloat h = spot.bounds.size.height;
-    if (!spot || !sGrey.window || sGrey.hidden || fabs(sGrey.bounds.size.height - h) > 1.5) {
+static void Safari(UIView *spot) {
+    static int again; static BOOL stop;
+    // Once found it stays, whatever its height does; only without a keyboard everything goes back.
+    if (!spot || !sGrey.window || sGrey.hidden) {
+        // Should it come and go while the keyboard is there, Safari keeps its own look from then on.
+        if (spot && sFields.count && ++again > 6) stop = YES;
+        if (!spot) again = 0;
         if (sGrey) Hide(sGrey, NO);
-        for (UIView *f in sFields.allObjects) Field(f, 0, NO);
+        for (UIView *f in sFields.allObjects) Field(f, NO);
         [sFields removeAllObjects];
         sGrey = nil;
-        if (!spot) return;
+        if (!spot || stop) return;
+        CGFloat h = spot.bounds.size.height;
         for (UIWindow *w in spot.window.windowScene.windows) if (!w.hidden && ![sWindows containsObject:w] && (sGrey = GreyIn(w, h, 10))) break;
     }
     if (!sGrey) return;
     if (!sFields) sFields = [NSHashTable weakObjectsHashTable];
     BOOL any = NO;
-    for (UIView *f in sGrey.superview.subviews) if (Is2(f, @"SFCapsuleView") && Seen(f) && fabs(f.bounds.size.height - 46) < 8) { Field(f, panel, YES); any = YES; }
+    for (UIView *f in sGrey.superview.subviews) if (Is2(f, @"SFCapsuleView") && Seen(f) && fabs(f.bounds.size.height - 46) < 8) { Field(f, YES); any = YES; }
     Hide(sGrey, any);
 }
 
 static void NoBack(UIView *v, int depth) {
     if ([v isKindOfClass:UIToolbar.class]) { for (UIView *k in v.subviews) if (Is2(k, @"_UIBarBackground") && !k.hidden) k.hidden = YES; return; }
     if (depth > 0) for (UIView *k in v.subviews) NoBack(k, depth - 1);
+}
+
+// GlassKit 27 draws an edge of its own around every blur with round corners (see RGMenus.x).
+static void NoOtherEdge(CALayer *l, int depth) {
+    for (CALayer *k in l.sublayers) {
+        if ([k.name hasPrefix:@"GK27"]) { if (k.opacity > 0) k.opacity = 0; }
+        else if (depth > 0) NoOtherEdge(k, depth - 1);
+    }
 }
 
 static void Corners(void) {
@@ -510,6 +523,7 @@ static void Corners(void) {
             }
         }
     }
+    for (UIView *v in all) NoOtherEdge(v.layer, 4);
     // A bar with iOS's keyboard background behind it (the one on web pages) needs none of its own, and
     // isn't round itself then: GlassKit 27 draws a bright edge around a round bar.
     for (UIView *v in bars) for (UIView *k in [all copy]) {
@@ -522,12 +536,12 @@ static void Corners(void) {
         for (UIView *v in all) if (Is2(v, @"UIKBInputBackdropView") && v.bounds.size.height < 120 && Is2(v.window, @"UIRemoteKeyboardWindow")) real += v.bounds.size.height;
         grown = room - real;
         sRoom = grown;
-        if (fabs(grown - kStrip) > 1.5) grown = 0;
+        grown = fabs(grown - Room()) > 1.5 ? 0 : kStrip;
     }
     for (UIView *v in all) if (Is2(v, @"UIKBInputBackdropView") && v.bounds.size.height > 120) Grow(v, grown);
     CGFloat top = CGFLOAT_MAX;
     for (UIView *v in all) top = MIN(top, [v convertRect:v.bounds toView:nil].origin.y);
-    if (spot || sGrey) Safari(spot, top);
+    if (spot || sGrey) Safari(spot);
     sTop = @"";
     for (UIView *v in all) {
         CGRect r = [v convertRect:v.bounds toView:nil];
@@ -568,7 +582,7 @@ static BOOL RealKeyboard(id set) {
     double h = %orig;
     @try {
         CGSize z = UIScreen.mainScreen.bounds.size;
-        if (On() && h >= 0 && h < 1 && z.height > z.width && [NSStringFromClass(((NSObject *)self).class) hasPrefix:@"UIInputViewSetPlacementOnScreen"] && RealKeyboard(set)) { sStrips++; return kStrip; }
+        if (On() && h >= 0 && h < 1 && z.height > z.width && [NSStringFromClass(((NSObject *)self).class) hasPrefix:@"UIInputViewSetPlacementOnScreen"] && RealKeyboard(set)) { sStrips++; return Room(); }
     } @catch (NSException *e) { Failed(e); }
     return h;
 }
