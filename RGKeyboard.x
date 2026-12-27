@@ -613,6 +613,25 @@ static BOOL RealKeyboard(id set) {
 }
 %end
 %end
+// Number pads never have suggestions, and iOS doesn't ask for that place then: there the size apps are
+// told is made higher. On iOS 27 it is 24 to the first keys, 17 more than here, as with letters.
+static int sPads; static CGRect sPad;
+%group Pads
+%hook UIInputViewSetPlacement
+- (CGRect)remoteIntrinsicContentSizeForInputViewInSet:(id)set includingIAV:(BOOL)y {
+    CGRect r = %orig;
+    @try {
+        CGSize z = UIScreen.mainScreen.bounds.size;
+        if (!On() || z.height < z.width || r.size.height < 120 || r.size.height > 420 || r.size.width < z.width - 1 || ![NSStringFromClass(((NSObject *)self).class) hasPrefix:@"UIInputViewSetPlacementOnScreen"] || !RealKeyboard(set)) return r;
+        UIView *words = [set valueForKey:@"inputAssistantView"];
+        if (words && ![NSStringFromClass(words.class) containsString:@"Placeholder"]) return r;
+        sPads++; sPad = r;
+        r.size.height += Room();
+    } @catch (NSException *e) { Failed(e); }
+    return r;
+}
+%end
+%end
 
 %group Back
 %hook UIKBInputBackdropView
@@ -654,6 +673,8 @@ static void Hook(void) {
     if (Owns(@"UIKBInputBackdropView", @"layoutInputBackdropToFullWithRect:", 1)) { %init(Back); sHooks = [sHooks stringByAppendingString:@"back "]; }
     if (Owns(@"UIInputSetHostView", @"hitTest:withEvent:", 2) && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobilenotes"]) %init(Reach);
     if (Owns(@"UIInputViewSetPlacement", @"inputAssistantViewHeightForInputViewSet:", 1)) { %init(Strip); sHooks = [sHooks stringByAppendingString:@"strip "]; }
+    Method size = class_getInstanceMethod(NSClassFromString(@"UIInputViewSetPlacement"), NSSelectorFromString(@"remoteIntrinsicContentSizeForInputViewInSet:includingIAV:"));
+    if (size && Owns(@"UIInputViewSetPlacement", @"remoteIntrinsicContentSizeForInputViewInSet:includingIAV:", 2) && !strncmp(method_getTypeEncoding(size), "{CGRect=", 8)) { %init(Pads); sHooks = [sHooks stringByAppendingString:@"pads "]; }
 }
 
 static NSArray<UIWindow *> *AllWindows(void) {
@@ -763,7 +784,7 @@ static NSArray *ViewsAround(UIView *plane) { NSMutableArray *a = [NSMutableArray
 // What draws the keyboard and how: names of keys and colours, never what was typed.
 static NSString *Text(void) {
     NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s keyboard, in %@, hooks %@paused %d count %d error %@\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, sHooks, sPaused, (int)Counter(NO, 0), sError];
-    [s appendFormat:@"left out %d blank %d arrows %d shift %d planes %d return type %d\ntop: %@ strips %d room %.1f grey %@\n", sLeft, sBlank, sArrows, sShifts, (int)sPlanes.count, Int([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"returnKeyType"), sTop, sStrips, sRoom, sGrey ? NSStringFromCGRect(sGrey.frame) : @"-"];
+    [s appendFormat:@"left out %d blank %d arrows %d shift %d planes %d return type %d\ntop: %@ strips %d pads %d %@ room %.1f grey %@\n", sLeft, sBlank, sArrows, sShifts, (int)sPlanes.count, Int([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"returnKeyType"), sTop, sStrips, sPads, NSStringFromCGRect(sPad), sRoom, sGrey ? NSStringFromCGRect(sGrey.frame) : @"-"];
     for (UIView *p in sPlanes.allObjects) if (p.window) for (UIView *v in ViewsAround(p)) if ((objc_getAssociatedObject(v, &kCap) || Named([(id)v key], @"shift-key"))) {
         id page = [(id)p valueForKey:@"keyplane"];
         [s appendFormat:@"%@ in %@ %@ state %d cap %@ page %@ %d%d%d", v.class, v.superview.class, [[(id)v key] name], Int([(id)v key], @"state"), objc_getAssociatedObject(v, &kCap), [page name], Yes(page, @"isLetters"), Yes(page, @"isAlphabeticPlane"), Yes(page, @"isShiftKeyplane")];
