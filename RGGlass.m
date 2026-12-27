@@ -67,6 +67,24 @@ NSArray *RGOneColour(float white) {
 + (Class)layerClass { return NSClassFromString(@"CABackdropLayer") ?: CALayer.class; }
 @end
 
+// Only the blur, no colour: under a notification whose own material is thinned.
+UIView *RGBlurView(float radius) {
+    Class F = NSClassFromString(@"CAFilter"), L = NSClassFromString(@"CABackdropLayer");
+    SEL make = NSSelectorFromString(@"filterWithType:");
+    if (!L || ![F respondsToSelector:make]) return nil;
+    id blur = ((id (*)(Class, SEL, NSString *))objc_msgSend)(F, make, @"gaussianBlur");
+    if (!blur) return nil;
+    [blur setValue:@(radius) forKey:@"inputRadius"];
+    [blur setValue:@YES forKey:@"inputNormalizeEdges"];
+    RGBackdropView *v = [RGBackdropView new];
+    v.userInteractionEnabled = NO;
+    v.accessibilityElementsHidden = YES;
+    v.layer.masksToBounds = YES;
+    v.layer.cornerCurve = kCACornerCurveContinuous;
+    v.layer.filters = @[ blur ];
+    return v;
+}
+
 // The edge. Dark mode: light along the top and bottom, fading out towards the sides, where a
 // thin dark line takes over. Light mode: a soft white glow inside and a thin grey outline. Drawn once per height; the middle column stretches.
 #define kPad 1.0

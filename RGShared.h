@@ -86,6 +86,7 @@ void RGStartText(void);
 
 // RGGlass.m
 BOOL RGIsDark(UIView *v);
+UIView *RGBlurView(float radius);    // nil if this iOS has no such layer
 NSArray *RGOneColour(float white);   // layer filters: everything in one grey, only the shape stays
 typedef NS_ENUM(int, RGStyle) { RGStyleGlass, RGStyleStrip };
 @interface RGGlassView : UIView

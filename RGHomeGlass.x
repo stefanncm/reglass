@@ -114,9 +114,9 @@ static BOOL DarkUnder(UIView *pane) {
     else if (_part == RGPartBack) { white = 0; alpha = .45f; }
     else if (DarkUnder(self)) {   // a banner is lighter than a card on the Lock Screen
         BOOL banner = [NSStringFromClass(self.window.class) containsString:@"Banner"];
-        white = 0; alpha = Clearer(.10f, (banner ? .30f : .50f) + .2f * g);
+        white = 0; alpha = MIN(Clearer(.10f, banner ? .30f : .50f) + .25f * g, .85f);
     }
-    else                       { white = 1; alpha = Clearer(.04f, .06f + .24f * g); }
+    else                       { white = 1; alpha = Clearer(.04f, .06f) + .24f * g; }
     self.backgroundColor = [UIColor colorWithWhite:white alpha:alpha];
     [self setNeedsLayout];
 }
@@ -152,7 +152,7 @@ static BOOL DarkUnder(UIView *pane) {
 @end
 
 static NSHashTable *sPanes;
-static char kPane, kPart, kClip, kWeight;
+static char kPane, kPart, kClip, kWeight, kBlur;
 static BOOL sMine;   // Reglass itself sets the strength of a material
 
 static RGPane *PaneOf(UIView *m) { return objc_getAssociatedObject(m, &kPane); }
@@ -228,6 +228,26 @@ static void Still(UIView *m, BOOL on) {
     if (((BOOL (*)(id, SEL))objc_msgSend)(m.layer, get) != want) ((void (*)(id, SEL, BOOL))objc_msgSend)(m.layer, set, want);
 }
 
+// A thinned material shows what is behind it as sharp as it is, and the text on the card gets lost in it
+// (0.2.50 over a photo). So there is a blur under it.
+static void Blur(UIView *m, BOOL on, CGFloat radius) {
+    UIView *b = objc_getAssociatedObject(m, &kBlur);
+    if (!on || RG.noteGlass > .97f || !m.superview || UIAccessibilityIsReduceTransparencyEnabled()) { if (b) { [b removeFromSuperview]; objc_setAssociatedObject(m, &kBlur, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); } return; }
+    if (!b) {
+        b = RGBlurView(6);
+        if (!b) return;
+        b.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        Untouchable(b.layer);
+        objc_setAssociatedObject(m, &kBlur, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (b.superview != m.superview) [UIView performWithoutAnimation:^{ b.frame = m.frame; [m.superview insertSubview:b belowSubview:m]; }];
+    if (!CGRectEqualToRect(b.frame, m.frame)) b.frame = m.frame;
+    if (fabs(b.layer.cornerRadius - radius) > .1) b.layer.cornerRadius = radius;
+    NSNumber *own = objc_getAssociatedObject(m, &kWeight);
+    CGFloat a = own ? own.doubleValue : 1;
+    if (fabs(b.alpha - a) > .01) b.alpha = a;
+}
+
 static void Dress(UIView *m) {
     RGPane *pane = PaneOf(m);
     RGPart p = m.window ? PartOf(m) : RGPartNone;
@@ -235,7 +255,7 @@ static void Dress(UIView *m) {
     BOOL on = p == RGPartModule ? CCOn() && z.width >= 30 && z.height >= 30 && Same(z, m.superview.bounds.size) :
               p == RGPartNote   ? NotesOn() && z.width >= 20 && z.height >= 20 : p == RGPartBack && CCOn();
     if (m.window) Weigh(m, on && p == RGPartNote);
-    if (!on) { if (pane && m.window) { pane.hidden = YES; Still(m, NO); } return; }
+    if (!on) { if (pane && m.window) { pane.hidden = YES; Still(m, NO); Blur(m, NO, 0); } return; }
     if (!pane) {
         static BOOL counted[4];
         if (!counted[p]) { counted[p] = YES; RGGuardHomePart(); }
@@ -254,7 +274,9 @@ static void Dress(UIView *m) {
     if (pane.hidden) pane.hidden = NO;
     Still(m, YES);
     if (!CGRectEqualToRect(pane.frame, m.bounds)) pane.frame = m.bounds;
-    [pane round:MIN(RadiusOf(m), MIN(z.width, z.height) / 2)];
+    CGFloat r = MIN(RadiusOf(m), MIN(z.width, z.height) / 2);
+    [pane round:r];
+    if (p == RGPartNote) Blur(m, YES, r);
     if (p == RGPartNote && DarkUnder(pane) && [NSStringFromClass(m.superview.class) isEqualToString:@"NCToggleControl"]) WhiteCross(m.superview);
 }
 
@@ -475,6 +497,8 @@ static void Recolour(UIView *button) {
     if (p || objc_getAssociatedObject(self, &kWeight)) objc_setAssociatedObject(self, &kWeight, @(w), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     %orig(thin ? w * Thin() : w);
     if (p) p.alpha = w;
+    UIView *b = objc_getAssociatedObject(self, &kBlur);
+    if (b) b.alpha = w;
 }
 - (void)_setContinuousCornerRadius:(double)r {
     CGFloat c = SliderRadius(self);
