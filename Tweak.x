@@ -769,6 +769,8 @@ static void Scrolled(UIScrollView *v) {
 static const CGFloat kGlassButton = 44, kBarMargin = 16, kTextPad = 16, kIconPad = 13, kTogether = 58, kRowHeight = 56;
 
 static BOOL NavOn(UINavigationBar *b) {
+    // Photos draws the share sheet itself, and that one stays iOS's own (see RGShare.x).
+    if (IsClass(b, @"_UIActivityContentNavigationBar")) return NO;
     return b && RG.enabled && RG.appOn && RG.navBars && !HasOwnColour(b.standardAppearance, b.barTintColor, b);
 }
 

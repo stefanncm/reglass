@@ -1,9 +1,10 @@
 // Reglass, Phase 2: the share sheet stays iOS's own. Only its upper corners and its lists get rounder,
 // and a line of light follows the edge.
 //
-// iOS 17 draws all of it, the sheet too, in a small helper app of its own (com.apple.sharinguiservice);
-// older versions draw it in the app that shares. In that app iOS 17 only has a window for the helper,
-// as large as the screen: nothing may ever be put over it, or it gets no touches (0.2.20 did that).
+// iOS 17 mostly draws all of it, the sheet too, in a small helper app of its own (com.apple.sharinguiservice);
+// Photos, and older versions, draw it in the app that shares. Where the helper does it, the app only has a
+// window for it, as large as the screen: nothing may ever be put over that, or it gets no touches (0.2.20 did
+// that). So a sheet only counts when the share sheet's contents are right there in it.
 #import "RGShared.h"
 #import <objc/runtime.h>
 #import <notify.h>
@@ -61,6 +62,17 @@ static void Edge(UIView *drop, UIView *content) {
     NoOtherEdge(drop.layer, 8);
 }
 
+// A window for another app is in there.
+static BOOL Hosts(UIView *v, int depth) {
+    static Class a, b;
+    if (!a) { a = NSClassFromString(@"_UISceneLayerHostContainerView"); b = NSClassFromString(@"_UIRemoteView"); }
+    if ((a && [v isKindOfClass:a]) || (b && [v isKindOfClass:b])) return YES;
+    if (depth > 0) for (UIView *k in v.subviews) if (Hosts(k, depth - 1)) return YES;
+    return NO;
+}
+
+static void StartInside(void);
+
 static void RoundTop(UIView *drop) {
     static BOOL busy;
     if (busy || !On() || !drop.superview) return;
@@ -71,7 +83,8 @@ static void RoundTop(UIView *drop) {
     if (!known) {
         Class c = NSClassFromString(@"UIActivityContentViewController");
         if (!c) return;
-        BOOL share = Holds(content, c, 8);   // drawn right here, in this sheet
+        StartInside();   // not there yet when the app started
+        BOOL share = Holds(content, c, 8) && !Hosts(content, 10);   // drawn right here, in this sheet
         int tries = [objc_getAssociatedObject(drop, &kTryKey) intValue];
         if (!share && tries < 20) { objc_setAssociatedObject(drop, &kTryKey, @(tries + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC); return; }   // not in there yet?
         objc_setAssociatedObject(drop, &kShareKey, @(share), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -182,7 +195,6 @@ static void StartSheet(void) {
 
 // Called while the app is loading: nothing here may ask UIKit anything.
 void RGStartShare(void) {
-    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 17) return;   // all of it is in the helper
     StartSheet();
     StartInside();
     StartOpening();
