@@ -25,13 +25,16 @@ static Row kEnd5 = { 85, 101, 120, 151, 181, 216, 249, 314 };       // the three
 static Row kBowl5 = { 47.5, 59, 72, 93, 113, 137, 160, 204 };
 static Row kLow5 = { 101, 120, 145, 184, 222, 266, 308, 390 };
 static Row kBar4 = { 95, 113, 137, 179, 224, 270, 315, 409 };
-static Row kSlant4 = { 26, 26, 26.5, 28, 30, 31.5, 32, 33 };
-static Row kTop4 = { 57, 57.5, 58, 59, 60, 61, 61.5, 61 };           // where its slanted line begins at the top
 static Row kRight4 = { 19, 19, 19.3, 20, 21, 21, 21, 22 };
-static Row kFoot7 = { 39.5, 41, 43, 45, 47, 49, 50, 50 }, kSlant7 = { 28, 29, 30, 32, 34.5, 35.5, 36.5, 37 };
+static Row kFoot7 = { 39.5, 41, 43, 45, 47, 49, 50, 50 };
 static Row kFlagY = { 25, 27, 29, 33, 35, 37, 38, 39 }, kFlagX = { 35, 36, 38, 40, 42, 44, 44.5, 46 }, kFlagL = { 50, 54, 58, 63, 68, 73, 75, 78.5 }, kFlagS = { 26, 28, 30, 33, 36, 38, 39, 40 };
-static Row kMid2R = { 88, 88, 90, 92, 94, 96, 98, 97 }, kFoot2R = { 41, 41, 41, 40, 39, 38, 37, 37 }, kMid2L = { 57, 56, 58, 59, 60, 61, 61, 60 };
+static Row kMid2L = { 57, 56, 58, 59, 60, 61, 61, 60 };              // the slanted line of 2, half way down
 static Row kBar3 = { 35, 35, 36, 37, 38, 40, 40, 40.5 };
+
+static Row kApex4 = { 22, 25, 29, 36, 42, 48, 52, 58 };           // and how far down its open part begins
+
+// Slanted strokes: this wide on a level line, to be as thick across as the upright ones at any slope.
+static double Slant(double v, double slope) { return .97 * v * hypot(1, slope); }
 
 static double At(const double *r, double h) {
     int i = 0; while (i < KN - 2 && h > kH[i + 1]) i++;
@@ -88,7 +91,7 @@ double RGDraw(int digit, double h, double weight, double wide, RGOutline *o) {
     memset(o, 0, sizeof *o);
     if (digit < 0 || digit > 9 || h < 100) return 0;
     Pen pen = { o, 0, 0, 0, 0 }, *p = &pen;
-    double V = At(kV, h) * weight, B = At(kB, h) * weight, W = X(kW[digit]) + (V - At(kV, h)) * (digit == 1 ? 1 : .7), f = At(kO, h), g = h - f;
+    double V = At(kV, h) * weight, B = .95 * V, W = X(kW[digit]) + (V - At(kV, h)) * (digit == 1 ? 1 : .7), f = At(kO, h), g = h - f;
     double a = W / 2, b = fmin(1.13 * a, h / 2 - 1), ai = a - V, bi = fmin(1.2 * ai, h / 2 - B - 1), n = ROUND, more = V - At(kV, h);
     const double C1 = 1.02, CB = 1.3;   // how round the waist of 3 and 8 is, outside and inside
     if (ai < 4 && digit != 1) return 0;
@@ -103,7 +106,9 @@ double RGDraw(int digit, double h, double weight, double wide, RGOutline *o) {
         break; }
     case 2: {
         double r = W - 2, ar = r / 2, br = fmin(1.13 * ar, h * .4), bar = g - B, hook = At(kHook, h), mid = h / 2;
-        double xl = 4, ml = X(kMid2L) - more * .3, thick = weight, xr = xl + (X(kFoot2R) - 4) * thick, mr = ml + (X(kMid2R) - X(kMid2L)) * thick, kr = (mr - xr) / (bar - mid), kl = (ml - xl) / (bar - mid);
+        double xl = 4, ml = X(kMid2L) - more * .3, kl = (ml - xl) / (bar - mid);
+        for (int i = 0; i < 4; i++) kl = fmax(kl, (r - xl - Slant(V, kl)) / (bar - .88 * br - .12 * h));   // wide ones: the bowl keeps its room
+        double kr = kl, xr = xl + Slant(V, kl);
         double tr = bar - (r - xr) / kr, m = fmin(fmax(tr - br, .12 * h), .24 * h), top = fmin(br, tr - m);
         double ri = r - V, ali = ar - V, bli = fmin(1.2 * ali, h * .3), tl = bar - (ri - xl) / kl, mi = fmin(fmax(tl - B - bli, .12 * h), .24 * h), topi = fmin(B + bli, tl - mi);
         Begin(p); Line(p, 0, hook); Arc(p, ar, fmin(br, hook - .5), ar, fmin(br, hook - .5), 2, 3, n); Arc(p, ar, top, ar, top, 3, 4, n); Line(p, r, tr - m); Curve(p, r, tr, r - m * kr, tr + m);
@@ -130,9 +135,11 @@ double RGDraw(int digit, double h, double weight, double wide, RGOutline *o) {
         }
         break; }
     case 4: {
-        double bar = At(kBar4, h) + f - (B - At(kB, h)) / 2, r = W - X(kRight4), s = r - V, k = At(kSlant4, h) * weight;
-        double x0 = s - ((X(kW[4]) - X(kRight4) - At(kV, h)) - X(kTop4)) * k / At(kSlant4, h), slope = x0 / (bar - 4 - f);
-        double meet = f + (x0 + k - s) / slope;   // where the slanted line runs into the upright one
+        double bar = At(kBar4, h) + f - (B - At(kB, h)) / 2, r = W - X(kRight4), s = r - V, high = bar - 4 - f, down = fmin(At(kApex4, h) * (.35 + .65 * weight), .4 * high);
+        // The slanted line meets the upright one `down` below the top, whatever the width and the thickness.
+        double k = V, slope = 0, x0 = s;
+        for (int i = 0; i < 8; i++) { x0 = (s - k) / (1 - down / high); slope = x0 / high; k = Slant(V, slope); }
+        double meet = f + down;
         Begin(p); Line(p, 0, bar - 4); Line(p, x0, f); Line(p, r, f); Line(p, r, bar); Line(p, W, bar); Line(p, W, bar + B); Line(p, r, bar + B); Line(p, r, g); Line(p, s, g); Line(p, s, bar + B); Line(p, 0, bar + B); End(p);
         Begin(p); Line(p, s, bar); Line(p, s, meet); Line(p, x0 + k - (bar - f) * slope, bar); End(p);
         break; }
@@ -156,7 +163,7 @@ double RGDraw(int digit, double h, double weight, double wide, RGOutline *o) {
         if (digit == 9) for (int i = 0; i < p->n; i++) { o->x[i] = W - o->x[i]; o->y[i] = h - o->y[i]; }
         break; }
     case 7: {
-        double r = X(kFoot7) + more * .5, l = r - At(kSlant7, h) * weight, k = (W - r) / (g - f - B * .95);
+        double r = X(kFoot7) + more * .5, k = (W - r) / (g - f - B * .95), l = r - Slant(V, k);
         Begin(p); Line(p, 0, f); Line(p, W, f); Line(p, W, f + B * .95); Line(p, r, g); Line(p, l, g); Line(p, l + k * (g - f - B), f + B); Line(p, 0, f + B); End(p);
         break; }
     }
