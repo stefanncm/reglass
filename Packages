@@ -1,36 +1,4 @@
 Package: com.stefanncm.reglass
-Version: 0.2.37
-Architecture: iphoneos-arm64e
-Maintainer: stefanncm
-Installed-Size: 1096
-Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
-Filename: debs/Reglass_0.2.37_roothide_iphoneos-arm64e.deb
-Size: 377350
-MD5sum: 6668f8fd275634fcc0fc454b7f5dae0a
-SHA1: 4356bc1814e7f26bbb3677aacd59893fda4cac65
-SHA256: 561adf35cfbd81c2f0ccb9ec9925be457206f8c756a4a4ff962d19b780f5f0fb
-Section: Tweaks
-Description: The iOS 27 look inside your apps: glass tab bars, buttons and toolbars, menus, pop-ups, switches and sliders. Early test version for iOS 15.0 - 17.3.1, so far only tested on 17.3.1.
-Author: stefanncm
-Name: Reglass
-
-Package: com.stefanncm.reglass
-Version: 0.2.37
-Architecture: iphoneos-arm64
-Maintainer: stefanncm
-Installed-Size: 1096
-Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
-Filename: debs/Reglass_0.2.37_rootless_iphoneos-arm64.deb
-Size: 377572
-MD5sum: 508291eb768e0980e49dfbd937824b20
-SHA1: 6a19f548e858caf2863b056f2c9eb8fdf16a8ea9
-SHA256: cae7059fd87c1778154d304e9a3f2c1d053301c2975fb2f62dae02cbdd5a936e
-Section: Tweaks
-Description: The iOS 27 look inside your apps: glass tab bars, buttons and toolbars, menus, pop-ups, switches and sliders. Early test version for iOS 15.0 - 17.3.1, so far only tested on 17.3.1.
-Author: stefanncm
-Name: Reglass
-
-Package: com.stefanncm.reglass
 Version: 0.2.38
 Architecture: iphoneos-arm64e
 Maintainer: stefanncm
@@ -153,6 +121,38 @@ Size: 398890
 MD5sum: abd22be93a992d931f7060c8648906c7
 SHA1: 004ec3c91eebc375610dbe1a692a84b6250b6da5
 SHA256: d8b97bbb5886093c317ed3466ed71f87a7b81608023d2b7cb8ed57c0886abb25
+Section: Tweaks
+Description: The iOS 27 look inside your apps: glass tab bars, buttons and toolbars, menus, pop-ups, switches and sliders. Early test version for iOS 15.0 - 17.3.1, so far only tested on 17.3.1.
+Author: stefanncm
+Name: Reglass
+
+Package: com.stefanncm.reglass
+Version: 0.2.42
+Architecture: iphoneos-arm64
+Maintainer: stefanncm
+Installed-Size: 1144
+Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
+Filename: debs/Reglass_0.2.42_rootless_iphoneos-arm64.deb
+Size: 401514
+MD5sum: 8ba3549b74bb20449a3941c081779787
+SHA1: 32fde9ae9096b57513c8b1f205c5bde66eef32c7
+SHA256: 29935ea7f9b2030dee48c2676eb9e957ca056b667be1dfd63f1e8bcfefb67bad
+Section: Tweaks
+Description: The iOS 27 look inside your apps: glass tab bars, buttons and toolbars, menus, pop-ups, switches and sliders. Early test version for iOS 15.0 - 17.3.1, so far only tested on 17.3.1.
+Author: stefanncm
+Name: Reglass
+
+Package: com.stefanncm.reglass
+Version: 0.2.42
+Architecture: iphoneos-arm64e
+Maintainer: stefanncm
+Installed-Size: 1144
+Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
+Filename: debs/Reglass_0.2.42_roothide_iphoneos-arm64e.deb
+Size: 401286
+MD5sum: 936a6febba9a75cc3ca4f549db8aa77a
+SHA1: 14b743d259cb4ba9731656e2b92daeac8afa6046
+SHA256: e7ec233eeecb449ab81b06ea2c39e516d09901d3ed4ddfb5ba98884873d0b1e7
 Section: Tweaks
 Description: The iOS 27 look inside your apps: glass tab bars, buttons and toolbars, menus, pop-ups, switches and sliders. Early test version for iOS 15.0 - 17.3.1, so far only tested on 17.3.1.
 Author: stefanncm
