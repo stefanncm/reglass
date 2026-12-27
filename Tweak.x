@@ -2469,6 +2469,7 @@ static void Describe(UIView *v, int depth, NSMutableString *out) {
     }
     if ([v isKindOfClass:UIVisualEffectView.class]) [more appendFormat:@" effect %@ back %d content %d", NSStringFromClass([((UIVisualEffectView *)v).effect class]), (int)BackEffects((UIVisualEffectView *)v).count, [([v respondsToSelector:NSSelectorFromString(@"contentEffects")] ? [v valueForKey:@"contentEffects"] : nil) count] > 0];
     if (IsClass(v, @"MTMaterialView")) @try { [more appendFormat:@" material %@ %@ weight %@%@", [v valueForKey:@"recipeName"], [v valueForKey:@"recipe"], [v valueForKey:@"weighting"], [[v valueForKey:@"captureOnly"] boolValue] ? @" capture" : @""]; } @catch (NSException *e) {}
+    if (IsClass(v, @"MTMaterialView")) @try { [more appendFormat:@" still %@ zoom %@ scale %@", [v.layer valueForKey:@"reduceMotionEnabled"], [v valueForKey:@"zoomEnabled"], [v.layer valueForKey:@"backdropScale"]]; } @catch (NSException *e) {}
     if (v.layer.mask) [more appendFormat:@" mask %@", NSStringFromClass(v.layer.mask.class)];
     if (v.layer.compositingFilter) [more appendFormat:@" filter %@", v.layer.compositingFilter];
     if ([v isKindOfClass:UITabBar.class]) [more appendFormat:@" owner %@", [(id)((UITabBar *)v).delegate class]];

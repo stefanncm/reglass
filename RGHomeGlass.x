@@ -219,6 +219,17 @@ static void Weigh(UIView *m, BOOL on) {
     sMine = YES; v.weighting = want; sMine = NO;
 }
 
+// With Reduce Motion off iOS also zooms what is behind some materials, and draws one with a pane in it (or a
+// thinned one) without its round corners: cards and tiles as rectangles (0.2.47). So a dressed material is
+// told what iOS tells all of them with Reduce Motion on. That is about its background only; nothing else
+// moves less.
+static void Still(UIView *m, BOOL on) {
+    SEL get = NSSelectorFromString(@"isReduceMotionEnabled"), set = NSSelectorFromString(@"setReduceMotionEnabled:");
+    if (![m.layer respondsToSelector:set] || ![m.layer respondsToSelector:get]) return;
+    BOOL want = on || UIAccessibilityIsReduceMotionEnabled();
+    if (((BOOL (*)(id, SEL))objc_msgSend)(m.layer, get) != want) ((void (*)(id, SEL, BOOL))objc_msgSend)(m.layer, set, want);
+}
+
 static void Dress(UIView *m) {
     RGPane *pane = PaneOf(m);
     RGPart p = m.window ? PartOf(m) : RGPartNone;
@@ -226,7 +237,7 @@ static void Dress(UIView *m) {
     BOOL on = p == RGPartModule ? CCOn() && z.width >= 30 && z.height >= 30 && Same(z, m.superview.bounds.size) :
               p == RGPartNote   ? NotesOn() && z.width >= 20 && z.height >= 20 : p == RGPartBack && CCOn();
     if (m.window) Weigh(m, on && p == RGPartNote);
-    if (!on) { if (pane && m.window) pane.hidden = YES; return; }
+    if (!on) { if (pane && m.window) { pane.hidden = YES; Still(m, NO); } return; }
     if (!pane) {
         static BOOL counted[4];
         if (!counted[p]) { counted[p] = YES; RGGuardHomePart(); }
@@ -243,6 +254,7 @@ static void Dress(UIView *m) {
     }
     if (pane.part != p) { pane.part = p; [pane colour]; }
     if (pane.hidden) pane.hidden = NO;
+    Still(m, YES);
     if (!CGRectEqualToRect(pane.frame, m.bounds)) pane.frame = m.bounds;
     [pane round:MIN(RadiusOf(m), MIN(z.width, z.height) / 2)];
     if (p == RGPartNote && DarkUnder(pane) && [NSStringFromClass(m.superview.class) isEqualToString:@"NCToggleControl"]) WhiteCross(m.superview);
@@ -476,6 +488,12 @@ static void Recolour(UIView *button) {
 %end
 %end
 
+%group MotionSwitch
+%hook MTMaterialView
+- (void)_reduceMotionStatusDidChange { %orig; RGPane *p = PaneOf(self); if (p && !p.hidden) TRY(Still(self, YES)); }
+%end
+%end
+
 %group Tile
 %hook CCUIContentModuleContentContainerView
 - (void)layoutSubviews { %orig; RoundTile(self); }
@@ -574,6 +592,7 @@ void RGStartHomeGlass(void) {
     NSString *m = @"MTMaterialView", *slider = @"_CCUIBaseSliderContentView", *corner = @"_setContinuousCornerRadius:";
     if (!Owns(m, @"layoutSubviews", 0) || !Owns(m, @"didMoveToWindow", 0) || !Owns(m, @"setWeighting:", 1) || !Owns(m, corner, 1)) return;
     %init(Materials);
+    if (Owns(m, @"_reduceMotionStatusDidChange", 0)) %init(MotionSwitch);
     if (!RG.controlCenter || !sTile) return;
     if (Owns(@"CCUIContentModuleContentContainerView", @"layoutSubviews", 0)) %init(Tile);
     if (class_getInstanceMethod(sTile, NSSelectorFromString(corner))) %init(TileCorner);
