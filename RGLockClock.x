@@ -16,11 +16,9 @@ static long long sAwake = LLONG_MIN;    // the backlight as it is while the phon
 static char kClock;
 static CGFloat sBottom;                 // where the tall digits end on the screen, 0: as iOS has it
 static CGFloat sTop;                    // and where they begin
-static BOOL sLow;                       // the widgets are down by the buttons
+static BOOL sLow;                       // there are widgets under it
+static CGFloat sBelow;                  // what they take up below the clock
 static double sNow = 1;                 // the height right now: lower than chosen while notifications need the room
-static BOOL sMoving;
-static CGFloat sCoarse = 2;             // the drawings while the clock moves
-static CGFloat sDraw;                   // scale of the drawings, 0: the screen's
 static __weak UIViewController *sList;  // CSCombinedListViewController
 static void Follow(void);
 
@@ -66,7 +64,7 @@ static void Walk(void *info, const CGPathElement *e) {
     if (e->type == kCGPathElementMoveToPoint) { Begin(p); Put(p, q[0].x, q[0].y); return; }
     if (e->type == kCGPathElementCloseSubpath || !p->n) return;
     double x = p->x[p->n - 1], y = p->y[p->n - 1];
-    const int k = 32;
+    const int k = e->type == kCGPathElementAddLineToPoint ? (int)MIN(MAX(hypot(q[0].x - x, q[0].y - y) / 3, 1), 24) : 14;
     for (int i = 1; i <= k; i++) {
         double t = (double)i / k, u = 1 - t;
         if (e->type == kCGPathElementAddLineToPoint) Put(p, x + (q[0].x - x) * t, y + (q[0].y - y) * t);
@@ -146,7 +144,7 @@ static CGPathRef TallPath(UILabel *l, double s, CGFloat most, CGSize *size) CF_R
 
 static void Clock(UIView *time);
 
-@implementation RGClock { UIView *_blur; CALayer *_shape; CAShapeLayer *_cut, *_body; UIImageView *_fill, *_edge; }
+@implementation RGClock { UIView *_blur; CALayer *_shape; CAShapeLayer *_cut, *_body, *_inside, *_shade, *_glow, *_rim, *_line; CALayer *_light; UIImageView *_fill, *_edge; }
 
 - (instancetype)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) {
@@ -159,6 +157,16 @@ static void Clock(UIView *time);
         _cut = [CAShapeLayer layer]; _body = [CAShapeLayer layer];
         [self addSubview:_fill]; [self addSubview:_edge];
         [_fill.layer addSublayer:_body];
+        // The edge of the tall digits in lines and shadows, so that it moves with them: shadows fall in from all around.
+        _light = [CALayer layer]; _inside = [CAShapeLayer layer]; _shade = [CAShapeLayer layer]; _glow = [CAShapeLayer layer]; _rim = [CAShapeLayer layer]; _line = [CAShapeLayer layer];
+        for (CAShapeLayer *k in @[ _shade, _glow ]) { k.fillRule = kCAFillRuleEvenOdd; k.fillColor = UIColor.blackColor.CGColor; [_light addSublayer:k]; }
+        _shade.shadowColor = UIColor.blackColor.CGColor; _shade.shadowOffset = CGSizeMake(1.5, 3.5); _shade.shadowRadius = 4.5;
+        _glow.shadowColor = UIColor.whiteColor.CGColor; _glow.shadowOffset = CGSizeMake(-1, -2.5); _glow.shadowRadius = 3;
+        _rim.fillColor = _line.fillColor = nil; _rim.strokeColor = UIColor.whiteColor.CGColor; _rim.lineWidth = 2;
+        _line.strokeColor = UIColor.blackColor.CGColor; _line.lineWidth = 1.6; _line.opacity = .16;
+        _rim.lineJoin = _line.lineJoin = kCALineJoinRound;
+        [_light addSublayer:_rim]; _light.mask = _inside;
+        [_edge.layer addSublayer:_line]; [_edge.layer addSublayer:_light];
     }
     return self;
 }
@@ -172,7 +180,7 @@ static void Clock(UIView *time);
 
 static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
     UIGraphicsImageRendererFormat *f = [UIGraphicsImageRendererFormat preferredFormat];
-    f.opaque = NO; if (sDraw > 0) f.scale = sDraw; f.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
+    f.opaque = NO; f.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
     return [[[UIGraphicsImageRenderer alloc] initWithSize:z format:f] imageWithActions:^(UIGraphicsImageRendererContext *x) { b(x.CGContext, (CGRect){ CGPointZero, z }); }];
 }
 
@@ -183,10 +191,28 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
     return r;
 }
 
+- (void)showPath:(CGPathRef)path size:(CGSize)z strength:(float)s {
+    CGAffineTransform in = CGAffineTransformMakeTranslation(kRoom, kRoom);
+    CGPathRef digits = CGPathCreateCopyByTransformingPath(path, &in);
+    CGMutablePathRef around = CGPathCreateMutable();
+    CGPathAddRect(around, NULL, CGRectMake(-30, -30, z.width + 60, z.height + 60));
+    CGPathAddPath(around, NULL, digits);
+    CGFloat line = MIN(RG.highlights / .7f, 1.2f), scale = UIScreen.mainScreen.scale;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    for (CAShapeLayer *k in @[ _cut, _body, _inside, _rim, _line ]) { k.path = digits; k.contentsScale = scale; }
+    for (CAShapeLayer *k in @[ _shade, _glow ]) { k.path = around; k.contentsScale = scale; }
+    _shade.shadowOpacity = .34 * (1 - .45 * s); _glow.shadowOpacity = .44 * line; _rim.opacity = .62 * line;
+    _fill.image = nil; _edge.image = nil;
+    _body.hidden = _line.hidden = _light.hidden = NO;
+    if (_blur && _blur.layer.mask != _cut) _blur.layer.mask = _cut;
+    [CATransaction commit];
+    CGPathRelease(around); CGPathRelease(digits);
+}
+
 - (void)showLabel:(UILabel *)l colour:(UIColor *)colour dim:(BOOL)dim {
     CGFloat most = MIN(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height) - 34;
     float s = RG.clockGlass;
-    NSString *is = [NSString stringWithFormat:@"%@|%@|%@|%.2f|%.2f|%d|%.3f|%d", l.text, l.font, NSStringFromCGSize(l.bounds.size), s, RG.highlights, RG.clockTall > .02, sNow, sMoving];
+    NSString *is = [NSString stringWithFormat:@"%@|%@|%@|%.2f|%.2f|%d|%.3f", l.text, l.font, NSStringFromCGSize(l.bounds.size), s, RG.highlights, RG.clockTall > .02, sNow];
     if (![is isEqualToString:self.drawn]) {
         self.drawn = is;
         CGPathRef path = NULL; CGSize tall = CGSizeZero;
@@ -197,8 +223,8 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
             self.ink = CGRectMake((l.bounds.size.width - tall.width) / 2, base - tall.height / sNow, tall.width, tall.height);
         }
         CGSize z = [self room:l].size;
-        CFTimeInterval began = CACurrentMediaTime();
-        sDraw = path && sMoving ? sCoarse : 0;   // while it moves the edge is drawn coarser; the digits themselves stay sharp
+        if (path) { [self showPath:path size:z strength:s]; CGPathRelease(path); }
+        else {
         // iOS's own label draws, so spacing and figures are the same.
         UILabel *mine = [[UILabel alloc] initWithFrame:(CGRect){ CGPointZero, l.bounds.size }];
         mine.font = l.font;
@@ -217,10 +243,8 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
         } else { mine.text = l.text; mine.textColor = UIColor.whiteColor; }
         UIImage *shape = Draw(z, ^(CGContextRef c, CGRect r) {
             CGContextTranslateCTM(c, kRoom, kRoom);
-            if (path) { CGContextSetFillColorWithColor(c, UIColor.whiteColor.CGColor); CGContextAddPath(c, path); CGContextFillPath(c); }
-            else [mine drawTextInRect:mine.bounds];
+            [mine drawTextInRect:mine.bounds];
         });
-
         UIImage *around = Draw(z, ^(CGContextRef c, CGRect r) { CGContextSetFillColorWithColor(c, UIColor.whiteColor.CGColor); CGContextFillRect(c, r); [shape drawInRect:r blendMode:kCGBlendModeDestinationOut alpha:1]; });
         // What falls from the surroundings into the digits: a shade from above, light from below, a thin line.
         UIImage *(^inner)(CGSize, CGFloat, UIColor *, int) = ^(CGSize off, CGFloat blur, UIColor *with, int times) {
@@ -243,24 +267,13 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
             [shade drawInRect:r]; [light drawInRect:r blendMode:kCGBlendModeNormal alpha:.8 * line]; [rim drawInRect:r blendMode:kCGBlendModeNormal alpha:.75 * line];
         });
         [CATransaction begin]; [CATransaction setDisableActions:YES];
-        if (path) {
-            CGAffineTransform in = CGAffineTransformMakeTranslation(kRoom, kRoom);
-            CGPathRef moved = CGPathCreateCopyByTransformingPath(path, &in);
-            _cut.path = _body.path = moved;
-            _cut.contentsScale = _body.contentsScale = UIScreen.mainScreen.scale;
-            CGPathRelease(moved); CGPathRelease(path);
-            _fill.image = nil;
-        } else {
-            _shape.contents = (id)shape.CGImage; _shape.contentsScale = shape.scale;
-            _fill.image = [shape imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-        }
-        _body.hidden = !path;
-        CALayer *mask = path ? _cut : _shape;
-        if (_blur && _blur.layer.mask != mask) _blur.layer.mask = mask;
-        if (sDraw > 1 && CACurrentMediaTime() - began > .009) sCoarse = 1;   // too slow for this phone
-        sDraw = 0;
+        _shape.contents = (id)shape.CGImage; _shape.contentsScale = shape.scale;
+        _fill.image = [shape imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        _body.hidden = _line.hidden = _light.hidden = YES;
+        if (_blur && _blur.layer.mask != _shape) _blur.layer.mask = _shape;
         _edge.image = edge;
         [CATransaction commit];
+        }
     }
     if (![_fill.tintColor isEqual:colour]) _fill.tintColor = colour;
     if (!_body.hidden) { [CATransaction begin]; [CATransaction setDisableActions:YES]; _body.fillColor = colour.CGColor; [CATransaction commit]; }
@@ -276,7 +289,7 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
     CGRect b = { CGPointZero, [self room:l].size };
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     for (UIView *v in self.subviews) if (!CGRectEqualToRect(v.frame, b)) v.frame = b;
-    for (CALayer *k in @[ _shape ?: _cut, _cut, _body ]) if (!CGRectEqualToRect(k.frame, b)) k.frame = b;
+    for (CALayer *k in @[ _shape ?: _cut, _cut, _body, _inside, _shade, _glow, _rim, _line, _light ]) if (!CGRectEqualToRect(k.frame, b)) k.frame = b;
     [CATransaction commit];
 }
 @end
@@ -328,8 +341,7 @@ static void Clock(UIView *time) {
 
 // MARK: widgets
 
-// A tall clock takes their place, so they go down to just above the buttons, as on iOS 27. iOS's own layout puts
-// them back whenever it runs; this comes after it.
+// They stay under the clock and go with its lower edge. iOS's own places aren't touched: only what is drawn is moved.
 static UIView *Sheet(UIView *v) { while (v && ![NSStringFromClass(v.class) isEqualToString:@"CSCoverSheetView"]) v = v.superview; return v; }
 
 // The row with the widgets, and the view that colours it; found by name, or by what they are.
@@ -344,52 +356,52 @@ static UIView *Around(UIView *row) { while (row && ![NSStringFromClass(row.class
 
 static void Widgets(UIView *screen) {
     TRY({
-        UIView *row = Row(screen), *around = Around(row), *sheet = Sheet(screen);
-        CGSize z = sheet.bounds.size;
-        BOOL was = sLow;
-        BOOL low = RG.enabled && RG.lockClock && sBottom > 0 && RG.clockTall > .1 && sheet && z.height > z.width
-            && [row isKindOfClass:UIView.class] && [around isKindOfClass:UIView.class] && !row.hidden && [row isDescendantOfView:around] && row.superview;
+        UIView *row = Row(screen), *around = Around(row);
+        if (!row) return;
+        CGFloat one = (sBottom - sTop) / MAX(sNow, 1), more = 0;
+        BOOL low = RG.enabled && RG.lockClock && sBottom > 0 && !row.hidden && around && row.superview && screen.bounds.size.height > screen.bounds.size.width;
         BOOL any = NO;   // the row is there without widgets too
         if (low) for (UIView *a in row.subviews) if (a.subviews.count) any = YES;
-        low = low && any;
-        if (low) {   // held against the sheet: the clock may scroll away, they don't
-            CGFloat h = row.bounds.size.height, y = z.height - 118 - h;
-            CGFloat there = [sheet convertPoint:CGPointMake(0, y) toView:around].y;
-            [UIView performWithoutAnimation:^{
-                CGRect a = around.bounds, f = around.frame;
-                if (a.size.height < there + h) { f.size.height = there + h + 40; around.frame = f; [around layoutIfNeeded]; }
-                CGRect g = row.frame; CGFloat to = [sheet convertPoint:CGPointMake(0, y) toView:row.superview].y;
-                if (fabs(g.origin.y - to) > .3) { g.origin.y = to; row.frame = g; }
-            }];
+        sLow = low && any;
+        sBelow = 0;
+        if (sLow) {
+            CGRect at = [row.superview convertRect:row.frame toView:screen];
+            if (at.origin.y > sTop + one * .6) { sBelow = MAX(CGRectGetMaxY(at) - (sTop + one), 0); more = one * (sNow - 1); }
+            else sLow = NO;   // beside the clock, not under it
         }
-        sLow = low;
-        if (!low && was && [row isKindOfClass:UIView.class]) row.alpha = 1;
-        SEL lay = NSSelectorFromString(@"layoutListView");
-        if (low != was && [sList respondsToSelector:lay]) dispatch_async(dispatch_get_main_queue(), ^{ TRY({ ((void (*)(id, SEL))objc_msgSend)(sList, lay); }) });
+        if (more > 0) {   // what colours them has to reach as far
+            CGRect f = around.frame; CGFloat need = CGRectGetMaxY([row.superview convertRect:row.frame toView:around]) + one * (Taller() - 1) + 10;
+            if (around.bounds.size.height < need - 1) [UIView performWithoutAnimation:^{ CGRect g = f; g.size.height = need; around.frame = g; [around layoutIfNeeded]; }];
+        }
+        if (fabs(row.layer.sublayerTransform.m42 - more) > .05) {
+            [CATransaction begin]; [CATransaction setDisableActions:YES];
+            row.layer.sublayerTransform = CATransform3DMakeTranslation(0, more, 0);
+            [CATransaction commit];
+        }
     });
 }
 
 // MARK: the clock makes room for notifications
 
-// The highest of all that is to be seen in the list, and whether something lies over the widgets. As it is on the
-// screen at this moment, animations included.
-static void Look(CALayer *l, CALayer *sheet, float alpha, int deep, CGRect widgets, CGFloat *top, CGFloat *over) {
-    CALayer *p = l.presentationLayer ?: l;
-    alpha *= p.opacity;
-    if (p.hidden || alpha < .1 || deep > 14) return;
-    id v = l.delegate;
-    if ([v isKindOfClass:UIView.class]) {
-        NSString *is = NSStringFromClass([v class]);
-        if (([is hasPrefix:@"NCNotificationList"] && [is hasSuffix:@"Cell"]) || [is isEqualToString:@"NCNotificationListSectionHeaderView"] || [is hasPrefix:@"CSAdjunctItem"]) {
-            CGRect r = [p convertRect:p.bounds toLayer:sheet.presentationLayer ?: sheet];
-            if (r.size.height < 4 || CGRectGetMaxY(r) < 0 || r.origin.y > sheet.bounds.size.height) return;
-            *top = MIN(*top, r.origin.y);
-            CGRect both = CGRectIntersection(r, widgets);
-            if (!CGRectIsNull(both) && both.size.width > 4) *over = MAX(*over, both.size.height);
-            return;
+// The highest of all that is to be seen in the list, in points of the sheet. Animated layers count as they are on the
+// screen at this moment, all others as they were just set: so the clock isn't a frame behind the finger.
+// zero: where the layer's own y = 0 lies.
+static void Look(CALayer *l, CGFloat zero, float alpha, int deep, CGFloat high, CGFloat *top) {
+    for (CALayer *k in l.sublayers.copy) {
+        CALayer *p = k.animationKeys.count ? k.presentationLayer ?: k : k;
+        float a = alpha * p.opacity;
+        if (p.hidden || a < .1) continue;
+        CGRect f = p.frame; CGFloat y = zero + f.origin.y;
+        id v = k.delegate;
+        if ([v isKindOfClass:UIView.class]) {
+            NSString *is = NSStringFromClass([v class]);
+            if (([is hasPrefix:@"NCNotificationList"] && [is hasSuffix:@"Cell"]) || [is isEqualToString:@"NCNotificationListSectionHeaderView"] || [is hasPrefix:@"CSAdjunctItem"]) {
+                if (f.size.height >= 4 && y + f.size.height > 0 && y < high) *top = MIN(*top, y);
+                continue;
+            }
         }
+        if (deep < 14) Look(k, y - p.bounds.origin.y, a, deep + 1, high, top);
     }
-    for (CALayer *k in l.sublayers.copy) Look(k, sheet, alpha, deep + 1, widgets, top, over);
 }
 
 @interface RGClockTick : NSObject
@@ -400,27 +412,28 @@ static void Step(void) {
     TRY({
         UIView *time = nil; for (UIView *t in sTimes.allObjects) if (t.window && Sheet(t)) time = t;
         UIView *screen = time; while (screen && ![NSStringFromClass(screen.class) isEqualToString:@"CSProminentDisplayView"]) screen = screen.superview;
-        UIView *sheet = Sheet(time), *row = Row(screen);
+        UIView *sheet = Sheet(time);
         if (!screen || !sheet) { sUntil = 0; return; }
-        CGFloat top = 1e6, over = 0;
-        CGRect w = sLow && [row isKindOfClass:UIView.class] ? CGRectInset([row convertRect:row.bounds toView:sheet], 0, 2) : CGRectNull;
+        CGFloat top = 1e6;
         UIView *list = sList.viewIfLoaded;
-        if (list.window) Look(list.layer, sheet.layer, 1, 0, w, &top, &over);
+        if (list.window) Look(list.layer, [list convertPoint:CGPointZero toView:sheet].y, 1, 0, sheet.bounds.size.height, &top);
         double want = Taller();
         RGClock *g = objc_getAssociatedObject(time, &kClock);
         if (g && !g.hidden && !CGRectIsNull(g.ink) && top < 1e5) {
             CGFloat from = sTop, one = g.ink.size.height / sNow;
             // Measured from where the clock rests, not from where it has scrolled to: it comes back low and then grows.
-            if (one > 10) want = MIN(MAX((top - 14 - from) / one, 1), want);
+            if (one > 10) want = MIN(MAX((top - 14 - sBelow - from) / one, 1), want);
         }
-        if (fabs(want - sNow) > .004) {   // a jump is walked, a finger is followed
-            double d = want - sNow;
-            sNow = fabs(d) > .25 ? sNow + d * .3 : want;
-            sMoving = YES; sUntil = MAX(sUntil, CACurrentMediaTime() + .2);
+        if (fabs(want - sNow) > .002) {   // a jump is walked, a finger is followed
+            static BOOL walk; static CFTimeInterval last;
+            CFTimeInterval t = CACurrentMediaTime(); double d = want - sNow, dt = MIN(MAX(t - last, 0), 1 / 30.);
+            last = t;
+            if (fabs(d) > .25) walk = YES; else if (fabs(d) < .012) walk = NO;
+            sNow = walk ? sNow + d * (1 - exp(-dt / .065)) : want;
+            sUntil = MAX(sUntil, CACurrentMediaTime() + .2);
             Clock(time);
         }
         Widgets(screen);
-        if (sLow) { CGFloat a = MIN(MAX(1 - over / 20, 0), 1); if (fabs(row.alpha - a) > .01) row.alpha = a; }   // never two things over each other
     });
 }
 @implementation RGClockTick
@@ -428,7 +441,6 @@ static void Step(void) {
     Step();
     if (CACurrentMediaTime() < sUntil) return;
     [l invalidate]; sLink = nil;
-    if (sMoving) { sMoving = NO; for (UIView *t in sTimes.allObjects) Clock(t); }   // at rest: the fine drawing
 }
 @end
 
@@ -437,10 +449,10 @@ static void Follow(void) {
     sUntil = CACurrentMediaTime() + .8;
     if (sLink) return;
     sLink = [CADisplayLink displayLinkWithTarget:RGClockTick.class selector:@selector(tick:)];
+    if (@available(iOS 15.0, *)) sLink.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
     [sLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 
-// Room for them under the notifications.
 static NSString *sInsets = @"-";
 static BOOL Insets(void) {
     Class c = NSClassFromString(@"CSCombinedListViewController"); SEL s = NSSelectorFromString(@"_listViewDefaultContentInsets");
@@ -450,7 +462,6 @@ static BOOL Insets(void) {
     IMP now = imp_implementationWithBlock(^UIEdgeInsets(id me) {
         UIEdgeInsets i = before(me, s);
         sInsets = [NSString stringWithFormat:@"%.0f %.0f", i.top, i.bottom];
-        if (sLow) { i.bottom += 86; if (i.top > 260) i.top -= 80; }   // their old place is free
         return i;
     });
     method_setImplementation(m, now);
@@ -500,7 +511,7 @@ void RGStartLockClock(void) {
     sNow = Taller();
     NSString *list = @"CSCombinedListViewController";
     for (NSString *m in @[ @"_layoutListView", @"viewDidLoad" ]) if (After(list, m, ^(id c) { sList = c; Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
-    for (NSString *m in @[ @"scrollViewDidScroll:", @"notificationStructuredListViewControllerDidUpdateVisibleContentExtent:" ]) if (AfterSet(list, m, ^(id c) { sList = c; Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
+    for (NSString *m in @[ @"scrollViewDidScroll:", @"notificationStructuredListViewControllerDidUpdateVisibleContentExtent:" ]) if (AfterSet(list, m, ^(id c) { sList = c; Follow(); if (sLink) Step(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
     if (Insets()) sHooks = [sHooks stringByAppendingString:@" insets"];
     // A new minute, font or colour doesn't always bring a layout with it.
     for (NSString *m in @[ @"setDate:", @"setOverrideString:", @"setPrimaryFont:", @"setPrimaryTextColor:" ])
@@ -510,4 +521,4 @@ void RGStartLockClock(void) {
         if (AfterSet(@"_UIAnimatingLabel", m, label)) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
 }
 
-NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"clock %d %.2f tall %.2f to %.0f now %.2f widgets down %d insets %@ list %d hooks %@ times %d %@ error %@", RG.lockClock, RG.clockGlass, RG.clockTall, sBottom, sNow, sLow, sInsets, sList != nil, sHooks, (int)sTimes.count, sLast, sFailed]; }
+NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"clock %d %.2f tall %.2f to %.0f now %.2f widgets %d %.0f insets %@ list %d hooks %@ times %d %@ error %@", RG.lockClock, RG.clockGlass, RG.clockTall, sBottom, sNow, sLow, sBelow, sInsets, sList != nil, sHooks, (int)sTimes.count, sLast, sFailed]; }

@@ -460,7 +460,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Left is iOS's own height, right is the tallest. With a taller clock the widgets move down above the flashlight and the camera. No respring needed.</string>
+			<string>Left is iOS's own height, right is the tallest. The widgets stay under the clock. It makes room when notifications come up. No respring needed.</string>
 			<key>label</key>
 			<string>Clock Height</string>
 		</dict>
