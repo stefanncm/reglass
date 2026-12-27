@@ -110,9 +110,10 @@ static CGPathRef TallPath(UILabel *l, double s, CGFloat most, CGSize *size) CF_R
     // screen, so that it doesn't change from one minute to the next; it goes back together with the height.
     double bold = stem * (1 + .147 * (s - 1)), full = Taller() > 1.02 ? MIN(MAX((s - 1) / (Taller() - 1), 0), 1) : 1;
     double widest = MAX(WidthOf([[NSAttributedString alloc] initWithString:@"00:00" attributes:[t attributesAtIndex:0 effectiveRange:NULL]]), 1);
-    double room = most - 4.6 * MAX(bold - stem, 0);   // what bolder strokes and their gaps take
-    double k = 1 + RG.clockWide * full * MAX(room / widest - 1, 0);
-    if (k * wide * fit > room) k = MAX(room / (wide * fit), .5);
+    // A width of k * w and strokes of `bold` take k * w + 4.6 * (bold - stem * k) with the gaps, while strokes still have to be thickened.
+    double (^most1)(double) = ^(double w) { double a = most / w; return a >= bold / stem || w <= 5 * stem ? a : (most - 4.6 * bold) / (w - 4.6 * stem); };
+    double k = 1 + RG.clockWide * full * MAX(most1(widest) - 1, 0);
+    k = MAX(MIN(k, most1(MAX(wide * fit, 1))), .5);
     double v = MIN(s / k, 1);   // wider than tall: the height stays
     k *= fit; s *= fit; bold *= fit;
     double e = MAX((bold - stem * k) / 2, 0);   // by this much the outline moves out on each side
