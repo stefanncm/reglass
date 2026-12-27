@@ -21,6 +21,12 @@ extern RGSettings RG;
 void RGStartRelay(void);     // in SpringBoard: hands the settings to every app
 void RGLoadSettings(void);   // in apps
 BOOL RGIsFilePicker(void);
+BOOL RGIsPhotoPicker(void);   // RGSearch.x
+BOOL RGIsSpotlight(void);
+void RGStartSpotlight(void);
+void RGStartPicker(void);
+void RGAskPicker(void);
+extern BOOL RGOwnKeys;       // Spotlight: this process draws its keyboard itself
 
 // RGGuard.m
 BOOL RGGuardAllows(void);    // NO when this app crashed several times in a row with Reglass

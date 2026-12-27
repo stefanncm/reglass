@@ -2629,6 +2629,7 @@ static void CopyDiagnostics(void) {
     if (RGKeyboardNote()) [out appendFormat:@"\n-- keyboard\n%@", RGKeyboardNote()];
     UIPasteboard.generalPasteboard.string = out;
     RGAskKeyboard();
+    if (!RGIsPhotoPicker()) RGAskPicker();
     for (UIWindow *w in Windows()) for (UIViewController *c = w.rootViewController; c; c = c.presentedViewController)
         if ([c isKindOfClass:NSClassFromString(@"UIActivityViewController")] || RGHelperOf(c, 4)) { RGAskShareHelper(); return; }
 }
@@ -2648,6 +2649,7 @@ static void Refresh(UIView *v) {
 static BOOL WantedHere(void) {
     NSBundle *b = NSBundle.mainBundle;
     NSString *app = b.bundleIdentifier;
+    if (RGIsPhotoPicker()) return YES;  // Apple's photo picker, inside other apps
     if (RGIsFilePicker()) return YES;   // the list of documents Pages, Numbers... show is a small app of its own
     if (![b.bundlePath hasSuffix:@".app"] || !app) return NO;   // no daemons, no extensions
     // Some background services are packaged as apps, like the one that delivers messages
@@ -2683,6 +2685,16 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
             return;
         }
         if (RGIsKeyboardHelper()) { RGLoadSettings(); RGStartKeyboardHelper(); return; }
+        if (RGIsSpotlight()) {
+            RGLoadSettings();
+            if (!RG.enabled || !RG.appOn || !RGGuardAllows()) return;
+            RGGuardStart();
+            StartTurnCounter();
+            RGOwnKeys = YES;
+            if (RG.keyboard) RGStartKeyboard();
+            RGStartSpotlight();
+            return;
+        }
         if (!WantedHere()) return;
         RGLoadSettings();
         if (!RG.enabled || !RG.appOn || !RGGuardAllows()) return;
@@ -2725,6 +2737,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
             %init(ListLast);
         }
 
+        if (RGIsPhotoPicker()) RGStartPicker();
         int token;
         notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) {
             RGLoadSettings();

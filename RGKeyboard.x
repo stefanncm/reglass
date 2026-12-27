@@ -68,6 +68,7 @@ void RGKeyboardRelay(int retry) {   // in SpringBoard; the counter lives as long
 static void Working(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        if (RGOwnKeys) { RGGuardWorking(); return; }   // counted as an app
         if (RGInHome) { RGGuardHomePart(); return; }   // the counter here would be gone together with SpringBoard
         Counter(YES, Counter(NO, 0) + 1);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ Counter(YES, 0); });
@@ -108,7 +109,7 @@ static NSString *ReturnArrow(void) {
     id i = [c respondsToSelector:NSSelectorFromString(@"activeInstance")] ? [c valueForKey:@"activeInstance"] : nil;
     int t = Int(i, @"returnKeyType");
     return last = t == UIReturnKeyDefault ? @"return" : t == UIReturnKeyGo ? @"arrow.right" : t == UIReturnKeyDone ? @"checkmark" :
-        t == UIReturnKeySearch && RGInHome ? @"magnifyingglass" : nil;   // App Library: until something is typed, then it is "go"
+        t == UIReturnKeySearch && (RGInHome || RGOwnKeys) ? @"magnifyingglass" : nil;   // App Library: until something is typed, then it is "go"
 }
 
 static NSString *Mark(void) { return [NSString stringWithFormat:@"-RG%s", RG_VERSION]; }
@@ -543,7 +544,7 @@ static BOOL NoRoom(UIView *back, NSArray<UIView *> *all, CGFloat keys) {
 }
 
 static void Corners(void) {
-    if (!On() || !sWindows.count) return;
+    if (!On() || !sWindows.count || RGOwnKeys) return;   // Spotlight's keyboard has no background of its own
     NSMutableArray<UIView *> *all = [NSMutableArray new], *bars = [NSMutableArray new];
     UIView *spot = nil;
     CGFloat room = 0, real = 0, keys = 0;   // what the app keeps free for the keyboard; the keys and the suggestions
