@@ -151,7 +151,7 @@ jobs:
           cp newdeb/*.deb site/debs/
           # keep the 5 newest versions of each build (rootless and roothide)
           for kind in rootless roothide; do
-            ls -1t site/debs/*_${kind}_*.deb 2>/dev/null | tail -n +6 | xargs -r rm -f
+            ls -1 site/debs/*_${kind}_*.deb 2>/dev/null | sort -rV | tail -n +6 | xargs -r rm -f
           done
           cp repo/CydiaIcon.png repo/icon.png repo/index.html site/
           touch site/.nojekyll
