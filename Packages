@@ -63,34 +63,34 @@ Author: stefanncm
 Name: Reglass
 
 Package: com.stefanncm.reglass
-Version: 0.2.7
-Architecture: iphoneos-arm64e
+Version: 0.2.28
+Architecture: iphoneos-arm64
 Maintainer: stefanncm
-Installed-Size: 780
+Installed-Size: 1028
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
-Filename: debs/Reglass_0.2.7_roothide_iphoneos-arm64e.deb
-Size: 244112
-MD5sum: f08b190b062ec7b30e72657ff475c1a0
-SHA1: 987cce10d2d653153106b755723699496db2a802
-SHA256: 6dd517007bf54f2093819b6c03498f2179eb302e9ae4bac8dd535e121a26b962
+Filename: debs/Reglass_0.2.28_rootless_iphoneos-arm64.deb
+Size: 339056
+MD5sum: c77e41d785a2b3507fbeb4af798492d9
+SHA1: 786fa6f47b2ee6b7e1507d01ed69bf87dc0c786c
+SHA256: ba2fdda65231ee636cfd65033b7d0c4f3bf61fd50a472b064907c6fc8683b371
 Section: Tweaks
-Description: iOS 27's Liquid Glass bars inside apps: floating tab bars, glass bar buttons, toolbars and search fields. For iOS 15.0 - 17.3.1. Early test version, not yet tested on a device.
+Description: The iOS 27 look inside your apps: glass tab bars, buttons and toolbars, menus, pop-ups, switches and sliders. Early test version for iOS 15.0 - 17.3.1, so far only tested on 17.3.1.
 Author: stefanncm
 Name: Reglass
 
 Package: com.stefanncm.reglass
-Version: 0.2.7
-Architecture: iphoneos-arm64
+Version: 0.2.28
+Architecture: iphoneos-arm64e
 Maintainer: stefanncm
-Installed-Size: 780
+Installed-Size: 1028
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
-Filename: debs/Reglass_0.2.7_rootless_iphoneos-arm64.deb
-Size: 244368
-MD5sum: 4724608799ddbe890cf51b00d2da8b9f
-SHA1: 990481ce966614c45c4c483b639aa8c1d9324665
-SHA256: 35d0d8b70225e14bdb37c2f41a9eb57980d020449ffa08e1628284f7ac14acce
+Filename: debs/Reglass_0.2.28_roothide_iphoneos-arm64e.deb
+Size: 338836
+MD5sum: 62ff0a330cafc2cab9e64910db4494b7
+SHA1: 6fd7edbcb24fe9a6fb9b91f50e49752b8cd08c73
+SHA256: a3f22fb3de92d44d858d5e0c9cd99792cd414249c7154b47be7a541da344bb0f
 Section: Tweaks
-Description: iOS 27's Liquid Glass bars inside apps: floating tab bars, glass bar buttons, toolbars and search fields. For iOS 15.0 - 17.3.1. Early test version, not yet tested on a device.
+Description: The iOS 27 look inside your apps: glass tab bars, buttons and toolbars, menus, pop-ups, switches and sliders. Early test version for iOS 15.0 - 17.3.1, so far only tested on 17.3.1.
 Author: stefanncm
 Name: Reglass
 
