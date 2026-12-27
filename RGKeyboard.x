@@ -107,7 +107,8 @@ static NSString *ReturnArrow(void) {
     Class c = NSClassFromString(@"UIKeyboardImpl");
     id i = [c respondsToSelector:NSSelectorFromString(@"activeInstance")] ? [c valueForKey:@"activeInstance"] : nil;
     int t = Int(i, @"returnKeyType");
-    return last = t == UIReturnKeyDefault ? @"return" : t == UIReturnKeyGo ? @"arrow.right" : t == UIReturnKeyDone ? @"checkmark" : nil;
+    return last = t == UIReturnKeyDefault ? @"return" : t == UIReturnKeyGo ? @"arrow.right" : t == UIReturnKeyDone ? @"checkmark" :
+        t == UIReturnKeySearch && RGInHome ? @"magnifyingglass" : nil;   // App Library: until something is typed, then it is "go"
 }
 
 static NSString *Mark(void) { return [NSString stringWithFormat:@"-RG%s", RG_VERSION]; }
@@ -255,7 +256,7 @@ static void Dress(UIView *v, NSString *arrow, BOOL cursor) {
     CGPoint m = CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds) - 1);   // the key ends a little above its view
     if (a.superlayer != v.layer) [v.layer addSublayer:a];
     if (!CGPointEqualToPoint(a.position, m)) a.position = m;
-    float o = cursor || [had intValue] == 2 ? 0 : Int(key, @"state") == 1 ? .4 : 1;
+    float o = cursor || [had intValue] == 2 ? 0 : Int(key, @"state") == 1 ? ([arrow isEqualToString:@"magnifyingglass"] ? .25 : .4) : 1;
     if (a.opacity == o) return;
     if (cursor || a.opacity == 0) { CABasicAnimation *f = [CABasicAnimation animationWithKeyPath:@"opacity"]; f.fromValue = @(a.opacity); f.toValue = @(o); f.duration = .2; [a addAnimation:f forKey:@"fade"]; }
     a.opacity = o;
@@ -288,7 +289,7 @@ static void Caps(void) {
 static NSMutableSet *sWords;
 static int sLeft;
 static void Learn(id key, id contents) {
-    if (!(Named(key, @"space-key") && !Named(key, @"backspace")) && !(Named(key, @"return-key") && ReturnArrow())) return;
+    if (!(Named(key, @"space-key") && !Named(key, @"backspace")) && !(Named(key, @"return-key") && !sLeaving && ReturnArrow())) return;   // leaving: the answer would be about the field before
     for (id o in @[ key, contents ?: key ]) {
         NSString *w = [o respondsToSelector:@selector(displayString)] ? [o displayString] : nil;
         if ([w isKindOfClass:NSString.class] && w.length > 1) @synchronized (sWords) { [sWords addObject:w.lowercaseString]; }
@@ -529,6 +530,18 @@ static void NoOtherEdge(CALayer *l, int depth) {
     }
 }
 
+// The Home Screen draws its own keyboard and leaves 8 points above the first keys when there are no
+// suggestions, whatever it is told about their place: the background simply reaches higher there.
+static CGFloat TopOf(UIView *v) { return [v.superview convertPoint:CGPointMake(v.center.x, v.center.y - v.bounds.size.height * v.layer.anchorPoint.y) toView:nil].y; }   // without our transform
+static BOOL NoRoom(UIView *back, NSArray<UIView *> *all, CGFloat keys) {
+    CGSize z = UIScreen.mainScreen.bounds.size;
+    if (z.height < z.width || back.bounds.size.width < z.width - 1) return NO;
+    CGFloat top = TopOf(back);
+    for (UIView *v in all) if (v != back && TopOf(v) < top - 1) return NO;   // something with a background of its own lies above it
+    for (UIView *p in sPlanes.allObjects) if (p.window == back.window && p.window && !p.hidden) return [p convertPoint:CGPointZero toView:nil].y - top < 12;
+    return keys > 150 && back.bounds.size.height - keys < 12;
+}
+
 static void Corners(void) {
     if (!On() || !sWindows.count) return;
     NSMutableArray<UIView *> *all = [NSMutableArray new], *bars = [NSMutableArray new];
@@ -568,7 +581,10 @@ static void Corners(void) {
         sRoom = grown;
         grown = fabs(grown - Room()) > 1.5 ? 0 : kStrip;
     }
-    for (UIView *v in all) if (Is2(v, @"UIKBInputBackdropView") && v.bounds.size.height > 120) Grow(v, grown);
+    for (UIView *v in all) if (Is2(v, @"UIKBInputBackdropView") && v.bounds.size.height > 120) {
+        if (RGInHome && NoRoom(v, all, keys)) grown = kStrip;
+        Grow(v, grown);
+    }
     CGFloat top = CGFLOAT_MAX;
     for (UIView *v in all) top = MIN(top, [v convertRect:v.bounds toView:nil].origin.y);
     if (spot || sGrey) Safari(spot);

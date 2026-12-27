@@ -924,7 +924,11 @@ static void WhiteSearch(UITextField *f) {
         if (v.layer.compositingFilter) v.layer.compositingFilter = nil;
         if (v.layer.filters.count) v.layer.filters = nil;
         if (label && ![((UILabel *)v).textColor isEqual:UIColor.whiteColor]) ((UILabel *)v).textColor = UIColor.whiteColor;
-        if (image && ![v.tintColor isEqual:UIColor.whiteColor]) v.tintColor = UIColor.whiteColor;
+        if (image) {   // a picture that comes in grey takes no tint
+            UIImage *i = ((UIImageView *)v).image;
+            if (i && i.renderingMode != UIImageRenderingModeAlwaysTemplate) ((UIImageView *)v).image = [i imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+            if (![v.tintColor isEqual:UIColor.whiteColor]) v.tintColor = UIColor.whiteColor;
+        }
     }
 }
 
