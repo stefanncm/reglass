@@ -21,6 +21,8 @@ static CGFloat sBelow;                  // what they take up below the clock
 static double sNow = 1;                 // the height right now: lower than chosen while notifications need the room
 static __weak UIViewController *sList;  // CSCombinedListViewController
 static void Follow(void);
+static void Beat(void);
+static int sBeats;                      // changes that only the slow look has seen
 
 static id Of(id o, NSString *key) { @try { return [o valueForKey:key]; } @catch (NSException *e) { return nil; } }
 
@@ -173,7 +175,7 @@ static void Clock(UIView *time);
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { return nil; }
 - (void)traitCollectionDidChange:(UITraitCollection *)old {
     [super traitCollectionDidChange:old];
-    if (Backlight(old) != Backlight(self.traitCollection) && self.time) Clock(self.time);
+    if (Backlight(old) != Backlight(self.traitCollection) && self.time) { Clock(self.time); Follow(); }
 }
 
 #define kRoom 14   // around the label, for the edge
@@ -408,22 +410,31 @@ static void Look(CALayer *l, CGFloat zero, float alpha, int deep, CGFloat high, 
 @end
 static CADisplayLink *sLink; static CFTimeInterval sUntil;
 
+// The clock that is to be seen and the height it should have now. NO: there is none.
+static BOOL Wanted(UIView **time, UIView **screen, double *want) {
+    UIView *t = nil; for (UIView *k in sTimes.allObjects) if (k.window && Sheet(k)) t = k;
+    UIView *d = t; while (d && ![NSStringFromClass(d.class) isEqualToString:@"CSProminentDisplayView"]) d = d.superview;
+    UIView *sheet = Sheet(t);
+    if (!d || !sheet || sheet.window.hidden || sheet.window.alpha < .01) return NO;
+    CGFloat y = [sheet convertPoint:CGPointZero toView:nil].y, high = sheet.bounds.size.height, top = 1e6;
+    if (y <= 1 - high || y >= high - 1) return NO;   // pushed away: the phone is in use
+    UIView *list = sList.viewIfLoaded;
+    if (list.window) Look(list.layer, [list convertPoint:CGPointZero toView:sheet].y, 1, 0, high, &top);
+    double w = Taller();
+    RGClock *g = objc_getAssociatedObject(t, &kClock);
+    if (g && !g.hidden && !CGRectIsNull(g.ink) && top < 1e5) {
+        CGFloat one = g.ink.size.height / sNow;
+        // Measured from where the clock rests, not from where it has scrolled to: it comes back low and then grows.
+        if (one > 10) w = MIN(MAX((top - 14 - sBelow - sTop) / one, 1), w);
+    }
+    *time = t; *screen = d; *want = w;
+    return YES;
+}
+
 static void Step(void) {
     TRY({
-        UIView *time = nil; for (UIView *t in sTimes.allObjects) if (t.window && Sheet(t)) time = t;
-        UIView *screen = time; while (screen && ![NSStringFromClass(screen.class) isEqualToString:@"CSProminentDisplayView"]) screen = screen.superview;
-        UIView *sheet = Sheet(time);
-        if (!screen || !sheet) { sUntil = 0; return; }
-        CGFloat top = 1e6;
-        UIView *list = sList.viewIfLoaded;
-        if (list.window) Look(list.layer, [list convertPoint:CGPointZero toView:sheet].y, 1, 0, sheet.bounds.size.height, &top);
-        double want = Taller();
-        RGClock *g = objc_getAssociatedObject(time, &kClock);
-        if (g && !g.hidden && !CGRectIsNull(g.ink) && top < 1e5) {
-            CGFloat from = sTop, one = g.ink.size.height / sNow;
-            // Measured from where the clock rests, not from where it has scrolled to: it comes back low and then grows.
-            if (one > 10) want = MIN(MAX((top - 14 - sBelow - from) / one, 1), want);
-        }
+        UIView *time = nil, *screen = nil; double want = 1;
+        if (!Wanted(&time, &screen, &want)) { sUntil = 0; return; }
         if (fabs(want - sNow) > .002) {   // a jump is walked, a finger is followed
             static BOOL walk; static CFTimeInterval last;
             CFTimeInterval t = CACurrentMediaTime(); double d = want - sNow, dt = MIN(MAX(t - last, 0), 1 / 30.);
@@ -441,8 +452,24 @@ static void Step(void) {
     Step();
     if (CACurrentMediaTime() < sUntil) return;
     [l invalidate]; sLink = nil;
+    Beat();
 }
 @end
+
+// Not everything that moves notifications tells about it: a group opens, the list is swiped away. So while the Lock
+// Screen is to be seen and lit, a slow look now and then; only when something is different the fast one starts.
+static NSTimer *sHeart;
+static void Beat(void) {
+    if (sHeart || sLink) return;
+    sHeart = [NSTimer timerWithTimeInterval:.12 repeats:YES block:^(NSTimer *t) {
+        UIView *time = nil, *screen = nil; double want = sNow; BOOL there = NO;
+        @try { there = RG.lockClock && RG.enabled && RG.clockTall > .02 && Wanted(&time, &screen, &want) && !Dim(screen); } @catch (NSException *e) {}
+        if (!there) { [t invalidate]; sHeart = nil; }
+        else if (fabs(want - sNow) > .002) { sBeats++; Follow(); }
+    }];
+    sHeart.tolerance = .04;
+    [NSRunLoop.mainRunLoop addTimer:sHeart forMode:NSRunLoopCommonModes];
+}
 
 static void Follow(void) {
     if (!RG.lockClock || !RG.enabled || (RG.clockTall <= .02 && sNow <= 1)) return;
@@ -512,6 +539,9 @@ void RGStartLockClock(void) {
     NSString *list = @"CSCombinedListViewController";
     for (NSString *m in @[ @"_layoutListView", @"viewDidLoad" ]) if (After(list, m, ^(id c) { sList = c; Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
     for (NSString *m in @[ @"scrollViewDidScroll:", @"notificationStructuredListViewControllerDidUpdateVisibleContentExtent:" ]) if (AfterSet(list, m, ^(id c) { sList = c; Follow(); if (sLink) Step(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
+    // Each layout of a list or of the whole sheet, and the Lock Screen coming back.
+    for (NSString *c in @[ @"NCNotificationListView", @"CSCoverSheetView" ]) if (After(c, @"layoutSubviews", ^(UIView *v) { Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", c];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { if ([NSStringFromClass([n.object class]) isEqualToString:@"SBCoverSheetWindow"]) Follow(); }];
     if (Insets()) sHooks = [sHooks stringByAppendingString:@" insets"];
     // A new minute, font or colour doesn't always bring a layout with it.
     for (NSString *m in @[ @"setDate:", @"setOverrideString:", @"setPrimaryFont:", @"setPrimaryTextColor:" ])
@@ -521,4 +551,4 @@ void RGStartLockClock(void) {
         if (AfterSet(@"_UIAnimatingLabel", m, label)) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
 }
 
-NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"clock %d %.2f tall %.2f to %.0f now %.2f widgets %d %.0f insets %@ list %d hooks %@ times %d %@ error %@", RG.lockClock, RG.clockGlass, RG.clockTall, sBottom, sNow, sLow, sBelow, sInsets, sList != nil, sHooks, (int)sTimes.count, sLast, sFailed]; }
+NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"clock %d %.2f tall %.2f to %.0f now %.2f widgets %d %.0f insets %@ list %d beats %d hooks %@ times %d %@ error %@", RG.lockClock, RG.clockGlass, RG.clockTall, sBottom, sNow, sLow, sBelow, sInsets, sList != nil, sBeats, sHooks, (int)sTimes.count, sLast, sFailed]; }
