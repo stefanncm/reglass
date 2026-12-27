@@ -2571,6 +2571,16 @@ static void CollectPanels(UIView *v, NSMutableString *out, int *left) {
     for (UIView *s in v.subviews) CollectPanels(s, out, left);
 }
 
+static void CollectSheets(UIView *v, NSMutableString *out, int depth) {
+    if (v.hidden || depth > 14) return;
+    if (IsClass(v, @"UIDropShadowView")) {
+        NSString *all = RGDescribeView(v);
+        [out appendFormat:@"\n-- %@%@\n", RGSheetNote(v), all.length > 6000 ? [all substringToIndex:6000] : all];
+        return;
+    }
+    for (UIView *s in v.subviews) CollectSheets(s, out, depth + 1);
+}
+
 static NSArray<UIWindow *> *Windows(void) {
     NSMutableArray *a = [NSMutableArray new];
     for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
@@ -2604,6 +2614,7 @@ static void CopyDiagnostics(void) {
         if (gWeather) for (int i = 0; i < 3; i++) [out appendFormat:@"\nglass %d at %@ symbol was at %@", i, NSStringFromCGRect(gSkyAt[i]), NSStringFromCGPoint(gSkyFrom[i])];
         for (UIWindow *w in Windows()) if (!w.hidden) { [out appendFormat:@"\n-- bottom of %@\n", NSStringFromClass(w.class)]; CollectBottom(w.layer, w.layer, 0, out, &lines); }
     }
+    for (UIWindow *w in Windows()) if (!w.hidden) TRY(CollectSheets(w, out, 0));
     int panels = 3;
     for (UIWindow *w in Windows()) if (!w.hidden) CollectPanels(w, out, &panels);
     int some = 4;

@@ -12,15 +12,18 @@
 static const CGFloat kBarH = 44, kPadX = 5, kLineH = 18, kCircleGap = 4;   // iOS 27.0.1
 static NSString * const kDeleteID = @"com.stefanncm.reglass.delete";
 
-static char kGlassKey, kLineKey, kCircleKey, kAwayKey;
+static char kGlassKey, kLineKey, kCircleKey, kAwayKey, kFromKey;
 static NSHashTable<UIView *> *gBars;
 static int gShown, gChosen;     // for the diagnostics
 static BOOL gGaveUp;            // the big menu didn't open in this app
 static __weak UIView *gLast;
+static NSString *gError;        // for the diagnostics
+static int gMissed, gDowns;
+static BOOL gSeen;
 
 static BOOL On(void) { return RG.enabled && RG.appOn && RG.textMenu; }
 static BOOL Named(UIView *v, NSString *n) { return [NSStringFromClass(v.class) isEqualToString:n]; }
-static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); } }
+static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { gError = e.reason; NSLog(@"[Reglass] %@", e); } }
 static id Get(id o, NSString *key) {
     @try { return [o respondsToSelector:NSSelectorFromString(key)] ? [o valueForKey:key] : nil; } @catch (NSException *e) { return nil; }
 }
@@ -74,6 +77,7 @@ static void Arrow(UIView *button, CGFloat middle, CGFloat d) {
     if (c.layer.cornerRadius != d / 2) c.layer.cornerRadius = d / 2;
 }
 
+static void Arm(UIView *list, UIButton *button);
 static void Dress(UIView *list) {
     if (!On() || !list.window) return;
     UIView *back = ViewOf(list, @"backgroundView"), *box = ViewOf(list, @"menuContainerView"), *rows = ViewOf(list, @"collectionView");
@@ -129,6 +133,7 @@ static void Dress(UIView *list) {
             if (line.hidden != end) line.hidden = end;
         }
     }];
+    if ([right isKindOfClass:UIButton.class]) Arm(list, (UIButton *)right);
 }
 
 // Out of sight while the big menu is open.
@@ -159,8 +164,19 @@ static UIResponder *First(void) {   // where the text is
 static SEL ActionOf(UIMenuElement *e) { return [e isKindOfClass:UICommand.class] ? ((UICommand *)e).action : NULL; }
 static BOOL Inline(UIMenuElement *e) { return [e isKindOfClass:UIMenu.class] && ((UIMenu *)e).options & UIMenuOptionsDisplayInline; }
 
-static BOOL Has(UIMenu *m, SEL a, int depth) {
-    for (UIMenuElement *e in m.children) if (ActionOf(e) == a || (depth > 0 && [e isKindOfClass:UIMenu.class] && Has((UIMenu *)e, a, depth - 1))) return YES;
+// By what it does, or else by its symbol: an app may have put its own in.
+static BOOL Is(UIMenuElement *e, SEL what) {
+    if (ActionOf(e)) return ActionOf(e) == what;
+    if ([e isKindOfClass:UIMenu.class] || !e.image.isSymbolImage) return NO;
+    NSString *n = Get(Get(e.image, @"imageAsset"), @"assetName");
+    if (![n isKindOfClass:NSString.class]) return NO;
+    return (what == @selector(cut:) && [n isEqualToString:@"scissors"]) || (what == @selector(copy:) && [n isEqualToString:@"doc.on.doc"]) || (what == @selector(paste:) && [n isEqualToString:@"doc.on.clipboard"]);
+}
+static BOOL Basic(UIMenuElement *e) { return Is(e, @selector(cut:)) || Is(e, @selector(copy:)) || Is(e, @selector(paste:)); }
+static BOOL IsDelete(UIMenuElement *e) { return Is(e, @selector(delete:)) || ([e isKindOfClass:UIAction.class] && [((UIAction *)e).identifier isEqualToString:kDeleteID]); }
+
+static BOOL Has(UIMenu *m, BOOL (^that)(UIMenuElement *), int depth) {
+    for (UIMenuElement *e in m.children) if (that(e) || (depth > 0 && [e isKindOfClass:UIMenu.class] && Has((UIMenu *)e, that, depth - 1))) return YES;
     return NO;
 }
 
@@ -178,10 +194,10 @@ static UIAction *DeleteAction(void) {
 static UIMenu *Insert(UIMenu *m, int depth) {   // after the last of Cut, Copy, Paste
     NSMutableArray *k = [m.children mutableCopy];
     NSInteger at = -1;
-    for (NSUInteger i = 0; i < k.count; i++) { SEL a = ActionOf(k[i]); if (a && (a == @selector(cut:) || a == @selector(copy:) || a == @selector(paste:))) at = i; }
-    if (at >= 0 && Has(m, @selector(cut:), 0)) { [k insertObject:DeleteAction() atIndex:at + 1]; return [m menuByReplacingChildren:k]; }
+    for (NSUInteger i = 0; i < k.count; i++) if (Basic(k[i])) at = i;
+    if (at >= 0 && Has(m, ^BOOL(UIMenuElement *e) { return Is(e, @selector(cut:)); }, 0)) { [k insertObject:DeleteAction() atIndex:at + 1]; return [m menuByReplacingChildren:k]; }
     if (depth > 0) for (NSUInteger i = 0; i < k.count; i++) {
-        if (!Inline(k[i])) continue;
+        if (![k[i] isKindOfClass:UIMenu.class]) continue;
         UIMenu *n = Insert(k[i], depth - 1);
         if (n != k[i]) { k[i] = n; return [m menuByReplacingChildren:k]; }
     }
@@ -192,34 +208,11 @@ static UIMenu *Insert(UIMenu *m, int depth) {   // after the last of Cut, Copy, 
 static UIMenu *WithDelete(UIMenu *m) {
     if (!On() || ![m isKindOfClass:UIMenu.class]) return m;
     __block UIMenu *n = m;
-    Safe(^{ if (Has(m, @selector(cut:), 3) && !Has(m, @selector(delete:), 3)) n = Insert(m, 3); });
+    Safe(^{ if (Has(m, ^BOOL(UIMenuElement *e) { return Is(e, @selector(cut:)); }, 3) && !Has(m, ^BOOL(UIMenuElement *e) { return IsDelete(e); }, 3)) n = Insert(m, 3); });
     return n;
 }
 
 // ----------------------------------------------------------- the big menu ---
-
-@interface RGArrowSpot : UIButton   // where the big menu comes from; can't be touched itself
-@property (nonatomic, weak) UIResponder *home;
-@property (nonatomic, copy) void (^shown)(void);
-@property (nonatomic, copy) void (^ended)(void);
-@end
-@implementation RGArrowSpot
-// iOS looks for what can paste starting here: the text, not the window the bar is in.
-- (UIResponder *)nextResponder { return self.home ?: [super nextResponder]; }
-- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { return nil; }
-- (void)contextMenuInteraction:(UIContextMenuInteraction *)i willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)c animator:(id<UIContextMenuInteractionAnimating>)a {
-    [super contextMenuInteraction:i willDisplayMenuForConfiguration:c animator:a];
-    if (self.shown) self.shown();
-}
-- (void)contextMenuInteraction:(UIContextMenuInteraction *)i willEndForConfiguration:(UIContextMenuConfiguration *)c animator:(id<UIContextMenuInteractionAnimating>)a {
-    [super contextMenuInteraction:i willEndForConfiguration:c animator:a];
-    void (^e)(void) = self.ended;
-    self.ended = nil;
-    if (e) { if (a) [a addCompletion:e]; else e(); }
-}
-@end
-
-static RGArrowSpot *gSpot;   // while the big menu is open
 
 @protocol RGBarOwner   // iOS's own object that shows the bar
 - (void)editMenuListView:(id)list didSelectMenuElement:(id)element;
@@ -270,12 +263,11 @@ static UIMenuElement *Copy(UIMenuElement *e, void (^choose)(UIMenuElement *)) {
 static void Sort(UIMenu *m, NSMutableArray *row, NSMutableArray *del, NSMutableArray<NSMutableArray *> *groups, void (^choose)(UIMenuElement *), int depth) {
     BOOL fresh = YES;
     for (UIMenuElement *e in m.children) {
-        SEL s = ActionOf(e);
         if (Inline(e) && depth > 0) { Sort((UIMenu *)e, row, del, groups, choose, depth - 1); fresh = YES; continue; }
         UIMenuElement *c = Copy(e, choose);
         if (!c) continue;
-        if (s && (s == @selector(cut:) || s == @selector(copy:) || s == @selector(paste:))) { [row addObject:c]; continue; }
-        if ((s && s == @selector(delete:)) || ([e isKindOfClass:UIAction.class] && [((UIAction *)e).identifier isEqualToString:kDeleteID])) { [del addObject:c]; continue; }
+        if (Basic(e)) { [row addObject:c]; continue; }
+        if (IsDelete(e)) { [del addObject:c]; continue; }
         if (fresh) [groups addObject:[NSMutableArray new]];
         fresh = NO;
         [groups.lastObject addObject:c];
@@ -296,72 +288,89 @@ static UIMenu *BigMenu(UIMenu *from, void (^choose)(UIMenuElement *)) {
     return all.count ? [UIMenu menuWithTitle:@"" children:all] : nil;
 }
 
-static void Finish(UIView *list, id owner, UITextRange *before, int chosen) {
-    [gSpot removeFromSuperview];
-    gSpot = nil;
+// The arrow is a button of iOS, and it opens the menu the way every button with a menu does.
+static __weak UIView *gOpen;       // the bar whose big menu is open
+static UITextRange *gBefore;
+static int gChosenBefore;
+
+static UITextRange *Selected(void) {
+    UIResponder *r = First();
+    return [r conformsToProtocol:@protocol(UITextInput)] ? ((id<UITextInput>)r).selectedTextRange : nil;
+}
+
+static void Tap(UIView *list, BOOL on) {   // iOS's "a tap elsewhere closes the bar"
     UIGestureRecognizer *tap = Get(list.superview, @"dismissalGestureRecognizer");
-    if ([tap isKindOfClass:UIGestureRecognizer.class]) tap.enabled = YES;
+    if ([tap isKindOfClass:UIGestureRecognizer.class] && tap.enabled != on) tap.enabled = on;
+}
+
+static void Finish(UIView *list) {
+    if (!list) return;
+    id owner = Get(list, @"delegate");
+    UITextRange *before = gBefore;
+    gOpen = nil; gBefore = nil;
+    Tap(list, YES);
     if (!list.window) return;
-    if (gChosen != chosen) {   // iOS takes the bar away now, or fills it anew
+    if (gChosen != gChosenBefore) {   // iOS takes the bar away now, or fills it anew
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 7 / 10), dispatch_get_main_queue(), ^{ Away(list, NO); });
         return;
     }
-    UIResponder *r = First();
-    UITextRange *now = [r conformsToProtocol:@protocol(UITextInput)] ? ((id<UITextInput>)r).selectedTextRange : nil;
+    UITextRange *now = Selected();
     id bar = Get(owner, @"delegate");
     if (before && ![before isEqual:now] && [bar respondsToSelector:NSSelectorFromString(@"dismissMenu")]) ((void (*)(id, SEL))objc_msgSend)(bar, NSSelectorFromString(@"dismissMenu"));   // pasted
     else Away(list, NO);
 }
 
-static BOOL OpenBig(UIView *list) {
-    if (gSpot && !gSpot.window) gSpot = nil;   // the bar went away with it
-    if (!On() || gGaveUp || gSpot || !list.window || !objc_getAssociatedObject(list, &kGlassKey)) return NO;
-    id owner = Get(list, @"delegate");
+static void Missed(UIView *list, int down) {
+    if (gSeen || down != gDowns || gGaveUp || !list.window) return;
+    // It didn't come: this tap turns the page after all, and from the second time on the arrow only does that.
+    gDowns++;
+    if (++gMissed > 1) gGaveUp = YES;
+    SEL next = NSSelectorFromString(@"_didTapRightDirectionalButton:");
+    BOOL was = gGaveUp;
+    gGaveUp = YES;
+    ((void (*)(id, SEL, id))objc_msgSend)(list, next, Get(list, @"rightButton"));
+    gGaveUp = was;
+}
+
+@interface RGArrowWatch : NSObject
+@end
+@implementation RGArrowWatch
+- (void)down:(UIButton *)b {
+    UIView *l = b;
+    while (l && !Named(l, @"_UIEditMenuListView")) l = l.superview;
+    if (!l || gGaveUp) return;
+    int d = ++gDowns;
+    gSeen = NO;
+    __weak UIView *list = l;
+    __weak UIButton *button = b;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (!button.tracking) Safe(^{ Missed(list, d); }); });
+}
+@end
+
+static void Arm(UIView *list, UIButton *button) {
+    static RGArrowWatch *watch;
     UIMenu *from = Get(list, @"displayedMenu");
-    UIView *home = list.superview;
-    if (!owner || ![from isKindOfClass:UIMenu.class] || !home) return NO;
+    if (gGaveUp || !On() || ![from isKindOfClass:UIMenu.class]) {
+        if (objc_getAssociatedObject(button, &kFromKey)) { objc_setAssociatedObject(button, &kFromKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); button.showsMenuAsPrimaryAction = NO; button.menu = nil; }
+        return;
+    }
+    if (objc_getAssociatedObject(button, &kFromKey) == from) return;
+    BOOL first = !objc_getAssociatedObject(button, &kFromKey);
+    objc_setAssociatedObject(button, &kFromKey, from, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     __weak UIView *weakList = list;
-    __weak id weakOwner = owner;
-    UIMenu *big = BigMenu(from, ^(UIMenuElement *e) { Choose(weakList, weakOwner, e); });
-    SEL open = NSSelectorFromString(@"_presentMenuAtLocation:");
-    if (!big) return NO;
+    UIMenu *big = BigMenu(from, ^(UIMenuElement *e) { UIView *l = weakList; Safe(^{ Choose(l, Get(l, @"delegate"), e); }); });
+    if (!big) return;
+    button.menu = big;
+    button.showsMenuAsPrimaryAction = YES;
+    Set(button, @"preferredMenuElementOrder", 2);   // fixed: Cut, Copy and Paste always on top
+    if (!watch) watch = [RGArrowWatch new];
+    if (first) [button addTarget:watch action:@selector(down:) forControlEvents:UIControlEventTouchDown];
+}
 
-    UIResponder *text = First();
-    UITextRange *range = [text conformsToProtocol:@protocol(UITextInput)] ? ((id<UITextInput>)text).selectedTextRange : nil;
-    RGGlassView *g = objc_getAssociatedObject(list, &kGlassKey);
-    CGRect f = [list convertRect:g.frame toView:home];
-    RGArrowSpot *spot = [RGArrowSpot buttonWithType:UIButtonTypeCustom];
-    spot.frame = CGRectMake(CGRectGetMaxX(f) - f.size.height, f.origin.y, f.size.height, f.size.height);
-    spot.isAccessibilityElement = NO;
-    spot.menu = big;
-    spot.showsMenuAsPrimaryAction = YES;
-    Set(spot, @"preferredMenuElementOrder", 2);   // fixed: Cut, Copy and Paste always on top
-    [home insertSubview:spot belowSubview:list];
-    spot.home = text;
-    UIContextMenuInteraction *i = spot.contextMenuInteraction;
-    Method m = class_getInstanceMethod(i.class, open);
-    char point[32] = "";
-    if (m && method_getNumberOfArguments(m) == 3) method_getArgumentType(m, 2, point, sizeof point);
-    if (strncmp(point, "{CGPoint=", 9)) { [spot removeFromSuperview]; gGaveUp = YES; return NO; }
-
-    __block BOOL seen = NO;
-    int chosen = gChosen;
-    UIGestureRecognizer *tap = Get(home, @"dismissalGestureRecognizer");
-    spot.shown = ^{ seen = YES; gShown++; Away(weakList, YES); if ([tap isKindOfClass:UIGestureRecognizer.class]) tap.enabled = NO; };
-    spot.ended = ^{ Safe(^{ Finish(weakList, weakOwner, range, chosen); }); };
-    gSpot = spot;
-    ((void (*)(id, SEL, CGPoint))objc_msgSend)(i, open, CGPointMake(spot.bounds.size.width / 2, spot.bounds.size.height / 2));
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 6 / 10), dispatch_get_main_queue(), ^{
-        if (seen || gSpot != spot) return;
-        // It didn't come: from now on the arrow turns pages here, starting with this tap.
-        gGaveUp = YES;
-        [spot removeFromSuperview];
-        gSpot = nil;
-        UIView *l = weakList;
-        SEL next = NSSelectorFromString(@"_didTapRightDirectionalButton:");
-        if (l.window) { [l setNeedsLayout]; ((void (*)(id, SEL, id))objc_msgSend)(l, next, Get(l, @"rightButton")); }
-    });
-    return YES;
+static UIView *BarOf(UIView *button) {
+    if (!objc_getAssociatedObject(button, &kFromKey)) return nil;
+    while (button && !Named(button, @"_UIEditMenuListView")) button = button.superview;
+    return button;
 }
 
 // ------------------------------------------------------------------ hooks ---
@@ -377,10 +386,38 @@ static BOOL OpenBig(UIView *list) {
     Safe(^{ Dress(me); });
 }
 - (void)_didTapRightDirectionalButton:(id)button {
-    UIView *me = (UIView *)self;
-    __block BOOL opened = NO;
-    Safe(^{ opened = OpenBig(me); });
-    if (!opened) %orig;
+    if (!gGaveUp && [button isKindOfClass:UIView.class] && objc_getAssociatedObject(button, &kFromKey)) return;   // the menu comes, or Missed() turns the page
+    %orig;
+}
+%end
+%end
+
+// Only for the arrow; every other button and switch goes straight on.
+%group ArrowMenu
+%hook UIControl
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)i willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)c animator:(id<UIContextMenuInteractionAnimating>)a {
+    %orig;
+    UIView *list = BarOf((UIView *)self);
+    if (list) Safe(^{ gSeen = YES; gShown++; gOpen = list; gChosenBefore = gChosen; gBefore = Selected(); Away(list, YES); Tap(list, NO); });
+}
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)i willEndForConfiguration:(UIContextMenuConfiguration *)c animator:(id<UIContextMenuInteractionAnimating>)a {
+    %orig;
+    UIView *list = gOpen;
+    if (!list || BarOf((UIView *)self) != list) return;
+    if (a) [a addCompletion:^{ Safe(^{ Finish(list); }); }]; else Safe(^{ Finish(list); });
+}
+%end
+%end
+
+// The menu a bar is filled from, wherever it came from.
+static Ivar gMenuIvar;
+%group BarFill
+%hook _UIEditMenuListView
+- (void)_reloadMenuAnimated:(BOOL)animated {
+    id me = self;
+    UIMenu *m = object_getIvar(me, gMenuIvar), *n = WithDelete(m);
+    if (n && n != m) object_setIvarWithStrongDefault(me, gMenuIvar, n);
+    %orig;
 }
 %end
 %end
@@ -399,15 +436,21 @@ static void Tree(UIMenu *m, int depth, NSMutableString *out) {   // how it is bu
     for (UIMenuElement *e in m.children) {
         [out appendFormat:@"%*s%@", depth * 2, "", NSStringFromClass(e.class)];
         if (ActionOf(e)) [out appendFormat:@" %@", NSStringFromSelector(ActionOf(e))];
+        NSString *n = e.image.isSymbolImage ? Get(Get(e.image, @"imageAsset"), @"assetName") : nil;
+        if (n) [out appendFormat:@" %@", n];
         if ([e isKindOfClass:UIMenu.class]) [out appendFormat:@" options %lu", (unsigned long)((UIMenu *)e).options];
         [out appendFormat:@"%@\n", e.image ? @" image" : @""];
         if (depth < 3 && [e isKindOfClass:UIMenu.class]) Tree((UIMenu *)e, depth + 1, out);
     }
 }
 
+static NSString *gHooks = @"";
 NSString *RGTextMenuNote(void) {
     if (!gLast.window && !gShown && !gGaveUp) return nil;
-    NSMutableString *s = [NSMutableString stringWithFormat:@"big menu: shown %d chosen %d gave up %d open %d bar there %d\n", gShown, gChosen, gGaveUp, gSpot != nil, gLast.window != nil];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"big menu: shown %d chosen %d missed %d gave up %d open %d bar there %d hooks %@\n", gShown, gChosen, gMissed, gGaveUp, gOpen != nil, gLast.window != nil, gHooks];
+    if (gError) [s appendFormat:@"error %@\n", gError];
+    UIButton *b = Get(gLast, @"rightButton");
+    if ([b isKindOfClass:UIButton.class]) [s appendFormat:@"arrow: menu %d primary %d interaction %d\n", (int)b.menu.children.count, b.showsMenuAsPrimaryAction, b.contextMenuInteraction != nil];
     Safe(^{ UIMenu *m = Get(gLast, @"displayedMenu"); if ([m isKindOfClass:UIMenu.class]) Tree(m, 0, s); });
     return s;
 }
@@ -423,7 +466,12 @@ void RGStartTextMenu(void) {
     Class c = NSClassFromString(@"_UIEditMenuListView");
     if (!Args(c, @"layoutSubviews", 0) || !Args(c, @"_didTapRightDirectionalButton:", 1)) return;
     %init(Bar);
-    if (Args(c, @"initWithDelegate:menu:titleView:preferredElementDisplayMode:", 4) && Args(c, @"reloadWithMenu:titleView:animated:", 3)) %init(BarMenu);
+    if (Args(c, @"initWithDelegate:menu:titleView:preferredElementDisplayMode:", 4) && Args(c, @"reloadWithMenu:titleView:animated:", 3)) { %init(BarMenu); gHooks = @"menu "; }
+    gMenuIvar = class_getInstanceVariable(c, "_displayedMenu");
+    if (gMenuIvar && Args(c, @"_reloadMenuAnimated:", 1)) { %init(BarFill); gHooks = [gHooks stringByAppendingString:@"fill "]; }
+    Class u = NSClassFromString(@"UIControl");
+    if (Args(u, @"contextMenuInteraction:willDisplayMenuForConfiguration:animator:", 3) && Args(u, @"contextMenuInteraction:willEndForConfiguration:animator:", 3)) { %init(ArrowMenu); gHooks = [gHooks stringByAppendingString:@"arrow"]; }
+    else gGaveUp = YES;   // then the arrow turns pages
     CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000009, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
         if (gBars.count) for (UIView *b in gBars.allObjects) if (b.window) Safe(^{ Dress(b); });
     });

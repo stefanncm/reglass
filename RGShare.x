@@ -268,3 +268,16 @@ void RGRefreshSheets(UIView *v) {
     static Class c; if (!c) c = NSClassFromString(@"UIDropShadowView");
     if (c && [v isKindOfClass:c]) [v setNeedsLayout];
 }
+
+// For the diagnostics: a page that slides up, and why its corners are as they are.
+NSString *RGSheetNote(UIView *d) {
+    UIView *content = ViewOf(d, @"contentView"), *cut = content.superview == d ? content : content.superview;
+    CGSize all = d.superview.bounds.size, z = d.bounds.size;
+    NSMutableString *s = [NSMutableString stringWithFormat:@"sheet {%.1f %.1f %.1f %.1f} in {%.0f %.0f} radius %.1f, ours %d, other app %d, share %@, content %@ in %@ radius %.1f clips %d corners %lu\n",
+        d.center.x - z.width / 2, d.center.y - z.height / 2, z.width, z.height, all.width, all.height, d.layer.cornerRadius, [gSheets containsObject:d], Hosts(d, 12), objc_getAssociatedObject(d, &kShareKey),
+        NSStringFromClass(content.class), NSStringFromClass(content.superview.class), cut.layer.cornerRadius, cut.layer.masksToBounds, (unsigned long)cut.layer.maskedCorners];
+    for (UIResponder *r = content; r; r = r.nextResponder) if ([r isKindOfClass:UIViewController.class]) [s appendFormat:@"page %@\n", NSStringFromClass(r.class)];
+    for (UIView *u = d.superview; u; u = u.superview) [s appendFormat:@" < %@ radius %.1f", NSStringFromClass(u.class), u.layer.cornerRadius];
+    [s appendString:@"\n"];
+    return s;
+}

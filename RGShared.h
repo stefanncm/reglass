@@ -47,6 +47,7 @@ NSString *RGAlertNote(UIView *alert);   // for the diagnostics
 // RGShare.x
 void RGStartShare(void);
 void RGRefreshSheets(UIView *v);
+NSString *RGSheetNote(UIView *drop);   // for the diagnostics
 BOOL RGIsShareHelper(void);
 void RGStartShareHelper(void);
 void RGAskShareHelper(void);     // for the diagnostics
