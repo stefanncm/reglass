@@ -18,8 +18,8 @@ static int Views(UIView *v) { int n = 1; for (UIView *k in v.subviews) n += View
 
 // Class names, sizes and materials only: never a text or a picture from the screen.
 static NSString *Text(void) {
-    NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s Home Screen, iOS %@, screen %@ @%.0fx, dark %d, allowed %d\nglass %.2f highlights %.2f\n%@\n", RG_VERSION, UIDevice.currentDevice.systemVersion,
-        NSStringFromCGSize(UIScreen.mainScreen.bounds.size), UIScreen.mainScreen.scale, UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, sAllowed, RG.glass, RG.highlights, RGHomeGlassNote()];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s Home Screen, iOS %@, screen %@ @%.0fx, dark %d, allowed %d\nglass %.2f notes %.2f highlights %.2f\n%@\n", RG_VERSION, UIDevice.currentDevice.systemVersion,
+        NSStringFromCGSize(UIScreen.mainScreen.bounds.size), UIScreen.mainScreen.scale, UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, sAllowed, RG.glass, RG.noteGlass, RG.highlights, RGHomeGlassNote()];
     for (UIWindow *w in AllWindows()) {
         NSString *k = NSStringFromClass(w.class), *all = [k stringByAppendingString:NSStringFromClass(w.rootViewController.class) ?: @""];
         [s appendFormat:@"\n-- window %@ level %.0f root %@ views %d alpha %.2f\n", k, w.windowLevel, w.rootViewController.class, Views(w), w.alpha];

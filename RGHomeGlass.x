@@ -29,9 +29,9 @@
 // Notifications: the left half of the slider thins iOS's own material, down to what the clear glass in apps
 // shows (about 9 + .55 x background). From the middle on it is whole, as on iOS 27. A thinned material
 // fades all that is in it, so the pane is drawn that much stronger.
-static double Thin(void) { return RG.glass < .5f ? .45 + .55 * RG.glass * 2 : 1; }
+static double Thin(void) { return RG.noteGlass < .5f ? .45 + .55 * RG.noteGlass * 2 : 1; }
 static float Ramp(float clear, float middle, float tinted) {
-    return RG.glass < .5f ? clear + (middle - clear) * RG.glass * 2 : middle + (tinted - middle) * (RG.glass * 2 - 1);
+    return RG.noteGlass < .5f ? clear + (middle - clear) * RG.noteGlass * 2 : middle + (tinted - middle) * (RG.noteGlass * 2 - 1);
 }
 
 static BOOL CCOn(void)    { return RG.enabled && RG.controlCenter; }
@@ -111,7 +111,7 @@ static BOOL DarkUnder(UIView *pane) {
 
 // White over the grey of a module, black over a dark notification and behind the modules.
 - (void)colour {
-    float g = RG.glass, white, alpha;
+    float g = _part == RGPartNote ? RG.noteGlass : RG.glass, white, alpha;
     if (_part == RGPartModule) { white = 1; alpha = .46f + .12f * g; }
     else if (_part == RGPartBack) { white = 0; alpha = .45f; }
     else if (DarkUnder(self)) {   // a banner is lighter than a card on the Lock Screen

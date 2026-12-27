@@ -10,6 +10,7 @@
 typedef struct {
     BOOL  enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, controlCenter, notifications, diagnostics;
     float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
+    float noteGlass;    // the same for notifications, which have a slider of their own
     float highlights;   // 0 - 1; 0.7 is what iOS 27 shows
     int   retry;        // goes up when "Try paused apps again" is tapped
     BOOL  appOn, shrink;

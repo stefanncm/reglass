@@ -45,6 +45,7 @@ static uint64_t PackGlobal(NSDictionary *p) {
     if (B(p, @"whiteText", NO))    s |= 1ULL << 42;
     if (B(p, @"controlCenter", YES)) s |= 1ULL << 48;
     if (B(p, @"notifications", YES)) s |= 1ULL << 49;
+    s |= (uint64_t)Pct(p, @"noteGlass", 50) << 50;   // to bit 56
     id r = p[@"retry"];
     s |= (uint64_t)([r respondsToSelector:@selector(intValue)] ? [r intValue] & 0xFFFF : 0) << 24;
     return s;
@@ -130,6 +131,7 @@ void RGLoadSettings(void) {
     RG.controlCenter = g >> 48 & 1;
     RG.notifications = g >> 49 & 1;
     RG.glass       = (g >> 8 & 0x7F) / 100.f;
+    RG.noteGlass   = (g >> 50 & 0x7F) / 100.f;
     RG.highlights  = (g >> 16 & 0x7F) / 100.f;
     RG.retry       = (int)(g >> 24 & 0xFFFF);
     RG.appOn       = a & 1;
