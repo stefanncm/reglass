@@ -1050,6 +1050,17 @@ static void Widget(UIViewController *c) {
     } @finally { busy = NO; }
 }
 
+// For the description: where iOS shows widgets outside of their places.
+static NSMutableOrderedSet<NSString *> *sElsewhere;
+static void Elsewhere(UIView *v) {
+    if (!sElsewhere) sElsewhere = [NSMutableOrderedSet new];
+    if (sElsewhere.count >= 8) return;
+    NSMutableString *s = [NSMutableString stringWithFormat:@"%.0fx%.0f", v.bounds.size.width, v.bounds.size.height];
+    int n = 0;
+    for (UIResponder *r = v; r && n < 18; r = r.nextResponder, n++) [s appendFormat:@" < %@", NSStringFromClass(r.class)];
+    [sElsewhere addObject:s];
+}
+
 // Something inside a widget's place has changed.
 static void WidgetAround(UIView *v) {
     Class stack = NSClassFromString(@"SBHWidgetStackViewController");
@@ -1063,6 +1074,7 @@ static void WidgetAround(UIView *v) {
             return;
         }
     }
+    Elsewhere(v);
 }
 
 // While an app opens from its widget or closes into it, iOS shows a copy of the widget: the same glass and
@@ -1084,6 +1096,71 @@ static void Zoomed(UIViewController *c, UIView *copy) {
         [edge colour];
         Fill(copy, r, YES);
     }];
+}
+
+// The way back from an app into its widget, and there: iOS takes the widget's content and its background apart
+// and puts both, with a picture of the app, into a view of its own.
+static int sCrossed;
+static id Of(id o, NSString *key) { @try { return [o valueForKey:key]; } @catch (NSException *e) { return nil; } }
+static void Crossed(UIView *v) {
+    if (!v.window || !RG.enabled || !RG.widgets) return;
+    id source = Of(v, @"iconImageSource"); UIView *image = Of(v, @"iconImageView"), *back = Of(v, @"backgroundView");
+    if (![source isKindOfClass:NSClassFromString(@"SBHWidgetStackViewController")]) return;
+    UIView *box = [image isKindOfClass:UIView.class] && image.superview ? image.superview : nil;
+    if (!box || ![box isDescendantOfView:v]) return;
+    if ([back isKindOfClass:UIView.class] && back != image && back != box && ![image isDescendantOfView:back]) { if (HasDock() && !objc_getAssociatedObject(back, &kOurs)) Mask(back, YES); } else back = nil;
+    if (!HasDock() || !(RG.clearWidgets || back)) return;
+    CGFloat r = [Of(source, @"continuousCornerRadius") doubleValue]; if (r < 6) r = 21.6;
+    [UIView performWithoutAnimation:^{
+        BOOL fresh = !objc_getAssociatedObject(box, &kAnchor);
+        Sheet(box, r, YES);
+        RGPane *edge = PaneOn(box, RGPartWidget);
+        edge.hidden = NO;
+        if (edge.superview != box) { [box insertSubview:edge belowSubview:image]; [edge colour]; }
+        if (!CGRectEqualToRect(edge.frame, box.bounds)) edge.frame = box.bounds;
+        [edge round:r];
+        if (fresh) sCrossed++;
+    }];
+}
+
+// The pill under the icons goes from dots to "Search" with a fade. On some ways iOS first shows the end of it
+// for two frames, then the start. A jump without an animation waits for a moment: if the fade comes, it was that.
+static char kLate;
+static NSMutableArray<NSString *> *sPill;
+static BOOL OfHome(UIView *v) {
+    for (int i = 0; v && i < 6; i++, v = v.superview) if ([NSStringFromClass(v.class) isEqualToString:@"SBFolderScrollAccessoryView"]) return YES;
+    return NO;
+}
+static void NoJump(NSString *name) {
+    Class c = NSClassFromString(name); SEL s = @selector(setAlpha:);
+    Method m = c && [c isSubclassOfClass:UIView.class] ? class_getInstanceMethod(c, s) : NULL;
+    if (!m) return;
+    BOOL own = m != class_getInstanceMethod(class_getSuperclass(c), s);
+    void (*before)(id, SEL, CGFloat) = (void *)(own ? method_getImplementation(m) : class_getMethodImplementation(class_getSuperclass(c), s));
+    IMP now = imp_implementationWithBlock(^(UIView *v, CGFloat a) {
+        BOOL moving = UIView.inheritedAnimationDuration > 0, ours = v.window && RG.enabled && RG.dock && OfHome(v);
+        if (ours) {
+            if (!sPill) sPill = [NSMutableArray new];
+            if (sPill.count > 40) [sPill removeObjectAtIndex:0];
+            [sPill addObject:[NSString stringWithFormat:@"%.3f %@ %.2f>%.2f%@", fmod(CACurrentMediaTime(), 100), [name hasPrefix:@"SB"] ? @"word" : @"dots", v.alpha, a, moving ? @" fade" : @""]];
+        }
+        NSNumber *late = objc_getAssociatedObject(v, &kLate);
+        if (ours && !moving && fabs(a - v.alpha) > .6) {
+            int n = late.intValue + 1;
+            objc_setAssociatedObject(v, &kLate, @(n), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            __weak UIView *w = v;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                UIView *u = w;
+                if (!u || [objc_getAssociatedObject(u, &kLate) intValue] != n) return;   // something else came
+                objc_setAssociatedObject(u, &kLate, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                [UIView animateWithDuration:.15 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{ before(u, s, a); } completion:nil];
+            });
+            return;
+        }
+        if (late) objc_setAssociatedObject(v, &kLate, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        before(v, s, a);
+    });
+    if (own) method_setImplementation(m, now); else class_addMethod(c, s, now, method_getTypeEncoding(m));
 }
 
 // The search field of the App Library: white words and a white glass, not grey ones mixed with the page.
@@ -1170,6 +1247,7 @@ static void HookLibrary(void) {
         if (After(@"CHUISWidgetHostViewControllerView", @"didMoveToWindow", ^(UIView *v) { if (v.window) WidgetAround(v); })) s = [s stringByAppendingString:@"h"];
         if (After(@"CHUISWidgetHostViewController", @"_updateBackgroundMaterialAndColor", ^(UIViewController *c) { if (c.viewIfLoaded.window) WidgetAround(c.view); })) s = [s stringByAppendingString:@"b"];
     }
+    if (RG.widgets) for (NSString *m in @[ @"didMoveToWindow", @"layoutSubviews" ]) if (After(@"SBIconImageCrossfadeView", m, ^(UIView *v) { Crossed(v); })) s = [s stringByAppendingString:@"x"];
     if (RG.widgets && Owns(stack, @"snapshotView", 0)) {
         SEL snap = NSSelectorFromString(@"snapshotView");
         Method m = class_getInstanceMethod(NSClassFromString(stack), snap);
@@ -1213,6 +1291,7 @@ void RGStartHomeGlass(void) {
     if (Owns(m, @"_reduceMotionStatusDidChange", 0)) %init(MotionSwitch);
     if (RG.dock && Owns(@"SBDockView", @"setBackgroundAlpha:", 1)) %init(DockAlpha);
     if (RG.folders) HookFolders();
+    if (RG.dock) { NoJump(@"SBHSearchPillView"); NoJump(@"_UIPageControlIndicatorContentView"); }
     if (RG.library || RG.widgets) HookLibrary();
     if (RG.lockScreen) HookButtons();
     if (!RG.controlCenter || !sTile) return;
@@ -1253,6 +1332,7 @@ void RGRefreshHomeGlass(void) {
 NSString *RGHomeGlassNote(void) {
     int n[RGPartCount] = {0};
     for (RGPane *p in sPanes.allObjects) if (p.window) n[p.part]++;
-    return [NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d, library %d panes %d+%d widgets %d panes %d+%d copies %d hooks %@, lock screen %d panes %d hooks %@", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote],
-        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu, RG.library, n[RGPartSearch], n[RGPartPod], RG.widgets, n[RGPartWidget], n[RGPartPlate], sZooms, sLibrary, RG.lockScreen, n[RGPartButton], sButtons];
+    NSString *more = [NSString stringWithFormat:@"\npill %@\nwidgets elsewhere:\n%@", [sPill componentsJoinedByString:@", "] ?: @"-", [sElsewhere.array componentsJoinedByString:@"\n"] ?: @"-"];
+    return [[NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d, library %d panes %d+%d widgets %d panes %d+%d copies %d %d hooks %@, lock screen %d panes %d hooks %@", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote],
+        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu, RG.library, n[RGPartSearch], n[RGPartPod], RG.widgets, n[RGPartWidget], n[RGPartPlate], sZooms, sCrossed, sLibrary, RG.lockScreen, n[RGPartButton], sButtons] stringByAppendingString:more];
 }
