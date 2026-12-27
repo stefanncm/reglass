@@ -26,10 +26,10 @@
 @end
 
 #define TRY(x) @try { x; } @catch (NSException *e) {}
-// Notifications: the left half of the slider thins iOS's own material, down to what the clear glass in apps
-// shows (about 9 + .55 x background). From the middle on it is whole, as on iOS 27. A thinned material
-// fades all that is in it, so the pane is drawn that much stronger.
-static double Thin(void) { return RG.noteGlass < .5f ? .45 + .55 * RG.noteGlass * 2 : 1; }
+// Notifications: the left half of their slider thins iOS's own material, down to what the clear glass in apps
+// shows (about 9 + .55 x background). From the middle on it is whole, as on iOS 27. The black over it is not
+// thinned along: measured on 0.2.47, which was too dark (45 instead of 66) for having it made up for.
+static double Thin(void) { return RG.noteGlass < .5f ? .30 + .70 * RG.noteGlass * 2 : 1; }
 static float Ramp(float clear, float middle, float tinted) {
     return RG.noteGlass < .5f ? clear + (middle - clear) * RG.noteGlass * 2 : middle + (tinted - middle) * (RG.noteGlass * 2 - 1);
 }
@@ -116,7 +116,7 @@ static BOOL DarkUnder(UIView *pane) {
     else if (_part == RGPartBack) { white = 0; alpha = .45f; }
     else if (DarkUnder(self)) {   // a banner is lighter than a card on the Lock Screen
         BOOL banner = [NSStringFromClass(self.window.class) containsString:@"Banner"];
-        white = 0; alpha = MIN((banner ? Ramp(.12f, .34f, .50f) : Ramp(.12f, .55f, .70f)) / Thin(), .8f);
+        white = 0; alpha = banner ? Ramp(.10f, .34f, .50f) : Ramp(.10f, .55f, .70f);
     }
     else                       { white = 1; alpha = .06f + .24f * g; }
     self.backgroundColor = [UIColor colorWithWhite:white alpha:alpha];
@@ -142,7 +142,7 @@ static BOOL DarkUnder(UIView *pane) {
     if (_rim.hidden) return;
     CGFloat r = MIN(_r, MIN(b.size.width, b.size.height) / 2), q = r / b.size.height;
     // Bright at the top and bottom, almost nothing along the sides.
-    float s = (float)MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? (DarkUnder(self) ? .25f : .8f) / Thin() : 1);
+    float s = (float)MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? (DarkUnder(self) ? Ramp(.55f, .25f, .25f) : .8f) : 1);
     id (^w)(float) = ^id(float a) { return (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(a * s, 1)].CGColor; };
     CAGradientLayer *g = (CAGradientLayer *)_rim.layer;
     [CATransaction begin];
