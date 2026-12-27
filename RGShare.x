@@ -270,6 +270,9 @@ void RGStartShareHelper(void) {
         NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s helper, in %@, sheets %d\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, (int)gSheets.count];
         for (UIScene *c in UIApplication.sharedApplication.connectedScenes) if ([c isKindOfClass:UIWindowScene.class])
             for (UIWindow *w in ((UIWindowScene *)c).windows) if (!w.hidden) [s appendString:RGDescribeView(w)];
+        // The windows of Look Up aren't among those: the page itself, too.
+        for (UIView *d in gSheets.allObjects) if (d.window) [s appendFormat:@"\n%@%@%@", NSStringFromClass(d.window.class), RGSheetNote(d), RGDescribeView(d)];
+        if (gSheets.count == 0) for (UIWindow *w in [UIApplication.sharedApplication valueForKey:@"windows"]) if (!w.hidden) [s appendFormat:@"\nno page of ours\n%@", RGDescribeView(w)];
         UIPasteboard.generalPasteboard.string = s;
     });
 }
