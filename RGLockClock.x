@@ -436,9 +436,16 @@ static void Step(void) {
         UIView *time = nil, *screen = nil; double want = 1;
         if (!Wanted(&time, &screen, &want)) { sUntil = 0; return; }
         if (fabs(want - sNow) > .002) {   // a jump is walked, a finger is followed
-            static BOOL walk; static CFTimeInterval last;
+            static BOOL walk; static CFTimeInterval last, free;
             CFTimeInterval t = CACurrentMediaTime(); double d = want - sNow, dt = MIN(MAX(t - last, 0), 1 / 30.);
             last = t;
+            sUntil = MAX(sUntil, t + .2);
+            // Suddenly much more room: iOS has only just set where things will go, they aren't there yet. Growing at
+            // once would push the widgets into them, so wait until they are seen on their way.
+            if (d <= .25 || walk) free = 0;
+            else if (!free) free = t;
+            if (free && t - free < .06) { Widgets(screen); return; }
+            free = 0;
             if (fabs(d) > .25) walk = YES; else if (fabs(d) < .012) walk = NO;
             sNow = walk ? sNow + d * (1 - exp(-dt / .065)) : want;
             sUntil = MAX(sUntil, CACurrentMediaTime() + .2);
