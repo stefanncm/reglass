@@ -116,6 +116,18 @@ static BOOL HasOwnColour(UIBarAppearance *a, UIColor *barTint, UIView *bar) {
     return al > .3 && ((s > .25 && b > .2) || (RGIsDark(bar) ? b > .5 : b < .5));   // colourful, or light in dark mode, or dark in light mode
 }
 
+// The preview of a file (Files, Mail, Messages and others): its bars are solid, over a page that goes on
+// under them. iOS 27 has only the buttons there.
+static BOOL InPreview(UIView *bar) {
+    static Class bg; if (!bg) bg = UINavigationController.class;
+    UIResponder *n = bar;
+    for (int i = 0; n && i < 14; i++, n = n.nextResponder) {
+        if ([NSStringFromClass(n.class) hasPrefix:@"QL"]) return YES;
+        if ([n isKindOfClass:bg] && [NSStringFromClass([((UINavigationController *)n).topViewController class]) hasPrefix:@"QL"]) return YES;
+    }
+    return NO;
+}
+
 static void HideBackground(UIView *bar, BOOL hide) {
     for (UIView *s in bar.subviews)
         if (IsClass(s, @"_UIBarBackground") && s.hidden != hide) s.hidden = hide;
@@ -766,7 +778,7 @@ static void Scrolled(UIScrollView *v) {
 
 // -------------------------------------------------------------- bar buttons ---
 
-static const CGFloat kGlassButton = 44, kBarMargin = 16, kTextPad = 16, kIconPad = 13, kTogether = 58, kRowHeight = 56;
+static const CGFloat kGlassButton = 40, kBarMargin = 16, kTextPad = 14, kIconPad = 11.5, kTogether = 54, kRowHeight = 50;   // iOS 27 has 44, 16, 13, 58, 56: a little smaller was wished for
 
 static BOOL NavOn(UINavigationBar *b) {
     // Photos draws the share sheet itself, and that one stays iOS's own (see RGShare.x).
@@ -1291,7 +1303,20 @@ static void ShiftTitle(UIView *content, UINavigationBar *bar) {
         if (moved) SetTitleShift(v, 0);   // measured where iOS put it; put back before anything is drawn
         CGRect g = Glyphs(v, v, &text);
         CGFloat dx = 0;
-        if (on && end > 0 && text && !CGRectIsNull(g)) {
+        if (on && text && v.alpha > .99 && !CGRectIsNull(g) && (end > 0 || limit < width - kBarMargin)) {
+            // Too long for the room between the buttons: made as narrow as that, the text gets its dots.
+            CGFloat from = MAX(end > 0 ? end + 8 : 0, kBarMargin), left = v.center.x - v.bounds.size.width / 2 + CGRectGetMinX(g), right = left + g.size.width;
+            if (right > limit + .5 && limit - from > 60 && ([v isKindOfClass:UILabel.class] || IsClass(v, @"_UINavigationBarTitleControl"))) {
+                if (g.size.width > limit - from) {
+                    CGRect f = v.frame; f.origin.x = from; f.size.width = limit - from;
+                    [UIView performWithoutAnimation:^{ Place(v, f); [v layoutIfNeeded]; }];
+                    if (moved) SetTitleShift(v, 0);
+                    continue;
+                }
+                dx = limit - right;   // it fits, further left
+            }
+        }
+        if (on && !dx && end > 0 && text && !CGRectIsNull(g)) {
             CGFloat left = v.center.x - v.bounds.size.width / 2 + CGRectGetMinX(g), need = end + 10 - left;
             if (need > 0 && need < 60 && left > 0) dx = MAX(0, MIN(need, limit - left - g.size.width));
         }
@@ -1400,7 +1425,7 @@ static void LayoutStack(UIStackView *stack) {
     if (!nav) {
         // The bar itself only goes away once every button on it has glass to stand on.
         objc_setAssociatedObject(bar, &kAllKey, all ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        HideBackground(bar, on && all);
+        HideBackground(bar, on && (all || InPreview(bar)));
     }
 }
 
@@ -2111,6 +2136,13 @@ static void LayoutStrip(UIView *background) {
     UINavigationBar *bar = [background.superview isKindOfClass:UINavigationBar.class] ? (UINavigationBar *)background.superview : nil;
     if (!bar) return;
     BOOL on = NavOn(bar);
+    static char solid;
+    BOOL clear = on && InPreview(bar);
+    if (clear || objc_getAssociatedObject(background, &solid)) {   // no colour, no line
+        objc_setAssociatedObject(background, &solid, clear ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        float a = clear ? 0 : 1;
+        if (background.layer.opacity != a) background.layer.opacity = a;
+    }
     for (UIVisualEffectView *e in background.subviews) {
         if (![e isKindOfClass:UIVisualEffectView.class]) continue;
         RGGlassView *strip = objc_getAssociatedObject(e, &kStripKey);
@@ -2276,7 +2308,7 @@ static UIView *GlassTouch(UIView *bar, CGPoint p, UIEvent *e, UIView *found) {
         BOOL on = ToolbarOn(self);
         if (!on && !objc_getAssociatedObject(self, &kStateKey)) return;
         objc_setAssociatedObject(self, &kStateKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        HideBackground(self, on && objc_getAssociatedObject(self, &kAllKey));
+        HideBackground(self, on && (objc_getAssociatedObject(self, &kAllKey) || InPreview(self)));
     });
 }
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
@@ -2304,11 +2336,11 @@ static CGFloat LayoutCancel(UISearchBar *bar, UITextField *f, BOOL on) {
     if (on) on = b.superview && !b.hidden && b.bounds.size.width > 20 && b.currentTitle.length && !b.currentImage
         && bar.effectiveUserInterfaceLayoutDirection != UIUserInterfaceLayoutDirectionRightToLeft;
     if (on) {
-        CGFloat edge = MAX(CGRectGetMinX(field), 8), x = bar.bounds.size.width - edge - 44;
+        CGFloat edge = MAX(CGRectGetMinX(field), 8), x = bar.bounds.size.width - edge - kGlassButton;
         CGRect mine = [b convertRect:b.bounds toView:bar];
         CGFloat gap = x - CGRectGetMaxX(field);
-        on = gap > 4 && gap < 90 && CGRectIntersectsRect(CGRectInset(mine, -12, 0), CGRectMake(x, CGRectGetMidY(field) - 22, 44, 44));
-        to = [b convertRect:CGRectMake(x, CGRectGetMidY(field) - 22, 44, 44) fromView:bar];
+        on = gap > 4 && gap < 90 && CGRectIntersectsRect(CGRectInset(mine, -12, 0), CGRectMake(x, CGRectGetMidY(field) - kGlassButton / 2, kGlassButton, kGlassButton));
+        to = [b convertRect:CGRectMake(x, CGRectGetMidY(field) - kGlassButton / 2, kGlassButton, kGlassButton) fromView:bar];
         ext = on && gap > 10 && gap < 50 ? gap - 10 : 0;
     }
     if (!on) {
