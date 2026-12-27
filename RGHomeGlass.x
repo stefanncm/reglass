@@ -47,7 +47,7 @@ static BOOL Owns(NSString *cls, NSString *sel, unsigned args) {
 
 // --------------------------------------------------------------- the pane ---
 
-typedef NS_ENUM(int, RGPart) { RGPartNone, RGPartModule, RGPartNote, RGPartBack, RGPartDock, RGPartPill, RGPartIcon, RGPartFolder, RGPartSearch, RGPartPod, RGPartWidget, RGPartCount };
+typedef NS_ENUM(int, RGPart) { RGPartNone, RGPartModule, RGPartNote, RGPartBack, RGPartDock, RGPartPill, RGPartIcon, RGPartFolder, RGPartSearch, RGPartPod, RGPartWidget, RGPartName, RGPartCount };
 
 // Its shape is being animated.
 static BOOL Moving(CALayer *l) {
@@ -732,17 +732,6 @@ static void Named(UIView *v) {
 %end
 %end
 
-static void HookFolders(void) {
-    NSString *floaty = @"SBFloatyFolderView", *base = @"SBFolderView", *a = @"_layoutSubviews", *b = @"layoutSubviews";
-    if (Owns(floaty, a, 0)) { %init(FolderA); sFolderHooks = [sFolderHooks stringByAppendingString:@"A"]; }
-    if (Owns(floaty, b, 0)) { %init(FolderB); sFolderHooks = [sFolderHooks stringByAppendingString:@"B"]; }
-    if (Owns(base, a, 0))   { %init(FolderC); sFolderHooks = [sFolderHooks stringByAppendingString:@"C"]; }
-    if (Owns(base, b, 0))   { %init(FolderD); sFolderHooks = [sFolderHooks stringByAppendingString:@"D"]; }
-    KeepName();
-}
-
-// ------------------------------------------------ App Library and widgets ---
-
 // Runs `after` when a method without arguments has run, in this class alone, whether it has the method
 // itself or only gets it from the class above.
 static BOOL After(NSString *name, NSString *method, void (^after)(id)) {
@@ -767,6 +756,53 @@ static RGPane *PaneOn(UIView *owner, RGPart p) {   // one that isn't part of a m
     pane.part = p;
     return pane;
 }
+
+// While the name of a folder is changed iOS lays a dark box behind it; on iOS 27 that is a glass capsule,
+// 62 high and 7.5 wider than the folder on both sides. iOS's box keeps fading in and out by itself, only
+// out of sight, and tells when the capsule is due.
+static void NameGlass(UITextField *f) {
+    UIView *box = nil;
+    for (UIView *k in f.subviews) if ([NSStringFromClass(k.class) containsString:@"RoundedRectBackgroundView"]) box = k;
+    NSValue *place = objc_getAssociatedObject(f, &kNamePlace);
+    RGPane *pane = PaneOf(f);
+    BOOL on = RG.enabled && RG.folders && box && place && f.window;
+    if (!on && !pane) return;
+    BOOL due = on && !box.hidden && box.alpha > .01;
+    if (!pane) { if (!due) return; pane = PaneOn(f, RGPartName); pane.alpha = 0; }
+    if (on && !box.layer.mask) { CALayer *m = [CALayer layer]; m.name = @"RGHide"; box.layer.mask = m; }
+    else if (!on && [box.layer.mask.name isEqualToString:@"RGHide"]) box.layer.mask = nil;
+    if (on) {
+        CGSize z = place.CGRectValue.size;
+        CGFloat in = [f textRectForBounds:CGRectMake(0, 0, z.width, z.height)].origin.x;
+        // FolderName puts the field at the folder's left + 25 - in, and its right end at the folder's.
+        CGRect at = CGRectMake(in - 32.5, (z.height - 62) / 2, z.width - in + 40, 62);
+        [UIView performWithoutAnimation:^{
+            if (pane.superview != f) { [f insertSubview:pane atIndex:0]; [pane colour]; }
+            if (!CGRectEqualToRect(pane.frame, at)) pane.frame = at;
+            [pane round:31];
+        }];
+    }
+    if (fabs(pane.alpha - due) > .01) [UIView animateWithDuration:.25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{ pane.alpha = due; } completion:nil];
+}
+
+static void HookFolders(void) {
+    NSString *floaty = @"SBFloatyFolderView", *base = @"SBFolderView", *a = @"_layoutSubviews", *b = @"layoutSubviews";
+    if (Owns(floaty, a, 0)) { %init(FolderA); sFolderHooks = [sFolderHooks stringByAppendingString:@"A"]; }
+    if (Owns(floaty, b, 0)) { %init(FolderB); sFolderHooks = [sFolderHooks stringByAppendingString:@"B"]; }
+    if (Owns(base, a, 0))   { %init(FolderC); sFolderHooks = [sFolderHooks stringByAppendingString:@"C"]; }
+    if (Owns(base, b, 0))   { %init(FolderD); sFolderHooks = [sFolderHooks stringByAppendingString:@"D"]; }
+    KeepName();
+    NSString *name = @"SBFolderTitleTextField", *edit = @"setShowsEditUI:animated:";
+    if (After(name, @"layoutSubviews", ^(UITextField *f) { NameGlass(f); })) sFolderHooks = [sFolderHooks stringByAppendingString:@"n"];
+    Class c = NSClassFromString(name); SEL s = NSSelectorFromString(edit);
+    Method m = Owns(name, edit, 2) ? class_getInstanceMethod(c, s) : NULL;
+    if (!m) return;
+    void (*before)(id, SEL, BOOL, BOOL) = (void *)method_getImplementation(m);
+    method_setImplementation(m, imp_implementationWithBlock(^(UITextField *f, BOOL y, BOOL animated) { before(f, s, y, animated); TRY(NameGlass(f)); }));
+    sFolderHooks = [sFolderHooks stringByAppendingString:@"e"];
+}
+
+// ------------------------------------------------ App Library and widgets ---
 
 // A box of the App Library. iOS fills it with a grey that is mixed with the page behind; the page is
 // blurred already, so the Dock's black over it is all the glass needs. It stands right above iOS's fill.
@@ -874,6 +910,7 @@ void RGRefreshHomeGlass(void) {
     for (RGPane *p in sPanes.allObjects) TRY({
         [p colour];
         if (p.part == RGPartWidget) p.hidden = !(RG.enabled && RG.widgets);
+        else if (p.part == RGPartName) { if ([p.superview isKindOfClass:UITextField.class]) NameGlass((UITextField *)p.superview); }
         else if (p.part == RGPartPod) { for (UIView *v in p.superview.subviews) if (PaneOf(v) == p) { Pod(v); break; } }
         else if (p.superview) Dress(p.superview);
     });

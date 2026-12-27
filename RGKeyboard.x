@@ -99,7 +99,7 @@ static BOOL Named(id key, NSString *what) {
     return [n isKindOfClass:NSString.class] && [[n lowercaseString] containsString:what];
 }
 
-// What iOS 27 draws there: an arrow for "return" and one for "go". "search", "send" and the others stay words.
+// What iOS 27 draws there: an arrow for "return" and one for "go", a tick for "done". "search", "send" and the others stay words.
 static BOOL sLeaving;
 static NSString *ReturnArrow(void) {
     static NSString *last;
@@ -107,7 +107,7 @@ static NSString *ReturnArrow(void) {
     Class c = NSClassFromString(@"UIKeyboardImpl");
     id i = [c respondsToSelector:NSSelectorFromString(@"activeInstance")] ? [c valueForKey:@"activeInstance"] : nil;
     int t = Int(i, @"returnKeyType");
-    return last = t == UIReturnKeyDefault ? @"return" : t == UIReturnKeyGo ? @"arrow.right" : nil;
+    return last = t == UIReturnKeyDefault ? @"return" : t == UIReturnKeyGo ? @"arrow.right" : t == UIReturnKeyDone ? @"checkmark" : nil;
 }
 
 static NSString *Mark(void) { return [NSString stringWithFormat:@"-RG%s", RG_VERSION]; }
@@ -241,7 +241,7 @@ static void Dress(UIView *v, NSString *arrow, BOOL cursor) {
     space = space && ours;
     CALayer *a = nil;
     if (shift) a = ArrowLayer(v, shift, 21, YES);
-    else if (ret) a = ArrowLayer(v, arrow, 0, dark || ([arrow isEqualToString:@"arrow.right"] && Int(key, @"state") != 1));   // white on blue
+    else if (ret) a = ArrowLayer(v, arrow, 0, dark || (![arrow isEqualToString:@"return"] && Int(key, @"state") != 1));   // white on blue
     if (space || a) {
         [sKeys addObject:v];
         if (!had) objc_setAssociatedObject(v, &kCap, @1, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
