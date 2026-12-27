@@ -116,10 +116,11 @@ static BOOL DarkUnder(UIView *pane) {
     float g = RG.glass, white, alpha;
     if (_part == RGPartModule) { white = 1; alpha = .46f + .12f * g; }
     else if (_part == RGPartBack) { white = 0; alpha = .45f; }
-    else if (_part >= RGPartDock) {   // measured on the SE and the 15 Pro: Dock .5, folder .35, folder icon next to black
+    else if (_part >= RGPartDock) {   // measured on the SE and the 15 Pro: Dock .5, folder .35. A closed folder is like the
+        // Dock; next to black, as on the SE among dark icons, was too dark among coloured ones (0.2.53)
         BOOL dark = DarkUnder(self);
         white = !dark;
-        alpha = _part == RGPartIcon ? (dark ? .60f : .08f) + .20f * g : _part == RGPartFolder ? (dark ? .40f : .08f) + .25f * g : (dark ? .42f : .10f) + .25f * g;
+        alpha = _part == RGPartIcon ? (dark ? .36f : .08f) + .25f * g : _part == RGPartFolder ? (dark ? .40f : .08f) + .25f * g : (dark ? .42f : .10f) + .25f * g;
     }
     else if (DarkUnder(self)) {   // a banner is lighter than a card on the Lock Screen
         BOOL banner = [NSStringFromClass(self.window.class) containsString:@"Banner"];
@@ -149,7 +150,7 @@ static BOOL DarkUnder(UIView *pane) {
     if (_rim.hidden) return;
     CGFloat r = MIN(_r, MIN(b.size.width, b.size.height) / 2), q = r / b.size.height;
     // Bright at the top and bottom, almost nothing along the sides.
-    float s = (float)MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? (DarkUnder(self) ? Clearer(.55f, .25f) : .8f) : _part == RGPartIcon ? .22f : _part >= RGPartDock ? .32f : 1);
+    float s = (float)MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? (DarkUnder(self) ? Clearer(.55f, .25f) : .8f) : _part == RGPartIcon ? .28f : _part >= RGPartDock ? .32f : 1);
     id (^w)(float) = ^id(float a) { return (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(a * s, 1)].CGColor; };
     CAGradientLayer *g = (CAGradientLayer *)_rim.layer;
     [CATransaction begin];
@@ -161,9 +162,10 @@ static BOOL DarkUnder(UIView *pane) {
 @end
 
 // How much of iOS's own material stays, and the blur under a thinned one. On iOS 27 the Dock is hardly
-// blurred at all; a folder keeps its material and only gets darker.
-static double ThinOf(RGPart p) { return p == RGPartNote ? Thin() : p == RGPartDock || p == RGPartPill ? .30 + .70 * RG.glass : 1; }
-static float BlurOf(RGPart p) { return p == RGPartNote ? 6 : 3; }
+// blurred at all; an open folder keeps its material and only gets darker.
+static double ThinOf(RGPart p) { return p == RGPartNote ? Thin() : p == RGPartDock || p == RGPartPill || p == RGPartIcon ? .30 + .70 * RG.glass : 1; }
+// None under a closed folder: iOS fades its background on its own while the folder opens.
+static float BlurOf(RGPart p) { return p == RGPartNote ? 6 : p == RGPartIcon ? 0 : 3; }
 
 static NSHashTable *sPanes;
 static char kPane, kPart, kClip, kWeight, kBlur;
@@ -250,7 +252,7 @@ static void Still(UIView *m, BOOL on) {
 // (0.2.50 over a photo). So there is a blur under it.
 static void Blur(UIView *m, RGPart p, CGFloat radius) {   // RGPartNone: away with it
     UIView *b = objc_getAssociatedObject(m, &kBlur);
-    if (p == RGPartNone || ThinOf(p) > .97 || !m.superview || UIAccessibilityIsReduceTransparencyEnabled()) { if (b) { [b removeFromSuperview]; objc_setAssociatedObject(m, &kBlur, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); } return; }
+    if (p == RGPartNone || BlurOf(p) <= 0 || ThinOf(p) > .97 || !m.superview || UIAccessibilityIsReduceTransparencyEnabled()) { if (b) { [b removeFromSuperview]; objc_setAssociatedObject(m, &kBlur, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); } return; }
     if (!b) {
         b = RGBlurView(BlurOf(p));
         if (!b) return;
