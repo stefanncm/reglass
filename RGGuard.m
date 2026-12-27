@@ -34,6 +34,11 @@ static void Survived(void) { if (sCounted) { sCounted = NO; SetCount(0); } }
 // Called before the first change on screen, so an app that freezes or crashes while it is still
 // showing its launch picture counts too.
 void RGGuardWorking(void) {
+    if (RGInHome) {   // counted its own way, see below
+        static BOOL once;
+        if (!once) { once = YES; RGGuardHomePart(); }
+        return;
+    }
     if (sDone) return;
     if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) {
         // Launching in the background, where iOS may end an app at any time, or the first layout of

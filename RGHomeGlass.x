@@ -12,6 +12,10 @@
 @end
 @interface CCUIRoundButton : UIControl
 @end
+@interface SBDockView : UIView
+@end
+@interface SBFloatyFolderView : UIView
+@end
 @interface CCUIButtonModuleView : UIControl
 @end
 @interface CCUIContentModuleContentContainerView : UIView
@@ -43,7 +47,7 @@ static BOOL Owns(NSString *cls, NSString *sel, unsigned args) {
 
 // --------------------------------------------------------------- the pane ---
 
-typedef NS_ENUM(int, RGPart) { RGPartNone, RGPartModule, RGPartNote, RGPartBack };
+typedef NS_ENUM(int, RGPart) { RGPartNone, RGPartModule, RGPartNote, RGPartBack, RGPartDock, RGPartPill, RGPartIcon, RGPartFolder, RGPartCount };
 
 // Its shape is being animated.
 static BOOL Moving(CALayer *l) {
@@ -112,6 +116,11 @@ static BOOL DarkUnder(UIView *pane) {
     float g = RG.glass, white, alpha;
     if (_part == RGPartModule) { white = 1; alpha = .46f + .12f * g; }
     else if (_part == RGPartBack) { white = 0; alpha = .45f; }
+    else if (_part >= RGPartDock) {   // measured on the SE and the 15 Pro: Dock .5, folder .35, folder icon next to black
+        BOOL dark = DarkUnder(self);
+        white = !dark;
+        alpha = _part == RGPartIcon ? (dark ? .60f : .08f) + .20f * g : _part == RGPartFolder ? (dark ? .40f : .08f) + .25f * g : (dark ? .42f : .10f) + .25f * g;
+    }
     else if (DarkUnder(self)) {   // a banner is lighter than a card on the Lock Screen
         BOOL banner = [NSStringFromClass(self.window.class) containsString:@"Banner"];
         white = 0; alpha = MIN(Clearer(.10f, banner ? .30f : .50f) + .25f * g, .85f);
@@ -140,7 +149,7 @@ static BOOL DarkUnder(UIView *pane) {
     if (_rim.hidden) return;
     CGFloat r = MIN(_r, MIN(b.size.width, b.size.height) / 2), q = r / b.size.height;
     // Bright at the top and bottom, almost nothing along the sides.
-    float s = (float)MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? (DarkUnder(self) ? Clearer(.55f, .25f) : .8f) : 1);
+    float s = (float)MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? (DarkUnder(self) ? Clearer(.55f, .25f) : .8f) : _part == RGPartIcon ? .22f : _part >= RGPartDock ? .32f : 1);
     id (^w)(float) = ^id(float a) { return (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(a * s, 1)].CGColor; };
     CAGradientLayer *g = (CAGradientLayer *)_rim.layer;
     [CATransaction begin];
@@ -150,6 +159,11 @@ static BOOL DarkUnder(UIView *pane) {
     [CATransaction commit];
 }
 @end
+
+// How much of iOS's own material stays, and the blur under a thinned one. On iOS 27 the Dock is hardly
+// blurred at all; a folder keeps its material and only gets darker.
+static double ThinOf(RGPart p) { return p == RGPartNote ? Thin() : p == RGPartDock || p == RGPartPill ? .30 + .70 * RG.glass : 1; }
+static float BlurOf(RGPart p) { return p == RGPartNote ? 6 : 3; }
 
 static NSHashTable *sPanes;
 static char kPane, kPart, kClip, kWeight, kBlur;
@@ -184,6 +198,10 @@ static RGPart PartOf(UIView *m) {
         if (recipe == 4 && TileOf(m)) p = RGPartModule;
         else if ([name isKindOfClass:NSString.class] && [name isEqualToString:@"modulesBackground"]) p = RGPartBack;
         else if ([up isEqualToString:@"NCToggleControl"]) p = RGPartNote;
+        else if ([up isEqualToString:@"SBDockView"]) p = RGPartDock;
+        else if (recipe == 19 && ([up isEqualToString:@"_UIPageControlContentView"] || [up isEqualToString:@"SBHSearchPillView"])) p = RGPartPill;
+        else if ([up isEqualToString:@"SBFolderIconImageView"]) p = RGPartIcon;
+        else if ([up isEqualToString:@"SBFolderBackgroundView"]) p = RGPartFolder;
         else if ([up containsString:@"PLPlatterView"]) {
             for (UIView *s = m.superview.superview; s && p == RGPartNone; s = s.superview)
                 if ([NSStringFromClass(s.class) containsString:@"NCNotificationShortLookView"]) p = RGPartNote;
@@ -206,13 +224,13 @@ static void WhiteCross(UIView *control) {
         if ([v isKindOfClass:UIImageView.class]) { if (v.layer.filters.count) v.layer.filters = nil; if (![v.tintColor isEqual:UIColor.whiteColor]) v.tintColor = UIColor.whiteColor; }
 }
 
-// `on`: as thin as the slider says; else back to what iOS wanted.
-static void Weigh(UIView *m, BOOL on) {
+// `thin`: 1 is what iOS wanted.
+static void Weigh(UIView *m, double thin) {
     if (![m respondsToSelector:@selector(weighting)]) return;
     MTMaterialView *v = (MTMaterialView *)m;
     NSNumber *own = objc_getAssociatedObject(m, &kWeight);
-    if (!own) { if (!on) return; own = @(v.weighting); objc_setAssociatedObject(m, &kWeight, own, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-    double want = own.doubleValue * (on ? Thin() : 1);
+    if (!own) { if (thin >= 1) return; own = @(v.weighting); objc_setAssociatedObject(m, &kWeight, own, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    double want = own.doubleValue * thin;
     if (fabs(v.weighting - want) < .002) return;
     sMine = YES; v.weighting = want; sMine = NO;
 }
@@ -230,11 +248,11 @@ static void Still(UIView *m, BOOL on) {
 
 // A thinned material shows what is behind it as sharp as it is, and the text on the card gets lost in it
 // (0.2.50 over a photo). So there is a blur under it.
-static void Blur(UIView *m, BOOL on, CGFloat radius) {
+static void Blur(UIView *m, RGPart p, CGFloat radius) {   // RGPartNone: away with it
     UIView *b = objc_getAssociatedObject(m, &kBlur);
-    if (!on || RG.noteGlass > .97f || !m.superview || UIAccessibilityIsReduceTransparencyEnabled()) { if (b) { [b removeFromSuperview]; objc_setAssociatedObject(m, &kBlur, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); } return; }
+    if (p == RGPartNone || ThinOf(p) > .97 || !m.superview || UIAccessibilityIsReduceTransparencyEnabled()) { if (b) { [b removeFromSuperview]; objc_setAssociatedObject(m, &kBlur, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); } return; }
     if (!b) {
-        b = RGBlurView(6);
+        b = RGBlurView(BlurOf(p));
         if (!b) return;
         b.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         Untouchable(b.layer);
@@ -244,7 +262,7 @@ static void Blur(UIView *m, BOOL on, CGFloat radius) {
     if (!CGRectEqualToRect(b.frame, m.frame)) b.frame = m.frame;
     if (fabs(b.layer.cornerRadius - radius) > .1) b.layer.cornerRadius = radius;
     NSNumber *own = objc_getAssociatedObject(m, &kWeight);
-    CGFloat a = own ? own.doubleValue : 1;
+    CGFloat a = (own ? own.doubleValue : 1) * m.alpha;
     if (fabs(b.alpha - a) > .01) b.alpha = a;
 }
 
@@ -253,11 +271,14 @@ static void Dress(UIView *m) {
     RGPart p = m.window ? PartOf(m) : RGPartNone;
     CGSize z = m.bounds.size;
     BOOL on = p == RGPartModule ? CCOn() && z.width >= 30 && z.height >= 30 && Same(z, m.superview.bounds.size) :
-              p == RGPartNote   ? NotesOn() && z.width >= 20 && z.height >= 20 : p == RGPartBack && CCOn();
-    if (m.window) Weigh(m, on && p == RGPartNote);
-    if (!on) { if (pane && m.window) { pane.hidden = YES; Still(m, NO); Blur(m, NO, 0); } return; }
+              p == RGPartNote   ? NotesOn() && z.width >= 20 && z.height >= 20 :
+              p == RGPartBack   ? CCOn() :
+              p == RGPartDock || p == RGPartPill   ? RG.enabled && RG.dock && z.width >= 20 && z.height >= 20 :
+              p == RGPartIcon || p == RGPartFolder ? RG.enabled && RG.folders && z.width >= 20 && z.height >= 20 : NO;
+    if (m.window) Weigh(m, on ? ThinOf(p) : 1);
+    if (!on) { if (pane && m.window) { pane.hidden = YES; Still(m, NO); Blur(m, RGPartNone, 0); } return; }
     if (!pane) {
-        static BOOL counted[4];
+        static BOOL counted[RGPartCount];
         if (!counted[p]) { counted[p] = YES; RGGuardHomePart(); }
         pane = [[RGPane alloc] initWithFrame:m.bounds];
         objc_setAssociatedObject(m, &kPane, pane, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -276,7 +297,7 @@ static void Dress(UIView *m) {
     if (!CGRectEqualToRect(pane.frame, m.bounds)) pane.frame = m.bounds;
     CGFloat r = MIN(RadiusOf(m), MIN(z.width, z.height) / 2);
     [pane round:r];
-    if (p == RGPartNote) Blur(m, YES, r);
+    Blur(m, p, r);
     if (p == RGPartNote && DarkUnder(pane) && [NSStringFromClass(m.superview.class) isEqualToString:@"NCToggleControl"]) WhiteCross(m.superview);
 }
 
@@ -493,12 +514,12 @@ static void Recolour(UIView *button) {
 - (void)setWeighting:(double)w {
     if (sMine) { %orig; return; }
     RGPane *p = PaneOf(self);
-    BOOL thin = p.part == RGPartNote && !p.hidden && NotesOn();
+    double thin = p && !p.hidden ? ThinOf(p.part) : 1;   // hidden: that part is switched off
     if (p || objc_getAssociatedObject(self, &kWeight)) objc_setAssociatedObject(self, &kWeight, @(w), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    %orig(thin ? w * Thin() : w);
+    %orig(w * thin);
     if (p) p.alpha = w;
     UIView *b = objc_getAssociatedObject(self, &kBlur);
-    if (b) b.alpha = w;
+    if (b) b.alpha = w * self.alpha;
 }
 - (void)_setContinuousCornerRadius:(double)r {
     CGFloat c = SliderRadius(self);
@@ -593,6 +614,53 @@ static void Recolour(UIView *button) {
 %end
 %end
 
+// The Dock's background is faded on its own (search, App Library): the blur under it goes along.
+%group DockAlpha
+%hook SBDockView
+- (void)setBackgroundAlpha:(double)a {
+    %orig;
+    for (UIView *m in self.subviews) { UIView *b = objc_getAssociatedObject(m, &kBlur); if (b) b.alpha = m.alpha; }
+}
+%end
+%end
+
+// The name of an open folder: bold, over the left edge of its icons and nearer to it (iOS 27: 34 points,
+// 25 in from the card, its line 36 above it).
+static CGRect Flat(UIView *v) {   // its frame without a transform
+    CGRect b = v.bounds; CGPoint a = v.layer.anchorPoint;
+    return CGRectMake(v.center.x - b.size.width * a.x, v.center.y - b.size.height * a.y, b.size.width, b.size.height);
+}
+
+static void FolderName(UIView *folder) {
+    SEL s = NSSelectorFromString(@"titleTextField");
+    UITextField *f = [folder respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(folder, s) : nil;
+    UIView *card = IvarOf(folder, "_scrollClipView");
+    if (![f isKindOfClass:UITextField.class] || ![card isKindOfClass:UIView.class] || !f.superview || !card.superview) return;
+    // Shrunk or moved by a transform while it opens: only its own layout counts.
+    CGRect c = Flat(card);
+    int up = 0;
+    for (UIView *v = card.superview; v != f.superview; v = v.superview) {
+        if (!v || ++up > 4) return;   // built differently: iOS's own place
+        CGRect o = Flat(v), b = v.bounds;
+        c = CGRectOffset(c, o.origin.x - b.origin.x, o.origin.y - b.origin.y);
+    }
+    if (c.size.width < 150 || c.origin.y < 100) return;   // sideways, or no room over it
+    if (f.textAlignment != NSTextAlignmentLeft) f.textAlignment = NSTextAlignmentLeft;
+    UIFont *bold = [UIFont systemFontOfSize:34 weight:UIFontWeightBold];
+    if (![f.font isEqual:bold]) f.font = bold;
+    CGSize z = f.bounds.size;
+    CGFloat in = [f textRectForBounds:CGRectMake(0, 0, c.size.width, z.height)].origin.x;
+    CGRect want = CGRectMake(c.origin.x + 25 - in, c.origin.y - 48 - z.height / 2, c.size.width - 25 + in, z.height);
+    if (!CGAffineTransformIsIdentity(f.transform) || CGRectEqualToRect(f.frame, want)) return;
+    f.frame = want;
+}
+
+%group FolderTitle
+%hook SBFloatyFolderView
+- (void)_layoutSubviews { %orig; if (RG.enabled && RG.folders) TRY(FolderName(self)); }
+%end
+%end
+
 %group MusicText
 %hook MRUNowPlayingLabelView
 - (void)updateVisualStyling { %orig; TRY(Placeholder((UIView *)self)); }
@@ -606,7 +674,7 @@ static void HookMusicText(void) {
 }
 
 void RGStartHomeGlass(void) {
-    if (!RG.controlCenter && !RG.notifications) return;   // a respring brings them in
+    if (!RG.controlCenter && !RG.notifications && !RG.dock && !RG.folders) return;   // a respring brings them in
     sPanes = [NSHashTable weakObjectsHashTable];
     if (RG.controlCenter && !NSClassFromString(@"CCUIContentModuleContentContainerView"))
         dlopen("/System/Library/PrivateFrameworks/ControlCenterUI.framework/ControlCenterUI", RTLD_LAZY);
@@ -615,6 +683,8 @@ void RGStartHomeGlass(void) {
     if (!Owns(m, @"layoutSubviews", 0) || !Owns(m, @"didMoveToWindow", 0) || !Owns(m, @"setWeighting:", 1) || !Owns(m, corner, 1)) return;
     %init(Materials);
     if (Owns(m, @"_reduceMotionStatusDidChange", 0)) %init(MotionSwitch);
+    if (RG.dock && Owns(@"SBDockView", @"setBackgroundAlpha:", 1)) %init(DockAlpha);
+    if (RG.folders && Owns(@"SBFloatyFolderView", @"_layoutSubviews", 0)) %init(FolderTitle);
     if (!RG.controlCenter || !sTile) return;
     if (Owns(@"CCUIContentModuleContentContainerView", @"layoutSubviews", 0)) %init(Tile);
     if (class_getInstanceMethod(sTile, NSSelectorFromString(corner))) %init(TileCorner);
@@ -637,7 +707,8 @@ void RGRefreshHomeGlass(void) {
 }
 
 NSString *RGHomeGlassNote(void) {
-    int cc = 0, notes = 0;
-    for (RGPane *p in sPanes.allObjects) if (p.window) { if (p.part == RGPartModule) cc++; else notes++; }
-    return [NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d", RG.controlCenter, cc, RG.notifications, notes];
+    int n[RGPartCount] = {0};
+    for (RGPane *p in sPanes.allObjects) if (p.window) n[p.part]++;
+    return [NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d, dock %d panes %d+%d, folders %d panes %d+%d, menu %d", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote],
+        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], RG.iconMenu];
 }

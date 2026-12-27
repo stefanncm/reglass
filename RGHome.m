@@ -3,6 +3,7 @@
 #import "RGShared.h"
 #import <notify.h>
 
+BOOL RGInHome;
 static BOOL sAllowed;
 BOOL RGHomeAllows(void) { return sAllowed; }
 
@@ -55,10 +56,12 @@ static void Later(void) {
 // ------------------------------------------------------------------- start ---
 
 void RGStartHome(void) {
+    RGInHome = YES;
     sAllowed = RG.enabled && RGGuardHome();
     int token;
     notify_register_dispatch(kRGHome, &token, dispatch_get_main_queue(), ^(int t) { Later(); });
     // The settings as they are now, also for what is described.
     notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); if (sAllowed) RGRefreshHomeGlass(); });
     if (sAllowed) RGStartHomeGlass();
+    if (sAllowed && RG.iconMenu) RGStartMenus();
 }

@@ -8,7 +8,7 @@
 #define kRGState   "com.stefanncm.reglass.state"
 
 typedef struct {
-    BOOL  enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, controlCenter, notifications, diagnostics;
+    BOOL  enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, controlCenter, notifications, dock, folders, iconMenu, diagnostics;
     float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
     float noteGlass;    // notifications: 1 = as `glass` says, 0 = much clearer than that
     float highlights;   // 0 - 1; 0.7 is what iOS 27 shows
@@ -33,6 +33,7 @@ void RGGuardWorking(void);   // called just before Reglass changes something on 
 // RGHome.m
 void RGStartHome(void);      // in SpringBoard
 BOOL RGHomeAllows(void);
+extern BOOL RGInHome;        // this process is SpringBoard
 
 // RGHomeGlass.x
 void RGStartHomeGlass(void);
@@ -50,7 +51,7 @@ void RGRefreshChoices(UIView *v);
 NSString *RGChoiceNote(UISegmentedControl *s);   // for the diagnostics
 
 // RGMenus.x
-void RGStartMenus(void);
+void RGStartMenus(void);     // in SpringBoard: the menu of an app icon
 NSString *RGMenuRowNote(void);   // for the diagnostics
 
 // RGAlerts.x

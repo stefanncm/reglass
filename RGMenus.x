@@ -12,7 +12,7 @@ static NSHashTable<UIView *> *gMenus, *gAway;
 // Measured on iOS 27.0.1, in points: the middle of the symbols, the start of the words, the corners.
 static const CGFloat kIcon = 39, kText = 64, kTightIcon = 29, kTightText = 50, kPlainText = 28.5, kCorner = 34, kMore = 5, kLineInset = 24;
 
-static BOOL On(void) { return RG.enabled && RG.appOn && RG.menus; }
+static BOOL On(void) { return RG.enabled && (RGInHome ? RG.iconMenu : RG.appOn && RG.menus); }
 static BOOL Named(UIView *v, NSString *n) { return [NSStringFromClass(v.class) isEqualToString:n]; }
 static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); } }
 
@@ -618,6 +618,7 @@ static BOOL Has(Class c, SEL s) { return c && class_getInstanceMethod(c, s); }
 void RGStartMenus(void) {
     if (!NSClassFromString(@"_UIContextMenuListView") || !NSClassFromString(@"_UIContextMenuCellContentView")) return;
     %init(Menus);
+    if (RGInHome) { WatchMenus(); return; }   // no rows to hold down there
     // Each only where this iOS has all of it.
     Class held = NSClassFromString(@"UIContextMenuInteraction");
     if (Has(held, @selector(_delegate_contextMenuInteractionWillDisplayForConfiguration:)) && Has(held, @selector(_delegate_contextMenuInteractionWillEndForConfiguration:presentation:))) %init(HeldRows);
