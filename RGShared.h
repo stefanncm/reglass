@@ -38,6 +38,7 @@ void RGGuardWorking(void);   // called just before Reglass changes something on 
 
 // RGHome.m
 void RGStartHome(void);      // in SpringBoard
+void RGStartHomePages(void); // in SpringBoard, in Tweak.x
 BOOL RGHomeAllows(void);
 extern BOOL RGInHome;        // this process is SpringBoard
 

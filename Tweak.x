@@ -1192,7 +1192,10 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             // Such a row is a bar of its own: a bit taller than single buttons, and in the middle between
             // what stands above it (Safari's address, the row of small photos) and the end of the screen.
             BOOL row = !title && !text && count > 3;
-            CGFloat tall = row ? kRowHeight : h, drop = row && lift < 1 ? RowDrop(bar) : 0;
+            // Two lines of text ("Show Selected", the photo picker) need a taller piece, around their middle.
+            BOOL lines = !title && text && u.size.height > h - 10 && u.size.height < 60;
+            if (lines) mid = CGRectGetMidY(u);
+            CGFloat tall = lines ? u.size.height + 14 : row ? kRowHeight : h, drop = row && lift < 1 ? RowDrop(bar) : 0;
             if (!title && !text && count > 2) {
                 CGFloat at[count], half[count], widest = 0; BOOL known = YES;
                 for (NSUInteger i = 0; i < count; i++) {
@@ -1221,12 +1224,14 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             else if (title && !leading && group == runs.lastObject && group.lastObject == lastShown) dx = right;
             else if (CGRectGetMinX(inBar) < kBarMargin) dx = kBarMargin - CGRectGetMinX(inBar);
             else if (CGRectGetMaxX(inBar) > barWidth - kBarMargin) dx = barWidth - kBarMargin - CGRectGetMaxX(inBar);
+            if (!title && text && !isnan(edge) && CGRectGetMinX(inBar) + dx < edge + 10) dx = MIN(edge + 10, barWidth - kBarMargin - inBar.size.width) - CGRectGetMinX(inBar);   // words next to each other in a toolbar
             if (title && !isnan(edge)) {   // 10 points between two pieces
                 if (leading && CGRectGetMinX(inBar) + dx < edge + 10) dx = edge + 10 - CGRectGetMinX(inBar);
                 if (!leading && CGRectGetMaxX(inBar) + dx > edge - 10) dx = edge - 10 - CGRectGetMaxX(inBar);
             }
-            if (fabs(dx) > (isnan(edge) ? 40 : 80)) { all = NO; continue; }   // mid-transition
+            if (fabs(dx) > (isnan(edge) || !title ? 40 : 80)) { all = NO; continue; }   // mid-transition
             if (title) edge = leading ? CGRectGetMaxX(inBar) + dx : CGRectGetMinX(inBar) + dx;
+            else edge = CGRectGetMaxX(inBar) + dx;
             for (NSUInteger i = 0; i < count; i++) {
                 UIView *v = group[i]; BOOL t = NO;
                 CGRect q = ButtonGlyphs(v, &t);
@@ -2646,6 +2651,14 @@ static void Refresh(UIView *v) {
     for (UIView *s in v.subviews) Refresh(s);
 }
 
+static void StartSearchFields(void) {
+    %init(SearchFields);
+    if (NSClassFromString(@"_UISearchBarSearchContainerView")) %init(SearchRow);
+}
+
+// Pages the Home Screen shows itself, as the lists in a widget's settings: their search field and Cancel.
+void RGStartHomePages(void) { StartTurnCounter(); StartSearchFields(); }
+
 static BOOL WantedHere(void) {
     NSBundle *b = NSBundle.mainBundle;
     NSString *app = b.bundleIdentifier;
@@ -2728,8 +2741,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.alerts) RGStartAlerts();
         if (RG.share || RG.sheets) RGStartShare();
         if (RG.whiteText) RGStartText();
-        if (RG.searchBars) %init(SearchFields);
-        if (RG.searchBars && NSClassFromString(@"_UISearchBarSearchContainerView")) %init(SearchRow);
+        if (RG.searchBars) StartSearchFields();
         if (RG.lists) {
             if (Has(@"UITableConstants_IOS", @"defaultCellCornerRadiusForTableViewStyle:isSidebarStyle:isHeaderFooter:traitCollection:")) %init(Lists);
             if (Has(@"UITableViewCell", @"_roundedGroupCornerRadius")) %init(ListCells);
