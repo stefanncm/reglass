@@ -2611,6 +2611,7 @@ static void CopyDiagnostics(void) {
     int left = 8;
     for (UIWindow *w in Windows()) if (!w.hidden) CollectPills(w, out, &left);
     if (RGMenuRowNote()) [out appendFormat:@"\n-- held row\n%@\n", RGMenuRowNote()];
+    if (RGTextMenuNote()) [out appendFormat:@"\n-- text menu\n%@", RGTextMenuNote()];
     UIPasteboard.generalPasteboard.string = out;
     for (UIWindow *w in Windows()) for (UIViewController *c = w.rootViewController; c; c = c.presentedViewController)
         if ([c isKindOfClass:NSClassFromString(@"UIActivityViewController")]) { RGAskShareHelper(); return; }
@@ -2692,6 +2693,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.google.ios.youtube"]) { %init(Headers); WatchHeader(); }
         if (RG.controls) { RGStartControls(); RGStartChoices(); }
         if (RG.menus) RGStartMenus();
+        if (RG.textMenu) RGStartTextMenu();
         if (RG.alerts) RGStartAlerts();
         if (RG.share || RG.sheets) RGStartShare();
         if (RG.whiteText) RGStartText();

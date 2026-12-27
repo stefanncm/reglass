@@ -22,6 +22,7 @@ and 16.5.1.
 - **Share sheet**: the same, and rounder lists; the rest stays iOS's own.
 - **Choice bars**: fully round inside pages; in Photos, Years / Months / Days / All Photos stand on glass.
 - **Menus** on glass, with the symbols on the left and no lines between the items.
+- **Copy / Paste menu** as one glass capsule, with Delete; the arrow opens the rest as a menu (iOS 16 and later).
 - **Pop-ups** on one glass panel, with the text on the left and round buttons.
 - **White Text Instead of Blue**, off by default: blue text and buttons in white (black in light mode); links and tabs stay blue.
 
