@@ -852,13 +852,60 @@ static CGRect InkIn(UIImageView *v) {
     return CGRectMake(f.origin.x + k.origin.x * f.size.width, f.origin.y + k.origin.y * f.size.height, k.size.width * f.size.width, k.size.height * f.size.height);
 }
 
+static char kArrowKey;
+static BOOL Blank(NSString *t) { return ![t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length; }
+
+// Some of iOS's bar buttons stand on a grey picture of their own (a contact's back arrow and Edit, the
+// round X): the glass takes its place. The contact's back arrow is part of that picture, so it gets a new one.
+static BOOL Named(UIView *v, BOOL *text, BOOL *cross) {   // what the button itself shows
+    BOOL any = NO;
+    for (UIView *s in v.subviews) {
+        if (s.hidden || [s isKindOfClass:RGGlassView.class]) continue;
+        if ([s isKindOfClass:UILabel.class]) { if (!Blank(((UILabel *)s).text)) any = *text = YES; }
+        else if ([s isKindOfClass:UIImageView.class]) { UIImage *i = ((UIImageView *)s).image; if (i) { any = YES; if (i.isSymbolImage && [i.description containsString:@"xmark"]) *cross = YES; } }
+        else if (Named(s, text, cross)) any = YES;
+    }
+    return any;
+}
+
+static void Platter(UIView *v, BOOL on, BOOL back) {
+    if (!IsClass(v, @"_UIButtonBarButton")) return;
+    static BOOL apple; static dispatch_once_t once;
+    dispatch_once(&once, ^{ apple = [NSBundle.mainBundle.bundleIdentifier hasPrefix:@"com.apple."]; });
+    UIImageView *grey = nil, *arrow = objc_getAssociatedObject(v, &kArrowKey);
+    BOOL any = NO, text = NO, cross = NO;
+    for (UIView *s in v.subviews) {
+        if (s == arrow || [s isKindOfClass:RGGlassView.class]) continue;
+        if ([s isKindOfClass:UIImageView.class]) {
+            UIImage *i = ((UIImageView *)s).image;
+            if (i && !i.isSymbolImage && s.bounds.size.height > 24 && s.bounds.size.height < 45) grey = (UIImageView *)s;
+        } else if (Named(s, &text, &cross)) any = YES;
+    }
+    BOOL ours = [grey.layer.mask.name isEqualToString:@"RGHide"], want = on && grey && (apple || cross) && (any || back);
+    if (want && !ours && !grey.layer.mask) { CALayer *m = [CALayer layer]; m.name = @"RGHide"; grey.layer.mask = m; }
+    else if (!want && ours) grey.layer.mask = nil;
+    BOOL mine = want && !any;
+    if (!mine) { if (arrow && !arrow.hidden) arrow.hidden = YES; return; }
+    if (!arrow) {
+        UIImageSymbolConfiguration *k = [UIImageSymbolConfiguration configurationWithTextStyle:UIFontTextStyleBody scale:UIImageSymbolScaleLarge];
+        arrow = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.backward" withConfiguration:[k configurationByApplyingConfiguration:[UIImageSymbolConfiguration configurationWithWeight:UIImageSymbolWeightMedium]]]];
+        arrow.tintColor = UIColor.labelColor;
+        arrow.userInteractionEnabled = NO;
+        arrow.isAccessibilityElement = NO;
+        objc_setAssociatedObject(v, &kArrowKey, arrow, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (arrow.superview != v) [v addSubview:arrow];
+    if (arrow.hidden) arrow.hidden = NO;
+    if (!CGPointEqualToPoint(arrow.center, grey.center)) arrow.center = grey.center;
+}
+
 // Where a button's symbols and text are, in the button.
 static BOOL gFaded;   // looks at symbols that are still invisible too
 static CGRect Glyphs(UIView *v, UIView *root, BOOL *text) {
     CGRect r = CGRectNull;
     for (UIView *s in v.subviews) {
-        if (s.hidden || (s.alpha < .01 && !gFaded) || [s isKindOfClass:RGGlassView.class] || [NSStringFromClass(s.class) containsString:@"MaskView"]) continue;
-        BOOL label = !gFaded && [s isKindOfClass:UILabel.class] && ((UILabel *)s).text.length;
+        if (s.hidden || (s.alpha < .01 && !gFaded) || [s isKindOfClass:RGGlassView.class] || [NSStringFromClass(s.class) containsString:@"MaskView"] || [s.layer.mask.name isEqualToString:@"RGHide"]) continue;
+        BOOL label = !gFaded && [s isKindOfClass:UILabel.class] && !Blank(((UILabel *)s).text);
         BOOL image = [s isKindOfClass:UIImageView.class] && ((UIImageView *)s).image;
         if ((label || image) && s.bounds.size.width > 1) {
             r = CGRectUnion(r, [s convertRect:image ? InkIn((UIImageView *)s) : s.bounds toView:root]);
@@ -1332,6 +1379,11 @@ static void LayoutStack(UIStackView *stack) {
     if (gPhotos) { if (!gStacks) gStacks = [NSHashTable weakObjectsHashTable]; [gStacks addObject:stack]; }
     BOOL nav = [bar isKindOfClass:UINavigationBar.class];
     BOOL on = nav ? NavOn((UINavigationBar *)bar) : ToolbarOn((UIToolbar *)bar);
+    if (nav) {
+        BOOL leading = [stack convertPoint:CGPointMake(CGRectGetMidX(stack.bounds), 0) toView:bar].x < bar.bounds.size.width / 2;
+        if (stack.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft) leading = !leading;
+        for (UIView *v in stack.arrangedSubviews) Platter(v, on, leading && v == stack.arrangedSubviews.firstObject);
+    }
     BOOL all = GlassButtons(stack, stack.arrangedSubviews, bar, on, nav ? 0 : ToolbarLift((UIToolbar *)bar));
     for (UIView *v in stack.arrangedSubviews) {
         if (IsClass(v, @"_UIButtonBarButton") || (v.subviews.count && (!HasOwnLook(v) || objc_getAssociatedObject(v, &kPillKey)))) TintButton(v, bar, on);
@@ -1364,6 +1416,7 @@ static void LayoutBackButton(UIView *content) {
         // again until it is there, and the arrow stood beside its circle all the time (0.2.6).
         if (!IsClass(v, @"_UIButtonBarButton") || v.hidden) continue;
         NSMutableArray<RGGlassView *> *pool = objc_getAssociatedObject(v, &kGlassKey);
+        Platter(v, on, YES);
         TintButton(v, bar, on);
         if (!on) { if (pool) { Move(v, 0, 0); Hide(pool.firstObject, YES); } continue; }
         pool = GlassPool(v);
@@ -2571,6 +2624,7 @@ static void Refresh(UIView *v) {
         IsClass(v, @"_UIButtonBarStackView") || IsClass(v, @"_UINavigationBarContentView") || IsClass(v, @"_UIBarBackground")) [v setNeedsLayout];
     RGRefreshControls(v);
     RGRefreshChoices(v);
+    RGRefreshSheets(v);
     for (UIView *s in v.subviews) Refresh(s);
 }
 
@@ -2606,7 +2660,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) { RGStartRelay(); return; }
         if (RGIsShareHelper()) {
             RGLoadSettings();
-            if (!RG.enabled || !RG.appOn || !RG.share || !RGGuardAllows()) return;
+            if (!RG.enabled || !RG.appOn || !(RG.share || RG.sheets) || !RGGuardAllows()) return;
             RGGuardStart();
             StartTurnCounter();
             RGStartShareHelper();
@@ -2639,7 +2693,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.controls) { RGStartControls(); RGStartChoices(); }
         if (RG.menus) RGStartMenus();
         if (RG.alerts) RGStartAlerts();
-        if (RG.share) RGStartShare();
+        if (RG.share || RG.sheets) RGStartShare();
         if (RG.whiteText) RGStartText();
         if (RG.searchBars) %init(SearchFields);
         if (RG.searchBars && NSClassFromString(@"_UISearchBarSearchContainerView")) %init(SearchRow);

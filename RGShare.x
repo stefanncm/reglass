@@ -1,5 +1,5 @@
-// Reglass, Phase 2: the share sheet stays iOS's own. Only its upper corners and its lists get rounder,
-// and a line of light follows the edge.
+// Reglass, Phase 2: pages that slide up, and the share sheet, which is one of them. They stay iOS's own; only
+// their upper corners get rounder, with a line of light along the edge, and so do the share sheet's lists.
 //
 // iOS 17 mostly draws all of it, the sheet too, in a small helper app of its own (com.apple.sharinguiservice);
 // Photos, and older versions, draw it in the app that shares. Where the helper does it, the app only has a
@@ -12,6 +12,7 @@
 static const CGFloat kTop = 38, kRows = 26;   // as measured on iOS 27.0.1
 
 static BOOL On(void) { return RG.enabled && RG.appOn && RG.share; }
+static BOOL AnySheet(void) { return RG.enabled && RG.appOn && RG.sheets; }
 static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); } }
 static UIView *ViewOf(id o, NSString *key) {
     @try { id v = [o respondsToSelector:NSSelectorFromString(key)] ? [o valueForKey:key] : nil; return [v isKindOfClass:UIView.class] ? v : nil; }
@@ -25,8 +26,9 @@ static BOOL Owns(Class c, NSString *sel) {
 
 // ------------------------------------------------------- the upper corners ---
 
-static char kShareKey, kTryKey, kEdgeKey;
+static char kShareKey, kTryKey, kEdgeKey, kOldKey;
 static NSHashTable<UIView *> *gSheets;
+static const CGFloat kEdgeH = 60;   // the line is only along the top
 
 static BOOL Holds(UIView *v, Class c, int depth) {
     if ([v.nextResponder isKindOfClass:c]) return YES;
@@ -34,75 +36,107 @@ static BOOL Holds(UIView *v, Class c, int depth) {
     return NO;
 }
 
-// GlassKit 27 draws a line of its own while the sheet is low and takes it away when it is pulled up. Not
-// looked for in the lists: what is in there isn't the sheet's edge.
-static void NoOtherEdge(CALayer *l, int depth) {
-    for (CALayer *k in l.sublayers) {
-        if ([k.name hasPrefix:@"GK27"]) { if (k.opacity > 0) k.opacity = 0; }
-        else if (depth > 0 && ![k.delegate isKindOfClass:UIScrollView.class]) NoOtherEdge(k, depth - 1);
-    }
-}
-
-// The same line at every height, and it takes no touches. Its lower end is below the screen.
-static void Edge(UIView *drop, UIView *content) {
-    RGGlassView *e = objc_getAssociatedObject(drop, &kEdgeKey);
-    CGRect f = [content.superview convertRect:content.frame toView:drop];
-    f.size.height += 80;
-    if (!e) {
-        e = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
-        e.keepsEdge = YES;
-        e.corner = kTop;
-        e.strength = 0;   // only the edge: the blur is iOS's own
-        objc_setAssociatedObject(drop, &kEdgeKey, e, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [UIView performWithoutAnimation:^{ e.frame = f; [drop addSubview:e]; [e layoutIfNeeded]; }];
-    }
-    e.layer.shadowOpacity = 0;
-    if (drop.subviews.lastObject != e) [drop bringSubviewToFront:e];
-    if (!CGRectEqualToRect(e.frame, f)) e.frame = f;
-    NoOtherEdge(drop.layer, 8);
-}
-
 // A window for another app is in there.
 static BOOL Hosts(UIView *v, int depth) {
     static Class a, b;
     if (!a) { a = NSClassFromString(@"_UISceneLayerHostContainerView"); b = NSClassFromString(@"_UIRemoteView"); }
     if ((a && [v isKindOfClass:a]) || (b && [v isKindOfClass:b])) return YES;
-    if (depth > 0) for (UIView *k in v.subviews) if (Hosts(k, depth - 1)) return YES;
+    if (depth > 0 && ![v isKindOfClass:UIScrollView.class]) for (UIView *k in v.subviews) if (Hosts(k, depth - 1)) return YES;
     return NO;
+}
+
+// GlassKit 27 draws a line of its own around a blurred sheet while it is low and takes it away when it is
+// pulled up. Only that one: as wide as the sheet and at its top.
+static void NoOtherEdge(CALayer *l, CALayer *sheet, int depth) {
+    for (CALayer *k in l.sublayers) {
+        if ([k.name hasPrefix:@"GK27"]) {
+            CGRect f = [k convertRect:k.bounds toLayer:sheet];
+            if (k.opacity > 0 && f.size.width > sheet.bounds.size.width - 3 && fabs(f.origin.y) < 4) k.opacity = 0;
+        } else if (depth > 0 && ![k.delegate isKindOfClass:UIScrollView.class]) NoOtherEdge(k, sheet, depth - 1);
+    }
+}
+
+// Takes no touches, and isn't there at all while another app draws in the sheet: for iOS the window of
+// the app in front gets the finger, whatever the view in it says.
+static void Edge(UIView *drop, CGRect f) {
+    UIView *box = objc_getAssociatedObject(drop, &kEdgeKey);
+    BOOL hosts = Hosts(drop, 12);
+    if (hosts) { [box removeFromSuperview]; return; }
+    f.size.height = kEdgeH;
+    if (!box) {
+        box = [[UIView alloc] initWithFrame:f];
+        box.userInteractionEnabled = NO;
+        box.clipsToBounds = YES;
+        box.isAccessibilityElement = NO;
+        if ([box.layer respondsToSelector:NSSelectorFromString(@"setAllowsHitTesting:")]) [box.layer setValue:@NO forKey:@"allowsHitTesting"];
+        RGGlassView *e = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+        e.keepsEdge = YES;
+        e.corner = kTop;
+        e.strength = 0;   // only the edge: the page has its own background
+        [box addSubview:e];
+        objc_setAssociatedObject(drop, &kEdgeKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    RGGlassView *e = box.subviews.firstObject;
+    CGRect g = CGRectMake(0, 0, f.size.width, kEdgeH + 140);
+    [UIView performWithoutAnimation:^{
+        if (box.superview != drop) [drop addSubview:box];
+        else if (drop.subviews.lastObject != box) [drop bringSubviewToFront:box];
+        if (!CGRectEqualToRect(box.frame, f)) box.frame = f;
+        if (!CGRectEqualToRect(e.frame, g)) { e.frame = g; [e layoutIfNeeded]; }
+        if (box.hidden) box.hidden = NO;
+        e.layer.shadowOpacity = 0;
+    }];
+    NoOtherEdge(drop.layer, drop.layer, 8);
 }
 
 static void StartInside(void);
 
+static BOOL IsShare(UIView *drop, UIView *content) {
+    NSNumber *known = objc_getAssociatedObject(drop, &kShareKey);
+    if (known) return known.boolValue;
+    Class c = NSClassFromString(@"UIActivityContentViewController");
+    if (!c) return NO;
+    StartInside();   // not there yet when the app started
+    BOOL share = Holds(content, c, 8) && !Hosts(content, 10);   // drawn right here, in this sheet
+    int tries = [objc_getAssociatedObject(drop, &kTryKey) intValue];
+    if (!share && tries < 20) objc_setAssociatedObject(drop, &kTryKey, @(tries + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // not in there yet?
+    else objc_setAssociatedObject(drop, &kShareKey, @(share), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return share;
+}
+
 static void RoundTop(UIView *drop) {
     static BOOL busy;
-    if (busy || !On() || !drop.superview) return;
-    NSNumber *known = objc_getAssociatedObject(drop, &kShareKey);
-    if (known && !known.boolValue) return;
-    UIView *content = ViewOf(drop, @"contentView");
+    UIView *home = drop.superview, *content = busy || !home ? nil : ViewOf(drop, @"contentView");
     if (!content.superview) return;
-    if (!known) {
-        Class c = NSClassFromString(@"UIActivityContentViewController");
-        if (!c) return;
-        StartInside();   // not there yet when the app started
-        BOOL share = Holds(content, c, 8) && !Hosts(content, 10);   // drawn right here, in this sheet
-        int tries = [objc_getAssociatedObject(drop, &kTryKey) intValue];
-        if (!share && tries < 20) { objc_setAssociatedObject(drop, &kTryKey, @(tries + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC); return; }   // not in there yet?
-        objc_setAssociatedObject(drop, &kShareKey, @(share), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        if (!share) return;
-        if (!gSheets) gSheets = [NSHashTable weakObjectsHashTable];
-        [gSheets addObject:drop];
-    }
-    CGSize all = drop.superview.bounds.size, z = content.bounds.size;
-    if (all.width > 500 || z.width < all.width - 1 || z.height < 120) return;   // iPhones; a sheet as wide as the screen
+    // The first page of an app, and one over the whole screen, are in such a view too.
+    CGSize all = home.bounds.size, z = drop.bounds.size;
+    CGFloat top = drop.center.y - z.height / 2, own = drop.layer.cornerRadius;
+    BOOL sheet = all.width <= 500 && all.height > all.width && z.width >= all.width - 1 && z.height >= 120 && top > 8 && own < 11.5;   // iPhone, upright; the app chose no roundness of its own
+    sheet = sheet && (AnySheet() || On()) && (IsShare(drop, content) ? On() : AnySheet());
+    // Cut where the sheet itself cuts, not the app's page: that one may be shown somewhere else later.
+    UIView *cut = content.superview != drop && CGSizeEqualToSize(content.superview.bounds.size, content.bounds.size) ? content.superview : content;
+    NSArray *old = objc_getAssociatedObject(drop, &kOldKey);
+    CALayer *l = cut.layer;
     busy = YES;
     @try {
-        CALayer *l = content.layer;
-        if (!content.clipsToBounds) content.clipsToBounds = YES;
-        CACornerMask top = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
-        if (l.maskedCorners != top) l.maskedCorners = top;
+        if (!sheet) {
+            if (!old) return;
+            CALayer *was = ((UIView *)old[0]).layer;
+            was.cornerRadius = [old[1] doubleValue]; was.maskedCorners = [old[2] unsignedIntegerValue]; was.masksToBounds = [old[3] boolValue]; was.cornerCurve = old[4];
+            objc_setAssociatedObject(drop, &kOldKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            ((UIView *)objc_getAssociatedObject(drop, &kEdgeKey)).hidden = YES;
+            [gSheets removeObject:drop];
+            return;
+        }
+        if (!old) objc_setAssociatedObject(drop, &kOldKey, @[ cut, @(l.cornerRadius), @(l.maskedCorners), @(l.masksToBounds), l.cornerCurve ?: kCACornerCurveCircular ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!gSheets) gSheets = [NSHashTable weakObjectsHashTable];
+        [gSheets addObject:drop];
+        if (!l.masksToBounds) l.masksToBounds = YES;
+        CACornerMask upper = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+        if (l.maskedCorners != upper) l.maskedCorners = upper;
         if (fabs(l.cornerRadius - kTop) > .1) l.cornerRadius = kTop;
         if (![l.cornerCurve isEqual:kCACornerCurveCircular]) l.cornerCurve = kCACornerCurveCircular;   // the curve of the line
-        Edge(drop, content);
+        Edge(drop, [cut.superview convertRect:cut.frame toView:drop]);
     } @finally { busy = NO; }
 }
 
@@ -114,7 +148,7 @@ static void RoundTop(UIView *drop) {
 
 %group SheetCorners
 %hook UIDropShadowView
-- (void)updateCornerClippingViews { %orig; if ([objc_getAssociatedObject(self, &kShareKey) boolValue]) Safe(^{ RoundTop((UIView *)self); }); }
+- (void)updateCornerClippingViews { %orig; if ([gSheets containsObject:(UIView *)self]) Safe(^{ RoundTop((UIView *)self); }); }
 %end
 %end
 
@@ -185,8 +219,11 @@ static void StartSheet(void) {
     if (!Owns(d, @"layoutSubviews") || !class_getInstanceMethod(d, NSSelectorFromString(@"contentView"))) return;
     %init(Sheet);
     CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000008, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
-        if (!gSheets.count || !On()) return;
-        for (UIView *d in gSheets.allObjects) if (d.window && objc_getAssociatedObject(d, &kEdgeKey)) Safe(^{ NoOtherEdge(d.layer, 8); });
+        if (!gSheets.count) return;
+        for (UIView *d in gSheets.allObjects) if (d.window && ((UIView *)objc_getAssociatedObject(d, &kEdgeKey)).superview == d) Safe(^{
+            if (Hosts(d, 12)) [(UIView *)objc_getAssociatedObject(d, &kEdgeKey) removeFromSuperview];   // another app has just come in
+            else NoOtherEdge(d.layer, d.layer, 8);
+        });
     });
     CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
     CFRelease(o);
@@ -225,4 +262,9 @@ void RGStartShareHelper(void) {
 // For the diagnostics: asks the helper for its part, if the share sheet is open.
 void RGAskShareHelper(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ notify_post(kDescribe); });
+}
+
+void RGRefreshSheets(UIView *v) {
+    static Class c; if (!c) c = NSClassFromString(@"UIDropShadowView");
+    if (c && [v isKindOfClass:c]) [v setNeedsLayout];
 }
