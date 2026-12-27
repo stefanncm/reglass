@@ -210,8 +210,10 @@ static BOOL Flag(id o, NSString *getter) { SEL s = NSSelectorFromString(getter);
 static long long Recipe(id m) { SEL s = NSSelectorFromString(@"recipe"); return [m respondsToSelector:s] ? ((long long (*)(id, SEL))objc_msgSend)(m, s) : -1; }
 
 // Behind a widget that has no background of its own (batteries, contacts).
+static char kZoom;   // the copy of a widget that grows into its app and back
 static BOOL InStack(UIView *m) {
     UIView *s = m.superview;
+    for (UIView *u = s; u; u = u.superview) if (objc_getAssociatedObject(u, &kZoom)) return YES;
     for (int i = 0; s && i < 2; i++, s = s.superview) if ([NSStringFromClass(s.nextResponder.class) isEqualToString:@"SBHWidgetStackViewController"]) return YES;
     return NO;
 }
@@ -907,6 +909,14 @@ static void SetPolicy(id host, unsigned long long n) {
     sPolicy = YES;
     @try { ((void (*)(id, SEL, unsigned long long))objc_msgSend)(host, NSSelectorFromString(@"setBackgroundViewPolicy:"), n); } @finally { sPolicy = NO; }
 }
+// Weather paints its sky itself as long as it believes it has a background, so it is told (0.2.59).
+static unsigned long long Without(id host) {
+    @try {
+        NSString *app = [[host valueForKey:@"widget"] valueForKey:@"extensionBundleIdentifier"];
+        if ([app isKindOfClass:NSString.class] && [app hasPrefix:@"com.apple.weather"]) return 1;
+    } @catch (NSException *e) {}
+    return 2;
+}
 static BOOL CanBare(id host) {
     @try {
         id d = [host valueForKey:@"_descriptor"], w = [host valueForKey:@"widget"];
@@ -922,10 +932,10 @@ static BOOL Bare(UIView *v, BOOL on, int depth) {
         BOOL ours = objc_getAssociatedObject(h, &kBare) != nil;
         if (on && !ours && Policy(h) == 0 && CanBare(h)) {
             objc_setAssociatedObject(h, &kBare, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); ours = YES;
-            dispatch_async(dispatch_get_main_queue(), ^{ if (objc_getAssociatedObject(h, &kBare)) TRY(SetPolicy(h, 2)); });
+            dispatch_async(dispatch_get_main_queue(), ^{ if (objc_getAssociatedObject(h, &kBare)) TRY(SetPolicy(h, Without(h))); });
         } else if (!on && ours) {
             objc_setAssociatedObject(h, &kBare, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            TRY(if (Policy(h) == 2) SetPolicy(h, 0));
+            TRY(if (Policy(h) == Without(h)) SetPolicy(h, 0));
             ours = NO;
         }
         return ours;
@@ -985,6 +995,28 @@ static void Widget(UIViewController *c) {
     [pane round:r];
     UIView *box = v.subviews.firstObject;
     if (box && ![box isKindOfClass:RGPane.class] && Same(box.bounds.size, v.bounds.size)) Sheet(box, r, Bare(box, RG.clearWidgets && HasDock(), 8));
+}
+
+// While an app opens from its widget or closes into it, iOS shows a copy of the widget: the same glass and
+// edge for that, or they'd vanish and pop back in (0.2.59).
+static int sZooms;
+static void Zoomed(UIViewController *c, UIView *copy) {
+    UIView *v = c.viewIfLoaded;
+    if (!v || ![copy isKindOfClass:UIView.class] || copy == v || !RG.enabled || !RG.widgets) return;
+    sZooms++;
+    objc_setAssociatedObject(copy, &kZoom, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // its own material, if it has one, is dressed like the widget's
+    CGFloat r = RadiusOf(v);
+    for (UIView *k = v.subviews.firstObject; r <= 0 && k && Same(k.bounds.size, v.bounds.size); k = k.subviews.firstObject) r = k.layer.cornerRadius;
+    UIView *box = v.subviews.firstObject;
+    [UIView performWithoutAnimation:^{
+        Sheet(copy, r, box && objc_getAssociatedObject(box, &kAnchor) != nil);
+        RGPane *edge = PaneOn(copy, RGPartWidget);
+        edge.hidden = NO;
+        if (edge.superview != copy) [copy addSubview:edge]; else [copy bringSubviewToFront:edge];
+        edge.frame = copy.bounds;
+        [edge round:r];
+        [edge colour];
+    }];
 }
 
 // The search field of the App Library: white words and a white glass, not grey ones mixed with the page.
@@ -1066,13 +1098,20 @@ static void HookLibrary(void) {
         if (After(@"SBHSearchTextField", @"layoutSubviews", ^(UITextField *f) { WhiteSearch(f); })) s = [s stringByAppendingString:@"s"];
     }
     if (RG.widgets && After(stack, @"viewDidLayoutSubviews", ^(UIViewController *c) { Widget(c); })) s = [s stringByAppendingString:@"v"];
+    if (RG.widgets && Owns(stack, @"snapshotView", 0)) {
+        SEL snap = NSSelectorFromString(@"snapshotView");
+        Method m = class_getInstanceMethod(NSClassFromString(stack), snap);
+        id (*before)(id, SEL) = (void *)method_getImplementation(m);
+        method_setImplementation(m, imp_implementationWithBlock(^id(UIViewController *me) { id copy = before(me, snap); TRY(Zoomed(me, copy)); return copy; }));
+        s = [s stringByAppendingString:@"z"];
+    }
     NSString *host = @"CHUISWidgetHostViewController";
     SEL scheme = NSSelectorFromString(@"setRenderScheme:");
     if (RG.widgets && Owns(host, @"setRenderScheme:", 1) && class_getInstanceMethod(NSClassFromString(host), NSSelectorFromString(@"setBackgroundViewPolicy:"))) {
         // iOS sets this again when it likes: a widget without a background keeps none.
         Method m = class_getInstanceMethod(NSClassFromString(host), scheme);
         void (*before)(id, SEL, id) = (void *)method_getImplementation(m);
-        method_setImplementation(m, imp_implementationWithBlock(^(id me, id x) { before(me, scheme, x); if (!sPolicy && objc_getAssociatedObject(me, &kBare)) TRY(if (Policy(me) == 0) SetPolicy(me, 2)); }));
+        method_setImplementation(m, imp_implementationWithBlock(^(id me, id x) { before(me, scheme, x); if (!sPolicy && objc_getAssociatedObject(me, &kBare)) TRY(if (Policy(me) == 0) SetPolicy(me, Without(me))); }));
         s = [s stringByAppendingString:@"r"];
     }
     sLibrary = s;
@@ -1142,6 +1181,6 @@ void RGRefreshHomeGlass(void) {
 NSString *RGHomeGlassNote(void) {
     int n[RGPartCount] = {0};
     for (RGPane *p in sPanes.allObjects) if (p.window) n[p.part]++;
-    return [NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d, library %d panes %d+%d widgets %d panes %d+%d hooks %@, lock screen %d panes %d hooks %@", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote],
-        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu, RG.library, n[RGPartSearch], n[RGPartPod], RG.widgets, n[RGPartWidget], n[RGPartPlate], sLibrary, RG.lockScreen, n[RGPartButton], sButtons];
+    return [NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d, library %d panes %d+%d widgets %d panes %d+%d copies %d hooks %@, lock screen %d panes %d hooks %@", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote],
+        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu, RG.library, n[RGPartSearch], n[RGPartPod], RG.widgets, n[RGPartWidget], n[RGPartPlate], sZooms, sLibrary, RG.lockScreen, n[RGPartButton], sButtons];
 }
