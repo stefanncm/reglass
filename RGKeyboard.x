@@ -77,7 +77,7 @@ static void Working(void) {
 
 // The layouts of an iPhone keyboard; not the passcode's, CarPlay's or the emoji page.
 static BOOL Ours(id factory) {
-    if (!On()) return NO;
+    if (!On() || !factory) return NO;
     static Class phone, ten, pad; static NSMutableDictionary *known; static dispatch_once_t once;
     dispatch_once(&once, ^{ phone = NSClassFromString(@"UIKBRenderFactoryiPhone"); ten = NSClassFromString(@"UIKBRenderFactory10Key"); pad = NSClassFromString(@"UIKBRenderFactoryNumberPad"); known = [NSMutableDictionary new]; });
     NSString *k = NSStringFromClass([factory class]);
@@ -92,6 +92,7 @@ static BOOL Ours(id factory) {
     }
 }
 
+static BOOL Is2(UIView *v, NSString *c) { Class k = NSClassFromString(c); return k && [v isKindOfClass:k]; }
 static BOOL Named(id key, NSString *what) {
     id n = [key respondsToSelector:@selector(name)] ? [key name] : nil;
     return [n isKindOfClass:NSString.class] && [[n lowercaseString] containsString:what];
@@ -193,10 +194,11 @@ static NSString *ShiftOn(id key, id plane) {
     NSString *w = [key respondsToSelector:@selector(displayString)] ? [key displayString] : nil;
     if ([w isKindOfClass:NSString.class] && [w rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"#+=0123456789"]].location != NSNotFound) return nil;
     id i = [NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"];
-    // The state of the key says it only when iOS turned shift on by itself, not after a tap. The
-    // capital letters are a page of their own: with those showing, shift is on.
+    // The capital letters are a page of their own: shift is on when they show. After the cursor was moved
+    // iOS already counts shift as on while the small letters are still there, and the state of the key
+    // doesn't tell after a tap; it only counts where the page doesn't say what it is.
     BOOL letters = Yes(plane, @"isLetters") || Yes(plane, @"isAlphabeticPlane") || Named(plane, @"letters");
-    BOOL on = Int(key, @"state") == 64 || (letters && (Yes(plane, @"isShiftKeyplane") || Named(plane, @"capital") || Yes(i, @"isShifted")));
+    BOOL on = letters ? Yes(plane, @"isShiftKeyplane") || Named(plane, @"capital") : Int(key, @"state") == 64;
     return !on ? nil : letters && Yes(i, @"isShiftLocked") ? @"capslock.fill" : @"shift.fill";   // never on the pages of numbers
 }
 
@@ -214,50 +216,68 @@ static void KeyViews(UIView *v, NSMutableArray<UIView *> *out, int depth) {
     if (depth > 0) for (UIView *k in v.subviews) KeyViews(k, out, depth - 1);
 }
 
+// One key: the word or the black arrow hidden, ours on top. Called when iOS has just drawn it, so no
+// frame shows iOS's own, and again before every frame while it is on screen.
+static NSHashTable *sKeys;
+// The page of keys a view belongs to. The second view of a tapped shift lies above the pages and
+// still names the one it was tapped on: there the page on screen counts.
+static id PageOf(UIView *v) {
+    for (UIView *u = v.superview; u; u = u.superview) if (Is2(u, @"UIKBKeyplaneView")) return [(id)u valueForKey:@"keyplane"];
+    for (UIView *p in sPlanes.allObjects) if (p.window && !p.hidden && p.alpha > .01) return [(id)p valueForKey:@"keyplane"];
+    return [(id)v valueForKey:@"keyplane"];
+}
+static void Dress(UIView *v, NSString *arrow, BOOL cursor) {
+    id key = [(id)v key];
+    BOOL space = Named(key, @"space-key") && !Named(key, @"backspace"), back = Named(key, @"return-key"), up = Named(key, @"shift-key");
+    NSNumber *had = objc_getAssociatedObject(v, &kCap);
+    if (!space && !back && !up && !had) return;
+    BOOL ours = Ours([(id)v valueForKey:@"factory"]), dark = ![[[(id)v valueForKey:@"renderConfig"] valueForKey:@"lightKeyboard"] boolValue];
+    BOOL ret = ours && arrow && back;
+    NSString *shift = ours && dark && up ? ShiftOn(key, PageOf(v)) : nil;
+    space = space && ours;
+    CALayer *a = nil;
+    if (shift) a = ArrowLayer(v, shift, 21, YES);
+    else if (ret) a = ArrowLayer(v, arrow, 0, dark || ([arrow isEqualToString:@"arrow.right"] && Int(key, @"state") != 1));   // white on blue
+    if (space || a) {
+        [sKeys addObject:v];
+        if (!had) objc_setAssociatedObject(v, &kCap, @1, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        Cap(v, YES);
+        if (space) sBlank++; else if (ret) sArrows++; else sShifts++;
+    } else if (had) {   // the view went to another key, or the word is wanted again
+        objc_setAssociatedObject(v, &kCap, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        Cap(v, NO);
+    }
+    if (!a) { [(CALayer *)objc_getAssociatedObject(v, &kArrow) removeFromSuperlayer]; return; }
+    CGPoint m = CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds) - 1);   // the key ends a little above its view
+    if (a.superlayer != v.layer) [v.layer addSublayer:a];
+    if (!CGPointEqualToPoint(a.position, m)) a.position = m;
+    float o = cursor || [had intValue] == 2 ? 0 : Int(key, @"state") == 1 ? .4 : 1;
+    if (a.opacity == o) return;
+    if (cursor || a.opacity == 0) { CABasicAnimation *f = [CABasicAnimation animationWithKeyPath:@"opacity"]; f.fromValue = @(a.opacity); f.toValue = @(o); f.duration = .2; [a addAnimation:f forKey:@"fade"]; }
+    a.opacity = o;
+}
+// The space bar is held to move the cursor: everything written on the keys fades away.
+static BOOL Cursor(void) { return Yes([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"isTrackpadMode"); }
+
+static void DressNow(NSArray<UIView *> *views) {
+    if (!On() || !NSThread.isMainThread) return;
+    NSString *arrow = ReturnArrow(); BOOL cursor = Cursor();
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    @try { for (UIView *v in views) Dress(v, arrow, cursor); } @finally { [CATransaction commit]; }
+}
+
 static void Caps(void) {
     sBlank = sArrows = sShifts = 0;
-    NSString *arrow = ReturnArrow();
-    // The space bar is held to move the cursor: everything written on the keys fades away.
-    BOOL cursor = Yes([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"isTrackpadMode");
-    [CATransaction begin]; [CATransaction setDisableActions:YES];
-    @try {
-        for (UIView *plane in sPlanes.allObjects) {
-            if (!plane.window || plane.hidden) continue;
-            BOOL ours = Ours([(id)plane valueForKey:@"factory"]);
-            id page = [(id)plane valueForKey:@"keyplane"];
-            NSMutableArray<UIView *> *views = [NSMutableArray new];
-            KeyViews(plane, views, 2);
-            for (UIView *k in plane.superview.subviews) if (k != plane && ![sPlanes containsObject:k]) KeyViews(k, views, 4);
-            for (UIView *v in views) {
-                id key = [(id)v key];
-                BOOL space = ours && Named(key, @"space-key") && !Named(key, @"backspace"), ret = ours && arrow && Named(key, @"return-key");
-                BOOL dark = ![[[(id)v valueForKey:@"renderConfig"] valueForKey:@"lightKeyboard"] boolValue];
-                NSString *shift = ours && dark ? ShiftOn(key, page) : nil;
-                NSNumber *had = objc_getAssociatedObject(v, &kCap);
-                if (space || ret || shift) {
-                    if (!had) objc_setAssociatedObject(v, &kCap, @1, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                    Cap(v, YES);
-                    if (space) sBlank++; else if (ret) sArrows++; else sShifts++;
-                } else if (had) {   // the view went to another key, or the word is wanted again
-                    objc_setAssociatedObject(v, &kCap, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                    Cap(v, NO);
-                }
-                CALayer *a = objc_getAssociatedObject(v, &kArrow);
-                if (ret || shift) {
-                    a = shift ? ArrowLayer(v, shift, 21, YES) : ArrowLayer(v, arrow, 0, dark || ([arrow isEqualToString:@"arrow.right"] && Int(key, @"state") != 1));
-                    if (!a) { objc_setAssociatedObject(v, &kCap, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); Cap(v, NO); continue; }
-                    CGPoint m = CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds) - 1);   // the key ends a little above its view
-                    if (a.superlayer != v.layer) [v.layer addSublayer:a];
-                    if (!CGPointEqualToPoint(a.position, m)) a.position = m;
-                    float o = cursor || [had intValue] == 2 ? 0 : Int(key, @"state") == 1 ? .4 : 1;
-                    if (a.opacity != o) {
-                        if (cursor || a.opacity == 0) { CABasicAnimation *f = [CABasicAnimation animationWithKeyPath:@"opacity"]; f.fromValue = @(a.opacity); f.toValue = @(o); f.duration = .2; [a addAnimation:f forKey:@"fade"]; }
-                        a.opacity = o;
-                    }
-                } else if (a.superlayer) [a removeFromSuperlayer];
-            }
-        }
-    } @finally { [CATransaction commit]; }
+    NSMutableOrderedSet<UIView *> *views = [NSMutableOrderedSet new];
+    for (UIView *plane in sPlanes.allObjects) {
+        if (!plane.window || plane.hidden) continue;
+        NSMutableArray<UIView *> *a = [NSMutableArray new];
+        KeyViews(plane, a, 2);
+        for (UIView *k in plane.superview.subviews) if (k != plane && ![sPlanes containsObject:k]) KeyViews(k, a, 4);
+        [views addObjectsFromArray:a];
+    }
+    for (UIView *v in sKeys.allObjects) if (v.window && !v.hidden) [views addObject:v];   // pressed keys may sit elsewhere
+    DressNow(views.array);
 }
 
 // A pressed key is drawn in one piece, with nothing to hide: there the word is left out while iOS draws it.
@@ -289,6 +309,7 @@ static void Learn(id key, id contents) {
 - (void)layoutSubviews { %orig; [sPlanes addObject:(UIView *)self]; }
 %end
 %hook UIKBKeyView
+- (void)displayLayer:(CALayer *)l { %orig; if (!sOurs) TRY(DressNow(@[ (UIView *)self ])); }
 - (void)hideKeyCap:(BOOL)hide {
     if (sOurs || !objc_getAssociatedObject(self, &kCap)) { %orig; return; }
     // iOS hides or shows everything written on the keys: ours stay hidden, the arrow goes along.
@@ -338,7 +359,6 @@ static int sStrips;
 static CGFloat sRoom;
 static const char kGlass;
 
-static BOOL Is2(UIView *v, NSString *c) { Class k = NSClassFromString(c); return k && [v isKindOfClass:k]; }
 static BOOL Seen(UIView *v) { return !v.hidden && v.alpha > .01 && v.bounds.size.height > 1; }
 
 static void Round(UIView *v, CGFloat r) {
@@ -576,7 +596,7 @@ static void Hook(void) {
     if (sHooked || !On()) return;
     sHooked = YES;
     sSeen = [NSMutableDictionary new];
-    sPlanes = [NSHashTable weakObjectsHashTable];
+    sPlanes = [NSHashTable weakObjectsHashTable]; sKeys = [NSHashTable weakObjectsHashTable];
     sWindows = [NSHashTable weakObjectsHashTable]; sRounded = [NSHashTable weakObjectsHashTable];
     // Without names of their own for the pictures, none of the keys may change.
     BOOL names = YES;
@@ -585,7 +605,7 @@ static void Hook(void) {
     if (names && traits) {
         %init(Pictures); %init(Traits); sHooks = @"keys ";
         if (Owns(@"UIKBRenderFactory", @"traitsHashStringForKey:withGeometry:withSymbolStyle:controlOpacities:blurBlending:", 5)) { %init(Hash); sHooks = [sHooks stringByAppendingString:@"hash "]; }
-        if (Owns(@"UIKBKeyplaneView", @"layoutSubviews", 0) && Owns(@"UIKBKeyView", @"hideKeyCap:", 1)) {
+        if (Owns(@"UIKBKeyplaneView", @"layoutSubviews", 0) && Owns(@"UIKBKeyView", @"hideKeyCap:", 1) && Owns(@"UIKBKeyView", @"displayLayer:", 1)) {
             %init(CapsGroup); sHooks = [sHooks stringByAppendingString:@"caps "];
             sWords = [NSMutableSet new];
             if (Owns(@"UIKBRenderFactory", @"displayContentsForKey:", 1) && Owns(@"UIKBRenderer", @"_drawKeyString:inRect:withStyle:", 3)) { %init(Words); sHooks = [sHooks stringByAppendingString:@"words "]; }
