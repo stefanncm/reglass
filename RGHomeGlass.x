@@ -322,7 +322,7 @@ static void Dock(UIView *m, RGPart p, CGFloat radius, BOOL dark) {
     }
     NSNumber *own = objc_getAssociatedObject(m, &kWeight);
     CGFloat a = (own ? own.doubleValue : 1) * m.alpha;
-    if (d.superview != m.superview) [UIView performWithoutAnimation:^{ d.frame = m.frame; d.alpha = a; [m.superview insertSubview:d belowSubview:m]; Round(d, radius); }];
+    if (d.superview != m.superview) [UIView performWithoutAnimation:^{ d.frame = m.frame; d.alpha = a; [m.superview insertSubview:d belowSubview:m]; Round(d, radius); [d layoutIfNeeded]; }];   // laid out now: inside an animation it would grow from nothing
     UIUserInterfaceStyle style = dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
     if (d.overrideUserInterfaceStyle != style) d.overrideUserInterfaceStyle = style;
     if (!CGRectEqualToRect(d.frame, m.frame)) d.frame = m.frame;
@@ -911,7 +911,8 @@ static void SetPolicy(id host, unsigned long long n) {
     sPolicy = YES;
     @try { ((void (*)(id, SEL, unsigned long long))objc_msgSend)(host, NSSelectorFromString(@"setBackgroundViewPolicy:"), n); } @finally { sPolicy = NO; }
 }
-// Weather paints its sky itself as long as it believes it has a background, so it is told (0.2.59). Then
+// Weather paints its sky itself as long as it believes it has a background, and so do Clock and a few others in
+// a stack (0.2.62): they are told. Then
 // iOS also takes the margins away, and its text is cut off at the edges (0.2.60): it gets a copy of its
 // measures in which the margins without a background are those with one. Without that it keeps its sky.
 static char kMeasured;
@@ -951,7 +952,7 @@ static BOOL Margins(id host) {
 static unsigned long long Without(id host) {
     @try {
         NSString *app = [[host valueForKey:@"widget"] valueForKey:@"extensionBundleIdentifier"];
-        if ([app isKindOfClass:NSString.class] && [app hasPrefix:@"com.apple.weather"] && Margins(host)) return 1;
+        if ([app isKindOfClass:NSString.class]) for (NSString *a in @[ @"com.apple.weather", @"com.apple.mobiletimer", @"com.apple.Music", @"com.google." ]) if ([app hasPrefix:a] && Margins(host)) return 1;
     } @catch (NSException *e) {}
     return 2;
 }
@@ -1002,11 +1003,12 @@ static void Sheet(UIView *box, CGFloat r, BOOL on) {
     if (!CGRectEqualToRect(a.frame, box.bounds)) a.frame = box.bounds;
     RGPane *pane = PaneOn(a, RGPartPlate);
     pane.owner = a; pane.hidden = NO; pane.alpha = 1;
+    if (!objc_getAssociatedObject(a, &kDock)) [UIView performWithoutAnimation:^{ Dock(a, RGPartPlate, r, RGIsDark(a)); Blur(a, RGPartPlate, r); }];
     Dock(a, RGPartPlate, r, RGIsDark(a));
     Blur(a, RGPartPlate, r);
     UIView *home = objc_getAssociatedObject(a, &kDock);
     if (!home) return;
-    if (pane.superview != home) [UIView performWithoutAnimation:^{ [home insertSubview:pane atIndex:0]; [pane colour]; }];
+    if (pane.superview != home) [UIView performWithoutAnimation:^{ [home insertSubview:pane atIndex:0]; pane.frame = home.bounds; [pane round:r]; [pane colour]; [pane layoutIfNeeded]; }];
     if (!CGRectEqualToRect(pane.frame, home.bounds)) pane.frame = home.bounds;
     [pane round:r];
 }
@@ -1042,10 +1044,16 @@ static void Widget(UIViewController *c) {
         CGFloat r = RadiusOf(v);
         for (UIView *k = v.subviews.firstObject; r <= 0 && k && Same(k.bounds.size, v.bounds.size); k = k.subviews.firstObject) r = k.layer.cornerRadius;
         [pane round:r];
-        UIView *box = v.subviews.firstObject;
-        if (box && box != pane && Same(box.bounds.size, v.bounds.size)) {
+        // The part with the widgets: the one they scroll in. While it is edited a stack has something of its
+        // own under that (0.2.62 took it for the widgets, and the glass was gone).
+        UIView *box = nil;
+        for (UIView *k in v.subviews) if (!box && k != pane) for (UIView *j in k.subviews) if ([j isKindOfClass:UIScrollView.class]) { box = k; break; }
+        if (!box) for (UIView *k in v.subviews) if (!box && k != pane && !Theirs(k) && Same(k.bounds.size, v.bounds.size)) box = k;
+        if (box) {
             Bare(box, on && RG.clearWidgets && HasDock(), 8);
             Fill(box, r, on);
+            BOOL glass = objc_getAssociatedObject(box, &kAnchor) != nil;
+            for (UIView *k in v.subviews) if (k != box && Theirs(k)) Mask(k, glass);
         }
     } @finally { busy = NO; }
 }
