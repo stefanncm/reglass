@@ -19,7 +19,7 @@ static long long Backlight(UITraitCollection *t) {
     SEL s = NSSelectorFromString(@"_backlightLuminance");
     return [t respondsToSelector:s] ? ((long long (*)(id, SEL))objc_msgSend)(t, s) : LLONG_MIN;
 }
-// The always-on display: there iOS's own dim digits are the right ones.
+// The always-on display: the same digits, but dim and without the glass.
 // The brightest state seen so far is the phone in use; unspecified (-1) never counts as dim.
 static BOOL Dim(UIView *v) {
     long long now = Backlight(v.traitCollection);
@@ -30,6 +30,7 @@ static BOOL Dim(UIView *v) {
 @interface RGClock : UIView
 @property (nonatomic, weak) UIView *time;
 @property (nonatomic, copy) NSString *drawn;
+@property (nonatomic) BOOL dim;
 @end
 
 static void Clock(UIView *time);
@@ -61,7 +62,7 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
     return [[[UIGraphicsImageRenderer alloc] initWithSize:z format:f] imageWithActions:^(UIGraphicsImageRendererContext *x) { b(x.CGContext, (CGRect){ CGPointZero, z }); }];
 }
 
-- (void)showLabel:(UILabel *)l colour:(UIColor *)colour {
+- (void)showLabel:(UILabel *)l colour:(UIColor *)colour dim:(BOOL)dim {
     CGSize z = CGSizeMake(l.bounds.size.width + 2 * kRoom, l.bounds.size.height + 2 * kRoom);
     float s = RG.clockGlass;
     NSString *is = [NSString stringWithFormat:@"%@|%@|%.1f|%.1f|%.2f|%.2f", l.text, l.font, z.width, z.height, s, RG.highlights];
@@ -113,7 +114,14 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
     }
     if (![_fill.tintColor isEqual:colour]) _fill.tintColor = colour;
     CGFloat a = (_blur && !UIAccessibilityIsReduceTransparencyEnabled() ? .10 : .30) + (_blur ? .88 : .68) * s;
-    if (fabs(_fill.alpha - a) > .005) _fill.alpha = MIN(a, 1);
+    a = dim ? .55 : MIN(a, 1);
+    void (^show)(void) = ^{ self->_fill.alpha = a; self->_blur.alpha = dim ? 0 : 1; self->_edge.alpha = dim ? 0 : 1; };
+    if (dim != self.dim && !self.hidden) {   // together with the light of the screen
+        self.dim = dim;
+        [UIView setAnimationsEnabled:YES];
+        [UIView animateWithDuration:.35 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionOverrideInheritedDuration animations:show completion:nil];
+        [UIView setAnimationsEnabled:NO];   // as performWithoutAnimation: around this had it
+    } else if (fabs(_fill.alpha - a) > .005) show();
     CGRect b = { CGPointZero, z };
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     for (UIView *v in self.subviews) if (!CGRectEqualToRect(v.frame, b)) v.frame = b;
@@ -135,11 +143,12 @@ static void Clock(UIView *time) {
         UIView *screen = time.superview, *part = time;   // part: what of the display view the time is in
         while (screen && ![NSStringFromClass(screen.class) isEqualToString:@"CSProminentDisplayView"]) { part = screen; screen = screen.superview; }
         BOOL on = RG.enabled && RG.lockClock && l && screen && time.window && l.text.length && l.bounds.size.width > 40 && l.bounds.size.height > 30 && l.bounds.size.height < 600;
-        if (!on || Dim(screen)) {
+        if (!on) {
             if (l) Off(l, NO);
             if (g) g.hidden = YES;
             return;
         }
+        BOOL dim = Dim(screen);
         if (!g) {
             RGGuardHomePart();
             g = [[RGClock alloc] initWithFrame:CGRectZero];
@@ -153,14 +162,14 @@ static void Clock(UIView *time) {
         if (alpha < .99) colour = [colour colorWithAlphaComponent:1];
         [UIView performWithoutAnimation:^{
             if (g.superview != screen) [screen insertSubview:g aboveSubview:part];
-            [g showLabel:l colour:colour];
+            [g showLabel:l colour:colour dim:dim];
             CGRect r = CGRectInset([l convertRect:l.bounds toView:screen], -kRoom, -kRoom);
             if (!CGRectEqualToRect(g.frame, r)) g.frame = r;
             if (fabs(g.alpha - part.alpha) > .01) g.alpha = part.alpha;
             g.hidden = part.hidden;
             Off(l, YES);
         }];
-        sLast = [NSString stringWithFormat:@"%@ %.1f in %@, colour %@ effect %@, light %lld/%lld", l.font.fontName, l.font.pointSize, NSStringFromCGRect(g.frame), colour, Of(Of(vibrant, @"configuration"), @"effectType"), Backlight(screen.traitCollection), sAwake];
+        sLast = [NSString stringWithFormat:@"%@ %.1f in %@, colour %@ effect %@, dim %d light %lld/%lld", l.font.fontName, l.font.pointSize, NSStringFromCGRect(g.frame), colour, Of(Of(vibrant, @"configuration"), @"effectType"), dim, Backlight(screen.traitCollection), sAwake];
     });
 }
 

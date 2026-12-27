@@ -422,7 +422,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>The clock in glass. Left is clear, right is solid. The switch needs a respring, the slider doesn't. On the Always-On display iOS's own digits show.</string>
+			<string>The clock in glass. Left is clear, right is solid. The switch needs a respring, the slider doesn't. On the Always-On display it is dimmed, without the glass.</string>
 			<key>label</key>
 			<string>Lock Screen Clock</string>
 		</dict>
