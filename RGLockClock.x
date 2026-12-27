@@ -19,6 +19,7 @@ static CGFloat sTop;                    // and where they begin
 static BOOL sLow;                       // the widgets are down by the buttons
 static double sNow = 1;                 // the height right now: lower than chosen while notifications need the room
 static BOOL sMoving;
+static CGFloat sCoarse = 2;             // the drawings while the clock moves
 static CGFloat sDraw;                   // scale of the drawings, 0: the screen's
 static __weak UIViewController *sList;  // CSCombinedListViewController
 static void Follow(void);
@@ -175,7 +176,12 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
     return [[[UIGraphicsImageRenderer alloc] initWithSize:z format:f] imageWithActions:^(UIGraphicsImageRendererContext *x) { b(x.CGContext, (CGRect){ CGPointZero, z }); }];
 }
 
-- (CGRect)room:(UILabel *)l { return CGRectInset(CGRectIsNull(self.ink) ? l.bounds : self.ink, -kRoom, -kRoom); }
+// Whole points: a half filled last row of pixels would stay as a line.
+- (CGRect)room:(UILabel *)l {
+    CGRect r = CGRectInset(CGRectIsNull(self.ink) ? l.bounds : self.ink, -kRoom, -kRoom);
+    r.size = CGSizeMake(ceil(r.size.width), ceil(r.size.height));
+    return r;
+}
 
 - (void)showLabel:(UILabel *)l colour:(UIColor *)colour dim:(BOOL)dim {
     CGFloat most = MIN(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height) - 34;
@@ -191,7 +197,8 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
             self.ink = CGRectMake((l.bounds.size.width - tall.width) / 2, base - tall.height / sNow, tall.width, tall.height);
         }
         CGSize z = [self room:l].size;
-        sDraw = path && sMoving ? 1 : 0;   // while it moves the edge is drawn coarser; the digits themselves stay sharp
+        CFTimeInterval began = CACurrentMediaTime();
+        sDraw = path && sMoving ? sCoarse : 0;   // while it moves the edge is drawn coarser; the digits themselves stay sharp
         // iOS's own label draws, so spacing and figures are the same.
         UILabel *mine = [[UILabel alloc] initWithFrame:(CGRect){ CGPointZero, l.bounds.size }];
         mine.font = l.font;
@@ -250,6 +257,7 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
         _body.hidden = !path;
         CALayer *mask = path ? _cut : _shape;
         if (_blur && _blur.layer.mask != mask) _blur.layer.mask = mask;
+        if (sDraw > 1 && CACurrentMediaTime() - began > .009) sCoarse = 1;   // too slow for this phone
         sDraw = 0;
         _edge.image = edge;
         [CATransaction commit];
@@ -401,7 +409,8 @@ static void Step(void) {
         double want = Taller();
         RGClock *g = objc_getAssociatedObject(time, &kClock);
         if (g && !g.hidden && !CGRectIsNull(g.ink) && top < 1e5) {
-            CGFloat from = [screen convertPoint:CGPointMake(0, sTop) toView:sheet].y, one = g.ink.size.height / sNow;
+            CGFloat from = sTop, one = g.ink.size.height / sNow;
+            // Measured from where the clock rests, not from where it has scrolled to: it comes back low and then grows.
             if (one > 10) want = MIN(MAX((top - 14 - from) / one, 1), want);
         }
         if (fabs(want - sNow) > .004) {   // a jump is walked, a finger is followed
