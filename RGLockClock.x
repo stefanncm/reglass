@@ -38,57 +38,57 @@ static BOOL Dim(UIView *v) {
     return now >= 0 && now < sAwake;
 }
 
-// As on iOS 27: up to 2.75 times the height, and a little wider with it.
+// As on iOS 27: up to 2.75 times the height, and wider and bolder with it.
 static double Taller(void) { return 1 + 1.75 * RG.clockTall; }
 
 // MARK: the outline of the tall digits
 
-typedef struct { double *x, *y; int n, room; int *start; int c, croom; BOOL bad; } Points;
-static void Put(Points *p, double x, double y) {
-    if (p->bad) return;
-    if (p->n == p->room) {
-        int r = p->room ? p->room * 2 : 512;
-        double *a = realloc(p->x, r * sizeof *a); if (a) p->x = a;
-        double *b = realloc(p->y, r * sizeof *b); if (b) p->y = b;
-        if (!a || !b) { p->bad = YES; return; }
-        p->room = r;
-    }
-    p->x[p->n] = x; p->y[p->n++] = y;
-}
-static void Begin(Points *p) {
-    if (p->c && p->start[p->c - 1] == p->n) return;
-    if (p->c + 2 > p->croom) { int r = p->croom + 16; int *a = realloc(p->start, r * sizeof *a); if (!a) { p->bad = YES; return; } p->start = a; p->croom = r; }
-    p->start[p->c++] = p->n;
-}
-static void Walk(void *info, const CGPathElement *e) {
-    Points *p = info; const CGPoint *q = e->points;
-    if (p->bad) return;
-    if (e->type == kCGPathElementMoveToPoint) { Begin(p); Put(p, q[0].x, q[0].y); return; }
-    if (e->type == kCGPathElementCloseSubpath || !p->n) return;
-    double x = p->x[p->n - 1], y = p->y[p->n - 1];
-    const int k = e->type == kCGPathElementAddLineToPoint ? (int)MIN(MAX(hypot(q[0].x - x, q[0].y - y) / 3, 1), 24) : 14;
-    for (int i = 1; i <= k; i++) {
-        double t = (double)i / k, u = 1 - t;
-        if (e->type == kCGPathElementAddLineToPoint) Put(p, x + (q[0].x - x) * t, y + (q[0].y - y) * t);
-        else if (e->type == kCGPathElementAddQuadCurveToPoint) Put(p, u * u * x + 2 * u * t * q[0].x + t * t * q[1].x, u * u * y + 2 * u * t * q[0].y + t * t * q[1].y);
-        else Put(p, u * u * u * x + 3 * u * u * t * q[0].x + 3 * u * t * t * q[1].x + t * t * t * q[2].x, u * u * u * y + 3 * u * u * t * q[0].y + 3 * u * t * t * q[1].y + t * t * t * q[2].y);
-    }
-}
-static BOOL Points_(CTFontRef font, CGGlyph g, Points *p) {
-    memset(p, 0, sizeof *p);
+// One digit, drawn big and traced: fonts build digits from pieces over each other, their own outlines can't be used.
+@interface RGDigit : NSObject { @public RGOutline o; }
+@end
+@implementation RGDigit
+- (void)dealloc { RGFree(&o); }
+@end
+
+static RGDigit *Digit(CTFontRef font, CGGlyph g) {
+    static NSMutableDictionary<NSString *, RGDigit *> *all;
+    if (!all || all.count > 60) all = [NSMutableDictionary new];
+    NSString *key = [NSString stringWithFormat:@"%lx %d %.2f", (unsigned long)CFHash(font), g, CTFontGetSize(font)];
+    RGDigit *hit = all[key];
+    if (hit) return hit;
     CGPathRef path = CTFontCreatePathForGlyph(font, g, NULL);
-    if (!path) return NO;
-    // Pieces that lie over each other, as variable fonts have them, become one outline. iOS 16 and later.
-    static CGPathRef (*join)(CGPathRef, bool); static dispatch_once_t once;
-    dispatch_once(&once, ^{ join = (CGPathRef (*)(CGPathRef, bool))dlsym(RTLD_DEFAULT, "CGPathCreateCopyByNormalizing"); });
-    CGPathRef one = join ? join(path, false) : NULL;
-    CGPathApply(one ?: path, p, Walk);
-    if (one) CGPathRelease(one);
+    if (!path) return nil;
+    CGRect b = CGPathGetBoundingBox(path);
+    double unit = 360 / MAX(CTFontGetCapHeight(font), 10); const int pad = 4;
+    int w = (int)ceil(b.size.width * unit) + 2 * pad, h = (int)ceil(b.size.height * unit) + 2 * pad;
+    if (!CGPathIsEmpty(path) && w > 10 && h > 10 && w < 1600 && h < 1600) {
+        CGColorSpaceRef grey = CGColorSpaceCreateDeviceGray();
+        CGContextRef c = CGBitmapContextCreate(NULL, w, h, 8, 0, grey, (CGBitmapInfo)kCGImageAlphaNone);
+        CGColorSpaceRelease(grey);
+        if (c) {
+            CGContextSetGrayFillColor(c, 0, 1); CGContextFillRect(c, CGRectMake(0, 0, w, h));
+            CGContextSetGrayFillColor(c, 1, 1);
+            CGContextTranslateCTM(c, pad - b.origin.x * unit, pad - b.origin.y * unit); CGContextScaleCTM(c, unit, unit);
+            CGContextAddPath(c, path); CGContextFillPath(c);
+            CGContextFlush(c);
+            // Pixel centres lie half a pixel in; the first row in memory is the top one.
+            RGDigit *d = [RGDigit new];
+            if (CGBitmapContextGetData(c) && RGTrace(CGBitmapContextGetData(c), w, h, (int)CGBitmapContextGetBytesPerRow(c), unit, pad - b.origin.x * unit - .5, h - pad + b.origin.y * unit - .5, &d->o)) all[key] = hit = d;
+            CGContextRelease(c);
+        }
+    }
     CGPathRelease(path);
-    if (!p->bad && p->c) p->start[p->c] = p->n;   // Begin keeps room for it
-    return !p->bad && p->c && p->n;
+    return hit;
 }
-static void Free(Points *p) { free(p->x); free(p->y); free(p->start); }
+
+static double WidthOf(NSAttributedString *t) {
+    CTLineRef l = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)t);
+    double w = l ? CTLineGetTypographicBounds(l, NULL, NULL, NULL) : 0;
+    if (l) CFRelease(l);
+    return w;
+}
+
+static BOOL Own(void) { return RG.clockTall > .02 || RG.clockWide > .02; }   // digits of our own shape
 
 // The digits of the label, s times as tall and at most `most` wide. `size` gets their size; the path starts at its top left, y down.
 static CGPathRef TallPath(UILabel *l, double s, CGFloat most, CGSize *size) CF_RETURNS_RETAINED {
@@ -96,20 +96,29 @@ static CGPathRef TallPath(UILabel *l, double s, CGFloat most, CGSize *size) CF_R
     if (!t.length || !l.font) return NULL;
     [t enumerateAttribute:NSFontAttributeName inRange:NSMakeRange(0, t.length) options:0 usingBlock:^(id f, NSRange r, BOOL *stop) { if (!f) [t addAttribute:NSFontAttributeName value:l.font range:r]; }];
     CTFontRef base = (__bridge CTFontRef)([t attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] ?: l.font);
-    UniChar one = '1'; CGGlyph g1 = 0; Points p;
-    if (!CTFontGetGlyphsForCharacters(base, &one, &g1, 1) || !Points_(base, g1, &p)) return NULL;
-    double tall = 0; for (int i = 0; i < p.n; i++) tall = MAX(tall, p.y[i]);
-    RGOutline o = { p.c, p.start, p.x, p.y };
-    double stem = RGInkAt(&o, tall * .4);
-    Free(&p);
+    UniChar one = '1'; CGGlyph g1 = 0;
+    RGDigit *first = CTFontGetGlyphsForCharacters(base, &one, &g1, 1) ? Digit(base, g1) : nil;
+    if (!first) return NULL;
+    double tall = 0; for (int i = 0; i < first->o.start[first->o.count]; i++) tall = MAX(tall, first->o.y[i]);
+    double stem = RGInkAt(&first->o, tall * .4);
     if (tall < 20 || stem <= 0) return NULL;
     CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)t);
     if (!line) return NULL;
     double wide = CTLineGetTypographicBounds(line, NULL, NULL, NULL), fit = MIN(1, l.bounds.size.width / MAX(wide, 1));   // iOS shrinks a time that is too long
     if (fit > .97) fit = 1;
-    double k = MIN(1 + .15 * (s - 1), most / MAX(wide * fit, 1)); if (k < 1) k = 1;
-    k *= fit; s *= fit;
+    // Like iOS 27: strokes get bolder with the height. The width follows its own slider, up to where 00:00 fills the
+    // screen, so that it doesn't change from one minute to the next; it goes back together with the height.
+    double bold = stem * (1 + .42 * (s - 1)), full = Taller() > 1.02 ? MIN(MAX((s - 1) / (Taller() - 1), 0), 1) : 1;
+    double widest = MAX(WidthOf([[NSAttributedString alloc] initWithString:@"00:00" attributes:[t attributesAtIndex:0 effectiveRange:NULL]]), 1);
+    double room = most - 4.6 * MAX(bold - stem, 0);   // what bolder strokes and their gaps take
+    double k = 1 + RG.clockWide * full * MAX(room / widest - 1, 0);
+    if (k * wide * fit > room) k = MAX(room / (wide * fit), .5);
+    double v = MIN(s / k, 1);   // wider than tall: the height stays
+    k *= fit; s *= fit; bold *= fit;
+    double e = MAX((bold - stem * k) / 2, 0);   // by this much the outline moves out on each side
+    double soft = .012 * tall * MIN((s / fit - 1) / .5, 1), add = 0;
     CGMutablePathRef out = CGPathCreateMutable(); BOOL ok = YES;
+    double end = 0;
     for (id each in (__bridge NSArray *)CTLineGetGlyphRuns(line)) {
         CTRunRef run = (__bridge CTRunRef)each;
         CTFontRef font = CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName) ?: base;
@@ -119,21 +128,27 @@ static CGPathRef TallPath(UILabel *l, double s, CGFloat most, CGSize *size) CF_R
             CTRunGetGlyphs(run, CFRangeMake(i, 1), &g); CTRunGetPositions(run, CFRangeMake(i, 1), &at);
             CGRect box = CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationDefault, &g, NULL, 1);
             if (box.size.width < .5) continue;   // a space
-            if (!Points_(font, g, &p)) { Free(&p); ok = NO; break; }
-            RGOutline q = { p.c, p.start, p.x, p.y };
-            RGStretch(&q, tall, stem, s / k);
-            for (int c = 0; c < p.c; c++) for (int j = p.start[c]; j < p.start[c + 1]; j++) {
-                double x = (at.x + p.x[j]) * k, y = tall * s - (p.y[j] + at.y) * k;
+            RGDigit *d = Digit(font, g);
+            if (!d) { ok = NO; break; }
+            RGOutline q = d->o; int all = q.start[q.count];
+            q.x = malloc(all * sizeof(double)); q.y = malloc(all * sizeof(double));
+            if (!q.x || !q.y) { free(q.x); free(q.y); ok = NO; break; }
+            memcpy(q.x, d->o.x, all * sizeof(double)); memcpy(q.y, d->o.y, all * sizeof(double));
+            RGStretch(&q, tall, stem, (s - 2 * e / tall) / k);
+            RGBolder(&q, e / k, MAX(soft, 0));
+            for (int c = 0; c < q.count; c++) for (int j = q.start[c]; j < q.start[c + 1]; j++) {
+                double x = e + add + (at.x + q.x[j]) * k, y = tall * s - e * v - (q.y[j] + at.y) * k * v;
                 if (!isfinite(x) || !isfinite(y)) { ok = NO; x = y = 0; }
-                if (j == p.start[c]) CGPathMoveToPoint(out, NULL, x, y); else CGPathAddLineToPoint(out, NULL, x, y);
-                if (j == p.start[c + 1] - 1) CGPathCloseSubpath(out);
+                if (j == q.start[c]) CGPathMoveToPoint(out, NULL, x, y); else CGPathAddLineToPoint(out, NULL, x, y);
+                if (j == q.start[c + 1] - 1) CGPathCloseSubpath(out);
             }
-            Free(&p);
+            free(q.x); free(q.y);
+            end = add; add += 1.8 * e;   // bolder digits stand a little further apart
         }
     }
     CFRelease(line);
     if (!ok || CGPathIsEmpty(out)) { CGPathRelease(out); return NULL; }
-    *size = CGSizeMake(wide * k, tall * s);
+    *size = CGSizeMake(wide * k + 2 * e + end, tall * s);
     return out;
 }
 
@@ -212,14 +227,14 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
 }
 
 - (void)showLabel:(UILabel *)l colour:(UIColor *)colour dim:(BOOL)dim {
-    CGFloat most = MIN(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height) - 34;
+    CGFloat most = MIN(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height) - 44;
     float s = RG.clockGlass;
-    NSString *is = [NSString stringWithFormat:@"%@|%@|%@|%.2f|%.2f|%d|%.3f", l.text, l.font, NSStringFromCGSize(l.bounds.size), s, RG.highlights, RG.clockTall > .02, sNow];
+    NSString *is = [NSString stringWithFormat:@"%@|%@|%@|%.2f|%.2f|%.2f|%.2f|%.3f", l.text, l.font, NSStringFromCGSize(l.bounds.size), s, RG.highlights, RG.clockTall, RG.clockWide, sNow];
     if (![is isEqualToString:self.drawn]) {
         self.drawn = is;
         CGPathRef path = NULL; CGSize tall = CGSizeZero;
         self.ink = CGRectNull;
-        if (RG.clockTall > .02) path = TallPath(l, sNow, most, &tall);
+        if (Own()) path = TallPath(l, sNow, most, &tall);
         if (path) {   // the tops of the digits stay where they were
             CGFloat base = (l.bounds.size.height - l.font.lineHeight) / 2 + l.font.ascender;
             self.ink = CGRectMake((l.bounds.size.width - tall.width) / 2, base - tall.height / sNow, tall.width, tall.height);
@@ -598,4 +613,4 @@ void RGStartLockClock(void) {
         if (AfterSet(@"_UIAnimatingLabel", m, label)) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
 }
 
-NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"clock %d %.2f tall %.2f to %.0f now %.2f widgets %d %.0f insets %@ list %d beats %d hooks %@ times %d %@ error %@", RG.lockClock, RG.clockGlass, RG.clockTall, sBottom, sNow, sLow, sBelow, sInsets, sList != nil, sBeats, sHooks, (int)sTimes.count, sLast, sFailed]; }
+NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"clock %d %.2f wide %.2f tall %.2f to %.0f now %.2f widgets %d %.0f insets %@ list %d beats %d hooks %@ times %d %@ error %@", RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockTall, sBottom, sNow, sLow, sBelow, sInsets, sList != nil, sBeats, sHooks, (int)sTimes.count, sLast, sFailed]; }
