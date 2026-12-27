@@ -364,7 +364,7 @@
 			<key>key</key>
 			<string>widgets</string>
 			<key>label</key>
-			<string>Widget Edges</string>
+			<string>Widgets</string>
 		</dict>
 		<dict>
 			<key>cell</key>
