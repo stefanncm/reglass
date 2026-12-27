@@ -300,8 +300,8 @@ static void CloseButton(UIView *drop) {
         if (fabs(t.tx - want) > .25 && fabs(want) < 30) { CGAffineTransform n = t; n.tx = want; stack.transform = n; }
         if (box.superview != content) [content insertSubview:box belowSubview:stack];
         if (!CGRectEqualToRect(box.frame, f)) box.frame = f;
-        OutOfSight(plate);
-        OutOfSight(cross);
+        // All of iOS's button at once, whatever pictures it puts into it. It still takes the touches.
+        OutOfSight(stack);
         [CATransaction commit];
     }];
 }
@@ -368,6 +368,13 @@ void RGStartShareHelper(void) {
     StartInside();
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { StartInside(); }];
     // With Troubleshooting on: the app that shares asks for this after a screenshot. It takes the place of what the app copied.
+    // iOS keeps its helpers in memory over a respring, with the old Reglass in them. SpringBoard posts this when it
+    // starts and when a switch changes: a helper that shows nothing then ends, and iOS starts it anew when needed.
+    int fresh;
+    notify_register_dispatch(kRGUpdated, &fresh, dispatch_get_main_queue(), ^(int t) {
+        for (UIView *d in gSheets.allObjects) if (d.window) return;
+        exit(0);
+    });
     int token;
     notify_register_dispatch(kDescribe, &token, dispatch_get_main_queue(), ^(int t) {
         RGLoadSettings();
@@ -380,7 +387,7 @@ void RGStartShareHelper(void) {
         for (UIScene *c in UIApplication.sharedApplication.connectedScenes) if ([c isKindOfClass:UIWindowScene.class])
             for (UIWindow *w in ((UIWindowScene *)c).windows) if (!w.hidden) [s appendString:RGDescribeView(w)];
         // The windows of Look Up aren't among those: the page itself, too.
-        for (UIView *d in gSheets.allObjects) if (d.window) [s appendFormat:@"\n%@%@%@", NSStringFromClass(d.window.class), RGSheetNote(d), RGDescribeView(d)];
+        for (UIView *d in gSheets.allObjects) if (d.window) [s appendFormat:@"\n%@%@%@", [NSString stringWithFormat:@"%@ ", NSStringFromClass(d.window.class)], RGSheetNote(d), RGDescribeView(d)];
         if (gSheets.count == 0) for (UIWindow *w in [UIApplication.sharedApplication valueForKey:@"windows"]) if (!w.hidden) [s appendFormat:@"\nno page of ours\n%@", RGDescribeView(w)];
         UIPasteboard.generalPasteboard.string = s;
     });
