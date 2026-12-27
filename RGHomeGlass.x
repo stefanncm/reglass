@@ -26,6 +26,14 @@
 @end
 
 #define TRY(x) @try { x; } @catch (NSException *e) {}
+// Notifications: the left half of the slider thins iOS's own material, down to what the clear glass in apps
+// shows (about 9 + .55 x background). From the middle on it is whole, as on iOS 27. A thinned material
+// fades all that is in it, so the pane is drawn that much stronger.
+static double Thin(void) { return RG.glass < .5f ? .45 + .55 * RG.glass * 2 : 1; }
+static float Ramp(float clear, float middle, float tinted) {
+    return RG.glass < .5f ? clear + (middle - clear) * RG.glass * 2 : middle + (tinted - middle) * (RG.glass * 2 - 1);
+}
+
 static BOOL CCOn(void)    { return RG.enabled && RG.controlCenter; }
 static BOOL NotesOn(void) { return RG.enabled && RG.notifications; }
 
@@ -106,7 +114,10 @@ static BOOL DarkUnder(UIView *pane) {
     float g = RG.glass, white, alpha;
     if (_part == RGPartModule) { white = 1; alpha = .46f + .12f * g; }
     else if (_part == RGPartBack) { white = 0; alpha = .45f; }
-    else if (DarkUnder(self))   { white = 0; alpha = ([NSStringFromClass(self.window.class) containsString:@"Banner"] ? .30f : .50f) + .2f * g; }   // a banner is lighter than a card on the Lock Screen
+    else if (DarkUnder(self)) {   // a banner is lighter than a card on the Lock Screen
+        BOOL banner = [NSStringFromClass(self.window.class) containsString:@"Banner"];
+        white = 0; alpha = MIN((banner ? Ramp(.12f, .34f, .50f) : Ramp(.12f, .55f, .70f)) / Thin(), .8f);
+    }
     else                       { white = 1; alpha = .06f + .24f * g; }
     self.backgroundColor = [UIColor colorWithWhite:white alpha:alpha];
     [self setNeedsLayout];
@@ -131,7 +142,7 @@ static BOOL DarkUnder(UIView *pane) {
     if (_rim.hidden) return;
     CGFloat r = MIN(_r, MIN(b.size.width, b.size.height) / 2), q = r / b.size.height;
     // Bright at the top and bottom, almost nothing along the sides.
-    float s = MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? (DarkUnder(self) ? .25f : .8f) : 1);
+    float s = (float)MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? (DarkUnder(self) ? .25f : .8f) / Thin() : 1);
     id (^w)(float) = ^id(float a) { return (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(a * s, 1)].CGColor; };
     CAGradientLayer *g = (CAGradientLayer *)_rim.layer;
     [CATransaction begin];
@@ -143,7 +154,8 @@ static BOOL DarkUnder(UIView *pane) {
 @end
 
 static NSHashTable *sPanes;
-static char kPane, kPart, kClip;
+static char kPane, kPart, kClip, kWeight;
+static BOOL sMine;   // Reglass itself sets the strength of a material
 
 static RGPane *PaneOf(UIView *m) { return objc_getAssociatedObject(m, &kPane); }
 
@@ -196,12 +208,24 @@ static void WhiteCross(UIView *control) {
         if ([v isKindOfClass:UIImageView.class]) { if (v.layer.filters.count) v.layer.filters = nil; if (![v.tintColor isEqual:UIColor.whiteColor]) v.tintColor = UIColor.whiteColor; }
 }
 
+// `on`: as thin as the slider says; else back to what iOS wanted.
+static void Weigh(UIView *m, BOOL on) {
+    if (![m respondsToSelector:@selector(weighting)]) return;
+    MTMaterialView *v = (MTMaterialView *)m;
+    NSNumber *own = objc_getAssociatedObject(m, &kWeight);
+    if (!own) { if (!on) return; own = @(v.weighting); objc_setAssociatedObject(m, &kWeight, own, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    double want = own.doubleValue * (on ? Thin() : 1);
+    if (fabs(v.weighting - want) < .002) return;
+    sMine = YES; v.weighting = want; sMine = NO;
+}
+
 static void Dress(UIView *m) {
     RGPane *pane = PaneOf(m);
     RGPart p = m.window ? PartOf(m) : RGPartNone;
     CGSize z = m.bounds.size;
     BOOL on = p == RGPartModule ? CCOn() && z.width >= 30 && z.height >= 30 && Same(z, m.superview.bounds.size) :
               p == RGPartNote   ? NotesOn() && z.width >= 20 && z.height >= 20 : p == RGPartBack && CCOn();
+    if (m.window) Weigh(m, on && p == RGPartNote);
     if (!on) { if (pane && m.window) pane.hidden = YES; return; }
     if (!pane) {
         static BOOL counted[4];
@@ -212,7 +236,8 @@ static void Dress(UIView *m) {
         pane.part = p;
         [UIView performWithoutAnimation:^{
             [m insertSubview:pane atIndex:0];
-            pane.alpha = [m respondsToSelector:@selector(weighting)] ? ((MTMaterialView *)m).weighting : 1;
+            NSNumber *own = objc_getAssociatedObject(m, &kWeight);
+            pane.alpha = own ? own.doubleValue : [m respondsToSelector:@selector(weighting)] ? ((MTMaterialView *)m).weighting : 1;
             [pane colour];
         }];
     }
@@ -432,7 +457,14 @@ static void Recolour(UIView *button) {
     [self setNeedsLayout];
 }
 // iOS fades materials with this: the pane goes along, in the same animation.
-- (void)setWeighting:(double)w { %orig; RGPane *p = PaneOf(self); if (p) p.alpha = w; }
+- (void)setWeighting:(double)w {
+    if (sMine) { %orig; return; }
+    RGPane *p = PaneOf(self);
+    BOOL thin = p.part == RGPartNote && !p.hidden && NotesOn();
+    if (p || objc_getAssociatedObject(self, &kWeight)) objc_setAssociatedObject(self, &kWeight, @(w), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    %orig(thin ? w * Thin() : w);
+    if (p) p.alpha = w;
+}
 - (void)_setContinuousCornerRadius:(double)r {
     CGFloat c = SliderRadius(self);
     if (c > 0) r = c;
