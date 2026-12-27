@@ -18,6 +18,7 @@ static CGFloat sBottom;                 // where the tall digits end on the scre
 static CGFloat sTop;                    // and where they begin
 static BOOL sLow;                       // there are widgets under it
 static CGFloat sBelow;                  // what they take up below the clock
+static double sWeight = -1;             // of the digits last drawn; -1: the font's own digits were used
 static double sNow = 1;                 // the height right now: lower than chosen while notifications need the room
 static __weak UIViewController *sList;  // CSCombinedListViewController
 static void Follow(void);
@@ -156,6 +157,7 @@ static CGPathRef TallPath(UILabel *l, double s, CGFloat most, CGSize *size) CF_R
 // The time in our own digits (RGDigits.c), as heavy as the font chosen in iOS. nil for anything but digits and a colon.
 static CGPathRef Drawn(UILabel *l, double s, CGFloat most, CGSize *size) CF_RETURNS_RETAINED {
     NSString *t = [l.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    for (NSString *c in @[ @"\u2236", @"\uFE55", @"\uFF1A", @"\uA789" ]) t = [t stringByReplacingOccurrencesOfString:c withString:@":"];   // other characters that look like a colon
     if (t.length < 3 || t.length > 5) return NULL;
     for (NSUInteger i = 0; i < t.length; i++) { unichar c = [t characterAtIndex:i]; if ((c < '0' || c > '9') && c != ':') return NULL; }
     UIFont *font = [l.attributedText attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] ?: l.font;
@@ -167,6 +169,7 @@ static CGPathRef Drawn(UILabel *l, double s, CGFloat most, CGSize *size) CF_RETU
     if (tall < 20 || stem <= 0) return NULL;
     double u = tall / 142, h = 142 * s; h += 2 * RGInset(h + 6);
     double weight = MIN(MAX(stem / u / 27, .3), 1.7);
+    sWeight = weight;
     // Width: at 70 % as measured on iOS 27, below it narrower, above it up to where 00:00 fills the screen. It goes back together with the height.
     double full = Taller() > 1.02 ? MIN(MAX((s - 1) / (Taller() - 1), 0), 1) : 1, dot, at, wide = 1;
     double colon = RGColon(h, &dot, &at); dot *= .5 + .5 * weight;
@@ -283,6 +286,7 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
         self.drawn = is;
         CGPathRef path = NULL; CGSize tall = CGSizeZero;
         self.ink = CGRectNull;
+        sWeight = -1;
         if (Own()) path = Drawn(l, sNow, most, &tall) ?: TallPath(l, sNow, most, &tall);   // other scripts: the font's own digits, reshaped
         if (path) {   // the tops of the digits stay where they were
             CGFloat base = (l.bounds.size.height - l.font.lineHeight) / 2 + l.font.ascender;
@@ -662,4 +666,10 @@ void RGStartLockClock(void) {
         if (AfterSet(@"_UIAnimatingLabel", m, label)) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
 }
 
-NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"clock %d %.2f wide %.2f tall %.2f to %.0f now %.2f widgets %d %.0f insets %@ list %d beats %d hooks %@ times %d %@ error %@", RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockTall, sBottom, sNow, sLow, sBelow, sInsets, sList != nil, sBeats, sHooks, (int)sTimes.count, sLast, sFailed]; }
+static NSString *RGClockText(void) {   // its characters by number: digits only would say the time, that's all it is
+    UILabel *l = Of(sTimes.allObjects.firstObject, @"textLabel"); NSMutableString *s = [NSMutableString new];
+    if ([l isKindOfClass:UILabel.class]) for (NSUInteger i = 0; i < MIN(l.text.length, 12); i++) [s appendFormat:@"%x.", [l.text characterAtIndex:i]];
+    return s;
+}
+
+NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"clock %d %.2f wide %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d hooks %@ times %d %@ error %@", RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHooks, (int)sTimes.count, sLast, sFailed]; }
