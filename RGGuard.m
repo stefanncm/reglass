@@ -58,3 +58,31 @@ void RGGuardStart(void) {
     SetCount(sBefore + 1);
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { Survived(); }];
 }
+
+// SpringBoard: a crash there takes the whole Home Screen along. Its start is counted until it has been
+// up for ten seconds, and so is each first use of a part Reglass changes (RGGuardHomePart, for example
+// Control Center opening) until five seconds later. The count from before goes back only when such a
+// part has worked, not at the start: a crash on every opening of Control Center adds up too.
+// Two in a row: Reglass changes nothing in SpringBoard until "Try Paused Apps Again" and a respring, or
+// a new version.
+static int sHomeOpen;      // things being watched right now
+static BOOL sPartWorked;
+
+static void HomeBegin(void) { if (!sHomeOpen++) SetCount(sBefore + 1); }
+static void HomeEnd(void) { if (!--sHomeOpen) { if (sPartWorked) sBefore = 0; SetCount(sBefore); } }
+
+void RGGuardHomePart(void) {
+    HomeBegin();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ sPartWorked = YES; HomeEnd(); });
+}
+
+BOOL RGGuardHome(void) {
+    sBefore = Count();
+    if (sBefore >= kMaxCrashes) return NO;
+    HomeBegin();
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{ dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ HomeEnd(); }); });
+    }];
+    return YES;
+}

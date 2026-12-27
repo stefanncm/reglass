@@ -300,7 +300,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>An app that crashes or freezes twice in a row is paused: Reglass stays out of it until you tap this.</string>
+			<string>An app that crashes or freezes twice in a row is paused: Reglass stays out of it until you tap this. The same goes for the Home Screen, which needs a respring afterwards.</string>
 			<key>label</key>
 			<string>Troubleshooting</string>
 		</dict>
@@ -331,6 +331,20 @@
 			<string>diagnostics</string>
 			<key>label</key>
 			<string>Copy Diagnostics</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Tap this, then open Control Center or your notifications within 8 seconds and wait for the vibration. Paste the text to the developer. It contains sizes and class names, no text from the screen.</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>describeHome</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Copy Home Screen Details</string>
 		</dict>
 	</array>
 	<key>title</key>

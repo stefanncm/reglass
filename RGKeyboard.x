@@ -99,11 +99,14 @@ static BOOL Named(id key, NSString *what) {
 }
 
 // What iOS 27 draws there: an arrow for "return" and one for "go". "search", "send" and the others stay words.
+static BOOL sLeaving;
 static NSString *ReturnArrow(void) {
+    static NSString *last;
+    if (sLeaving) return last;   // on its way out the keyboard no longer knows its field
     Class c = NSClassFromString(@"UIKeyboardImpl");
     id i = [c respondsToSelector:NSSelectorFromString(@"activeInstance")] ? [c valueForKey:@"activeInstance"] : nil;
     int t = Int(i, @"returnKeyType");
-    return t == UIReturnKeyDefault ? @"return" : t == UIReturnKeyGo ? @"arrow.right" : nil;
+    return last = t == UIReturnKeyDefault ? @"return" : t == UIReturnKeyGo ? @"arrow.right" : nil;
 }
 
 static NSString *Mark(void) { return [NSString stringWithFormat:@"-RG%s", RG_VERSION]; }
@@ -495,7 +498,8 @@ static void Safari(UIView *spot) {
         if (spot && had && ++again > 6) stop = YES;
         had = NO;
         if (!spot) again = 0;
-        if (sGrey) Hide(sGrey, NO);
+        UIView *old = sGrey;   // it comes back when everything has faded out, or it would show in between
+        if (old) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (spot ? 0 : NSEC_PER_SEC * 6 / 10)), dispatch_get_main_queue(), ^{ if (old != sGrey) Hide(old, NO); });
         for (UIView *f in sFields.allObjects) Field(f, NO);
         if (!sAlways) [sFields removeAllObjects];
         sGrey = nil;
@@ -695,7 +699,8 @@ BOOL RGIsKeyboardHelper(void) {   // not on iPads, like the rest
 void RGStartKeyboard(void) {
     sPaused = Counter(NO, 0) >= 2;
     Hook();
-    [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardWillShowNotification object:nil queue:nil usingBlock:^(NSNotification *n) { TRY(Look()); }];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardWillShowNotification object:nil queue:nil usingBlock:^(NSNotification *n) { sLeaving = NO; TRY(Look()); }];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardWillHideNotification object:nil queue:nil usingBlock:^(NSNotification *n) { sLeaving = YES; }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardDidShowNotification object:nil queue:nil usingBlock:^(NSNotification *n) { sShown = YES; TRY(Look()); }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardDidHideNotification object:nil queue:nil usingBlock:^(NSNotification *n) { sShown = NO; }];
     // Just before a frame goes to the screen; nothing to do while there is no keyboard.

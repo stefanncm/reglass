@@ -27,10 +27,13 @@ static UISlider *FindSlider(UIView *v) {
     [d setInteger:([d integerForKey:@"retry"] + 1) & 0xFFFF forKey:@"retry"];
     [d synchronize];
     notify_post("com.stefanncm.reglass.changed");
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Done" message:@"Close and reopen the app to try it again." preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Done" message:@"Close and reopen the app to try it again. For the Home Screen, respring." preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }
+
+// SpringBoard describes its screen eight seconds later: time to open Control Center or the notifications.
+- (void)describeHome { notify_post("com.stefanncm.reglass.home"); }
 
 // ------------------------------- a live value at the right end of slider titles (from GlassKit 27) ---
 

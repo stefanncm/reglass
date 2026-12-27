@@ -4,6 +4,7 @@
 #define kRGDomain  @"com.stefanncm.reglass.prefs"
 #define kRGChanged "com.stefanncm.reglass.changed"   // settings page -> SpringBoard
 #define kRGUpdated "com.stefanncm.reglass.updated"   // SpringBoard -> apps, once the new values are readable
+#define kRGHome    "com.stefanncm.reglass.home"      // settings page -> SpringBoard: describe the screen
 #define kRGState   "com.stefanncm.reglass.state"
 
 typedef struct {
@@ -22,9 +23,15 @@ BOOL RGIsFilePicker(void);
 
 // RGGuard.m
 BOOL RGGuardAllows(void);    // NO when this app crashed several times in a row with Reglass
+BOOL RGGuardHome(void);      // the same for SpringBoard, counted from its start
+void RGGuardHomePart(void);  // SpringBoard: before the first change to a part of it
 void RGGuardStart(void);     // while the app is loading
 void RGGuardTurn(void);      // every turn of the run loop: the app isn't stuck
 void RGGuardWorking(void);   // called just before Reglass changes something on screen
+
+// RGHome.m
+void RGStartHome(void);      // in SpringBoard
+BOOL RGHomeAllows(void);
 
 // RGControls.x
 void RGStartControls(void);
