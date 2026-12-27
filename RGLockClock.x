@@ -296,6 +296,13 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
 }
 @end
 
+// A rect in the display view's own coordinates, without the push that its layer may have at the moment.
+static CGRect OnScreen(CGRect r, UIView *in, UIView *screen) {
+    UIView *top = in; while (top.superview && top.superview != screen) top = top.superview;
+    r = [in convertRect:r toView:top];
+    return CGRectOffset(r, top.frame.origin.x - top.bounds.origin.x, top.frame.origin.y - top.bounds.origin.y);
+}
+
 static void Off(UIView *v, BOOL y) {   // out of sight, whatever iOS does with its alpha
     if (y && !v.layer.mask) { CALayer *m = [CALayer layer]; m.name = @"RGHide"; v.layer.mask = m; }
     else if (!y && [v.layer.mask.name isEqualToString:@"RGHide"]) v.layer.mask = nil;
@@ -311,7 +318,7 @@ static void Clock(UIView *time) {
         BOOL on = RG.enabled && RG.lockClock && l && screen && time.window && l.text.length && l.bounds.size.width > 40 && l.bounds.size.height > 30 && l.bounds.size.height < 600;
         if (!on) {
             if (l) Off(l, NO);
-            if (screen) sBottom = 0;
+            if (screen) { sBottom = 0; screen.layer.sublayerTransform = CATransform3DIdentity; }
             if (g) g.hidden = YES;
             return;
         }
@@ -330,7 +337,7 @@ static void Clock(UIView *time) {
         [UIView performWithoutAnimation:^{
             if (g.superview != screen) [screen insertSubview:g aboveSubview:part];
             [g showLabel:l colour:colour dim:dim];
-            CGRect r = [l convertRect:[g room:l] toView:screen];
+            CGRect r = OnScreen([g room:l], l, screen);
             if (!CGRectEqualToRect(g.frame, r)) g.frame = r;
             if (fabs(g.alpha - part.alpha) > .01) g.alpha = part.alpha;
             g.hidden = part.hidden;
@@ -367,7 +374,7 @@ static void Widgets(UIView *screen) {
         sLow = low && any;
         sBelow = 0;
         if (sLow) {
-            CGRect at = [row.superview convertRect:row.frame toView:screen];
+            CGRect at = OnScreen(row.frame, row.superview, screen);
             if (at.origin.y > sTop + one * .6) { sBelow = MAX(CGRectGetMaxY(at) - (sTop + one), 0); more = one * (sNow - 1); }
             else sLow = NO;   // beside the clock, not under it
         }
@@ -410,7 +417,18 @@ static void Look(CALayer *l, CGFloat zero, float alpha, int deep, CGFloat high, 
 @end
 static CADisplayLink *sLink; static CFTimeInterval sUntil;
 
+// Where a layer is on the sheet right now, animations included.
+static CGFloat HighOf(CALayer *l, CALayer *sheet) {
+    CGFloat y = 0;
+    for (int i = 0; l && l != sheet && i < 20; i++, l = l.superlayer) {
+        CALayer *p = l.animationKeys.count ? l.presentationLayer ?: l : l, *q = l.superlayer.animationKeys.count ? l.superlayer.presentationLayer ?: l.superlayer : l.superlayer;
+        y += p.frame.origin.y - q.bounds.origin.y;
+    }
+    return y;
+}
+
 // The clock that is to be seen and the height it should have now. NO: there is none.
+static CGFloat sPush;   // how far the notifications push the clock up
 static BOOL Wanted(UIView **time, UIView **screen, double *want) {
     UIView *t = nil; for (UIView *k in sTimes.allObjects) if (k.window && Sheet(k)) t = k;
     UIView *d = t; while (d && ![NSStringFromClass(d.class) isEqualToString:@"CSProminentDisplayView"]) d = d.superview;
@@ -427,8 +445,28 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
         // Measured from where the clock rests, not from where it has scrolled to: it comes back low and then grows.
         if (one > 10) w = MIN(MAX((top - 14 - sBelow - sTop) / one, 1), w);
     }
+    // iOS can put the clock back in its place while the list still slides down over it: then it's held above the list.
+    sPush = 0;
+    if (g && !g.hidden && sBottom > 0 && top < 1e5) {
+        CGFloat one = (sBottom - sTop) / MAX(sNow, 1), least = HighOf(d.layer, sheet.layer) + sTop + one + sBelow + 10;
+        if (top < least) sPush = MAX(top - least, -(sTop + one + sBelow + 20));
+    }
     *time = t; *screen = d; *want = w;
     return YES;
+}
+
+static CFTimeInterval sScroll;   // the last time the list was scrolled
+
+// The push from above, and the glass fades together with iOS's own digits.
+static void Hold(UIView *time, UIView *screen) {
+    RGClock *g = objc_getAssociatedObject(time, &kClock);
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    if (fabs(screen.layer.sublayerTransform.m42 - sPush) > .05) screen.layer.sublayerTransform = CATransform3DMakeTranslation(0, sPush, 0);
+    UIView *part = time; while (part.superview && part.superview != screen) part = part.superview;
+    float a = 1;
+    for (CALayer *l in part == time ? @[ part.layer ] : @[ part.layer, time.layer ]) a *= (l.animationKeys.count ? l.presentationLayer ?: l : l).opacity;
+    if (g && fabs(g.alpha - a) > .005) [UIView performWithoutAnimation:^{ g.alpha = a; }];
+    [CATransaction commit];
 }
 
 static void Step(void) {
@@ -444,14 +482,16 @@ static void Step(void) {
             // once would push the widgets into them, so wait until they are seen on their way.
             if (d <= .25 || walk) free = 0;
             else if (!free) free = t;
-            if (free && t - free < .06) { Widgets(screen); return; }
+            if (free && t - free < .06) { Widgets(screen); Hold(time, screen); return; }
             free = 0;
             if (fabs(d) > .25) walk = YES; else if (fabs(d) < .012) walk = NO;
-            sNow = walk ? sNow + d * (1 - exp(-dt / .065)) : want;
+            if (d < 0 && t - sScroll < .15) walk = NO;   // under a finger there is nothing to smooth
+            sNow = walk ? sNow + d * (1 - exp(-dt / (d < 0 ? .03 : .065))) : want;
             sUntil = MAX(sUntil, CACurrentMediaTime() + .2);
             Clock(time);
         }
         Widgets(screen);
+        Hold(time, screen);
     });
 }
 @implementation RGClockTick
@@ -472,7 +512,7 @@ static void Beat(void) {
         UIView *time = nil, *screen = nil; double want = sNow; BOOL there = NO;
         @try { there = RG.lockClock && RG.enabled && RG.clockTall > .02 && Wanted(&time, &screen, &want) && !Dim(screen); } @catch (NSException *e) {}
         if (!there) { [t invalidate]; sHeart = nil; }
-        else if (fabs(want - sNow) > .002) { sBeats++; Follow(); }
+        else if (fabs(want - sNow) > .002 || fabs(sPush - screen.layer.sublayerTransform.m42) > .5) { sBeats++; Follow(); }
     }];
     sHeart.tolerance = .04;
     [NSRunLoop.mainRunLoop addTimer:sHeart forMode:NSRunLoopCommonModes];
@@ -545,7 +585,7 @@ void RGStartLockClock(void) {
     sNow = Taller();
     NSString *list = @"CSCombinedListViewController";
     for (NSString *m in @[ @"_layoutListView", @"viewDidLoad" ]) if (After(list, m, ^(id c) { sList = c; Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
-    for (NSString *m in @[ @"scrollViewDidScroll:", @"notificationStructuredListViewControllerDidUpdateVisibleContentExtent:" ]) if (AfterSet(list, m, ^(id c) { sList = c; Follow(); if (sLink) Step(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
+    for (NSString *m in @[ @"scrollViewDidScroll:", @"notificationStructuredListViewControllerDidUpdateVisibleContentExtent:" ]) if (AfterSet(list, m, ^(id c) { sList = c; if ([m hasPrefix:@"scroll"]) sScroll = CACurrentMediaTime(); Follow(); if (sLink) Step(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
     // Each layout of a list or of the whole sheet, and the Lock Screen coming back.
     for (NSString *c in @[ @"NCNotificationListView", @"CSCoverSheetView" ]) if (After(c, @"layoutSubviews", ^(UIView *v) { Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", c];
     [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { if ([NSStringFromClass([n.object class]) isEqualToString:@"SBCoverSheetWindow"]) Follow(); }];
