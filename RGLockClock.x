@@ -276,7 +276,7 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
 }
 
 - (void)showLabel:(UILabel *)l colour:(UIColor *)colour dim:(BOOL)dim {
-    CGFloat most = MIN(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height) - 44;
+    CGFloat most = MIN(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height) - 30;
     float s = RG.clockGlass;
     NSString *is = [NSString stringWithFormat:@"%@|%@|%@|%.2f|%.2f|%.2f|%.2f|%.3f", l.text, l.font, NSStringFromCGSize(l.bounds.size), s, RG.highlights, RG.clockTall, RG.clockWide, sNow];
     if (![is isEqualToString:self.drawn]) {
