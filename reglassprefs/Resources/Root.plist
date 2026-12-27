@@ -376,6 +376,20 @@
 			<key>defaults</key>
 			<string>com.stefanncm.reglass.prefs</string>
 			<key>key</key>
+			<string>clearWidgets</string>
+			<key>label</key>
+			<string>Glass Behind App Widgets</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.stefanncm.reglass.changed</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.stefanncm.reglass.prefs</string>
+			<key>key</key>
 			<string>lockScreen</string>
 			<key>label</key>
 			<string>Lock Screen Buttons</string>

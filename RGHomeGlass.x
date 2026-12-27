@@ -896,23 +896,95 @@ static void Pod(UIView *fill) {
     }];
 }
 
+// Widgets of apps draw a background of their own. iOS 17 can ask them to leave it out, as in StandBy; "2" does
+// so without telling them, and they keep the layout they have on the Home Screen (0 is iOS's choice there). One
+// that doesn't allow it stays as it is. Photos keep theirs: there the background is the picture.
+static char kBare, kAnchor;
+static BOOL sPolicy;
+static unsigned long long Policy(id host) { return ((unsigned long long (*)(id, SEL))objc_msgSend)(host, NSSelectorFromString(@"backgroundViewPolicy")); }
+static void SetPolicy(id host, unsigned long long n) {
+    if (sPolicy) return;
+    sPolicy = YES;
+    @try { ((void (*)(id, SEL, unsigned long long))objc_msgSend)(host, NSSelectorFromString(@"setBackgroundViewPolicy:"), n); } @finally { sPolicy = NO; }
+}
+static BOOL CanBare(id host) {
+    @try {
+        id d = [host valueForKey:@"_descriptor"], w = [host valueForKey:@"widget"];
+        NSString *app = [w valueForKey:@"extensionBundleIdentifier"];
+        return [[d valueForKey:@"backgroundRemovable"] boolValue] && ![[d valueForKey:@"transparent"] boolValue] && !([app isKindOfClass:NSString.class] && [app containsString:@"mobileslideshow"]);
+    } @catch (NSException *e) { return NO; }
+}
+// Returns whether a widget in there has no background now.
+static BOOL Bare(UIView *v, BOOL on, int depth) {
+    UIResponder *h = v.nextResponder;
+    if ([h isKindOfClass:NSClassFromString(@"CHUISWidgetHostViewController")]) {
+        if (![h respondsToSelector:NSSelectorFromString(@"setBackgroundViewPolicy:")] || ![h respondsToSelector:NSSelectorFromString(@"backgroundViewPolicy")]) return NO;
+        BOOL ours = objc_getAssociatedObject(h, &kBare) != nil;
+        if (on && !ours && Policy(h) == 0 && CanBare(h)) {
+            objc_setAssociatedObject(h, &kBare, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); ours = YES;
+            dispatch_async(dispatch_get_main_queue(), ^{ if (objc_getAssociatedObject(h, &kBare)) TRY(SetPolicy(h, 2)); });
+        } else if (!on && ours) {
+            objc_setAssociatedObject(h, &kBare, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            TRY(if (Policy(h) == 2) SetPolicy(h, 0));
+            ours = NO;
+        }
+        return ours;
+    }
+    BOOL any = NO;
+    if (depth > 0) for (UIView *k in v.subviews) if (![k isKindOfClass:RGPane.class] && Bare(k, on, depth - 1)) any = YES;
+    return any;
+}
+// The Dock's glass behind such a widget. An empty view marks the place, for iOS has no material there.
+static void Sheet(UIView *box, CGFloat r, BOOL on) {
+    UIView *a = objc_getAssociatedObject(box, &kAnchor);
+    if (on) for (UIView *k in box.subviews) if (!k.hidden && k.alpha > .01 && PartOf(k) == RGPartPlate) on = NO;   // that one has the glass
+    if (!on) {
+        if (!a) return;
+        Blur(a, RGPartNone, 0); Dock(a, RGPartNone, 0, NO);
+        [a removeFromSuperview];
+        objc_setAssociatedObject(box, &kAnchor, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    if (!HasDock()) return;
+    if (!a) {
+        a = [[UIView alloc] initWithFrame:box.bounds];
+        a.userInteractionEnabled = NO;
+        a.accessibilityElementsHidden = YES;
+        a.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        objc_setAssociatedObject(box, &kAnchor, a, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [UIView performWithoutAnimation:^{ [box insertSubview:a atIndex:0]; }];
+    }
+    if (!CGRectEqualToRect(a.frame, box.bounds)) a.frame = box.bounds;
+    RGPane *pane = PaneOn(a, RGPartPlate);
+    pane.owner = a; pane.hidden = NO; pane.alpha = 1;
+    Dock(a, RGPartPlate, r, RGIsDark(a));
+    Blur(a, RGPartPlate, r);
+    UIView *home = objc_getAssociatedObject(a, &kDock);
+    if (!home) return;
+    if (pane.superview != home) [UIView performWithoutAnimation:^{ [home insertSubview:pane atIndex:0]; [pane colour]; }];
+    if (!CGRectEqualToRect(pane.frame, home.bounds)) pane.frame = home.bounds;
+    [pane round:r];
+}
+
 // A widget: its own process draws it and gets the taps, so nothing in front of it but a light edge that no
 // finger can meet (GlassKit 27 stopped widgets from working by doing more).
 static void Widget(UIViewController *c) {
     UIView *v = c.viewIfLoaded;
     if (!v.window || v.bounds.size.width < 60) return;
-    for (UIView *k in v.subviews) for (UIView *m in [k.subviews copy]) if (objc_getAssociatedObject(m, &kDock)) Dress(m);
+    for (UIView *k in v.subviews) for (UIView *m in [k.subviews copy]) if (objc_getAssociatedObject(m, &kDock) && [m respondsToSelector:@selector(weighting)]) Dress(m);
     BOOL on = RG.enabled && RG.widgets;
     RGPane *pane = on ? PaneOn(v, RGPartWidget) : PaneOf(v);
     if (!pane) return;
     pane.hidden = !on;
-    if (!on) return;
+    if (!on) { UIView *box = v.subviews.firstObject; if (box) { Bare(box, NO, 8); Sheet(box, 0, NO); } return; }
     if (pane.superview != v) { [UIView performWithoutAnimation:^{ pane.frame = v.bounds; [v addSubview:pane]; [pane colour]; }]; }
     else if (v.subviews.lastObject != pane) [v bringSubviewToFront:pane];
     if (!CGRectEqualToRect(pane.frame, v.bounds)) pane.frame = v.bounds;
     CGFloat r = RadiusOf(v);
     for (UIView *k = v.subviews.firstObject; r <= 0 && k && Same(k.bounds.size, v.bounds.size); k = k.subviews.firstObject) r = k.layer.cornerRadius;
     [pane round:r];
+    UIView *box = v.subviews.firstObject;
+    if (box && ![box isKindOfClass:RGPane.class] && Same(box.bounds.size, v.bounds.size)) Sheet(box, r, Bare(box, RG.clearWidgets && HasDock(), 8));
 }
 
 // The search field of the App Library: white words and a white glass, not grey ones mixed with the page.
@@ -994,6 +1066,15 @@ static void HookLibrary(void) {
         if (After(@"SBHSearchTextField", @"layoutSubviews", ^(UITextField *f) { WhiteSearch(f); })) s = [s stringByAppendingString:@"s"];
     }
     if (RG.widgets && After(stack, @"viewDidLayoutSubviews", ^(UIViewController *c) { Widget(c); })) s = [s stringByAppendingString:@"v"];
+    NSString *host = @"CHUISWidgetHostViewController";
+    SEL scheme = NSSelectorFromString(@"setRenderScheme:");
+    if (RG.widgets && Owns(host, @"setRenderScheme:", 1) && class_getInstanceMethod(NSClassFromString(host), NSSelectorFromString(@"setBackgroundViewPolicy:"))) {
+        // iOS sets this again when it likes: a widget without a background keeps none.
+        Method m = class_getInstanceMethod(NSClassFromString(host), scheme);
+        void (*before)(id, SEL, id) = (void *)method_getImplementation(m);
+        method_setImplementation(m, imp_implementationWithBlock(^(id me, id x) { before(me, scheme, x); if (!sPolicy && objc_getAssociatedObject(me, &kBare)) TRY(if (Policy(me) == 0) SetPolicy(me, 2)); }));
+        s = [s stringByAppendingString:@"r"];
+    }
     sLibrary = s;
 }
 
@@ -1043,7 +1124,14 @@ void RGStartHomeGlass(void) {
 void RGRefreshHomeGlass(void) {
     for (RGPane *p in sPanes.allObjects) TRY({
         [p colour];
-        if (p.part == RGPartWidget) p.hidden = !(RG.enabled && RG.widgets);
+        if (p.part == RGPartWidget) {
+            UIViewController *c = (id)p.superview.nextResponder;
+            if ([c isKindOfClass:UIViewController.class]) Widget(c);
+        }
+        else if (p.part == RGPartPlate && ![p.owner respondsToSelector:@selector(weighting)]) {   // behind a widget without a background
+            UIView *a = p.owner;
+            if (a.superview) { Dock(a, RGPartPlate, a.superview.layer.cornerRadius ?: 21.6, RGIsDark(a)); Blur(a, RGPartPlate, a.superview.layer.cornerRadius ?: 21.6); }
+        }
         else if (p.part == RGPartName) { if ([p.superview isKindOfClass:UITextField.class]) NameGlass((UITextField *)p.superview); }
         else if (p.part == RGPartButton) { for (UIView *b = p.owner; b; b = b.superview) if ([NSStringFromClass(b.class) isEqualToString:@"CSQuickActionsButton"]) { Button(b); break; } }
         else if (p.part == RGPartPod) { for (UIView *v in p.superview.subviews) if (PaneOf(v) == p) { Pod(v); break; } }

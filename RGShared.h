@@ -8,7 +8,7 @@
 #define kRGState   "com.stefanncm.reglass.state"
 
 typedef struct {
-    BOOL  enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, diagnostics;
+    BOOL  enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, diagnostics;
     float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
     float noteGlass;    // notifications: 1 = as `glass` says, 0 = much clearer than that
     float highlights;   // 0 - 1; 0.7 is what iOS 27 shows

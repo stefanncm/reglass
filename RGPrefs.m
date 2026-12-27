@@ -61,6 +61,7 @@ static uint64_t PackApp(NSDictionary *p, NSString *bundleID) {
     uint64_t s = VALID;
     if (B(p, [@"on." stringByAppendingString:bundleID], YES)) s |= 1;
     if (B(p, [@"shrink." stringByAppendingString:bundleID], NO)) s |= 2;
+    if (B(p, @"clearWidgets", YES)) s |= 4;   // for the Home Screen; the state for all apps is full
     return s;
 }
 
@@ -85,6 +86,7 @@ static void Publish(void) {
     static NSMutableSet *apps;   // also those whose settings were removed again
     if (!apps) apps = [NSMutableSet new];
     NSDictionary *p = ReadDomain();
+    [apps addObject:@"com.apple.springboard"];
     for (NSString *k in p) {
         if ([k hasPrefix:@"on."]) [apps addObject:[k substringFromIndex:3]];
         else if ([k hasPrefix:@"shrink."]) [apps addObject:[k substringFromIndex:7]];
@@ -148,4 +150,5 @@ void RGLoadSettings(void) {
     RG.retry       = (int)(g >> 24 & 0xFFFF);
     RG.appOn       = a & 1;
     RG.shrink      = a >> 1 & 1;
+    RG.clearWidgets = a >> 2 & 1;
 }
