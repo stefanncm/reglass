@@ -33,7 +33,13 @@ static UISlider *FindSlider(UIView *v) {
 }
 
 // SpringBoard describes its screen eight seconds later: time to open Control Center or the notifications.
-- (void)describeHome { notify_post("com.stefanncm.reglass.home"); }
+- (void)describeHome {
+    notify_post("com.stefanncm.reglass.home");
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Started" message:@"Open Control Center or your notifications now and keep them open for 8 seconds." preferredStyle:UIAlertControllerStyleAlert];
+    [self presentViewController:a animated:YES completion:^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [a dismissViewControllerAnimated:YES completion:nil]; });
+    }];
+}
 
 // ------------------------------- a live value at the right end of slider titles (from GlassKit 27) ---
 

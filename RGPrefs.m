@@ -43,6 +43,8 @@ static uint64_t PackGlobal(NSDictionary *p) {
     if (B(p, @"hideWebBar", NO))   s |= 1ULL << 47;
     if (B(p, @"keyboard", YES))    s |= 1ULL << 46;
     if (B(p, @"whiteText", NO))    s |= 1ULL << 42;
+    if (B(p, @"controlCenter", YES)) s |= 1ULL << 48;
+    if (B(p, @"notifications", YES)) s |= 1ULL << 49;
     id r = p[@"retry"];
     s |= (uint64_t)([r respondsToSelector:@selector(intValue)] ? [r intValue] & 0xFFFF : 0) << 24;
     return s;
@@ -125,6 +127,8 @@ void RGLoadSettings(void) {
     RG.hideWebBar  = g >> 47 & 1;
     RG.keyboard    = g >> 46 & 1;
     RG.whiteText   = g >> 42 & 1;
+    RG.controlCenter = g >> 48 & 1;
+    RG.notifications = g >> 49 & 1;
     RG.glass       = (g >> 8 & 0x7F) / 100.f;
     RG.highlights  = (g >> 16 & 0x7F) / 100.f;
     RG.retry       = (int)(g >> 24 & 0xFFFF);

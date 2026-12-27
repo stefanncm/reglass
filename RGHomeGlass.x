@@ -1,0 +1,414 @@
+// Control Center and notifications, in SpringBoard. iOS's own materials stay: they fade, shrink and take
+// touches as before. Each gets one pane inside it that brings its colour to what iOS 27 shows (measured on
+// an iPhone SE 3: tiles 100 + .62 x background, cards about half as bright as on iOS 17) and a light edge.
+// The rounding of the modules comes from GlassKit 27.
+#import "RGShared.h"
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import <dlfcn.h>
+
+@interface MTMaterialView : UIView
+@property (nonatomic) double weighting;
+@end
+@interface CCUIRoundButton : UIControl
+@end
+@interface CCUIButtonModuleView : UIControl
+@end
+@interface CCUIContentModuleContentContainerView : UIView
+@end
+@interface _CCUIBaseSliderContentView : UIView
+@end
+
+#define TRY(x) @try { x; } @catch (NSException *e) {}
+static BOOL CCOn(void)    { return RG.enabled && RG.controlCenter; }
+static BOOL NotesOn(void) { return RG.enabled && RG.notifications; }
+
+static BOOL Owns(NSString *cls, NSString *sel, unsigned args) {
+    Class c = NSClassFromString(cls); SEL s = NSSelectorFromString(sel);
+    Method m = c ? class_getInstanceMethod(c, s) : NULL;
+    return m && m != class_getInstanceMethod(class_getSuperclass(c), s) && method_getNumberOfArguments(m) == args + 2;
+}
+
+// --------------------------------------------------------------- the pane ---
+
+typedef NS_ENUM(int, RGPart) { RGPartNone, RGPartModule, RGPartNote };
+
+// Its shape is being animated: an edge drawn now would be in the wrong place. Sliding along (a banner coming
+// in, a list scrolling) is no reason: the edge goes along.
+static BOOL Moving(CALayer *l) {
+    for (int i = 0; l && i < 6; i++, l = l.superlayer)
+        for (NSString *k in l.animationKeys)
+            if ([k hasPrefix:@"bounds"] || [k hasPrefix:@"cornerRadius"]) return YES;
+    return NO;
+}
+
+static void Untouchable(CALayer *l) {
+    SEL s = NSSelectorFromString(@"setAllowsHitTesting:");
+    if ([l respondsToSelector:s]) ((void (*)(id, SEL, BOOL))objc_msgSend)(l, s, NO);
+}
+
+@interface RGPane : UIView
+@property (nonatomic) RGPart part;
+- (void)round:(CGFloat)r;
+- (void)colour;
+@end
+
+// The Lock Screen may use dark cards in light mode: what iOS chose for the material counts.
+static BOOL DarkUnder(UIView *pane) {
+    UIView *m = pane.superview; SEL s = NSSelectorFromString(@"recipeName");
+    NSString *n = [m respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(m, s) : nil;
+    return ([n isKindOfClass:NSString.class] && [n containsString:@"Dark"]) || RGIsDark(pane);
+}
+
+@implementation RGPane { CAGradientLayer *_rim; CALayer *_soft, *_line; CGFloat _r; BOOL _again; }
+
+- (instancetype)initWithFrame:(CGRect)f {
+    if ((self = [super initWithFrame:f])) {
+        self.userInteractionEnabled = NO;
+        self.accessibilityElementsHidden = YES;
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _rim = [CAGradientLayer layer]; _soft = [CALayer layer]; _line = [CALayer layer];
+        // The edge is the border of its mask: exactly the rounding iOS gives the material itself.
+        _soft.borderColor = [UIColor colorWithWhite:0 alpha:.16].CGColor; _soft.borderWidth = 2;
+        _line.borderColor = UIColor.blackColor.CGColor; _line.borderWidth = .8;
+        [_soft addSublayer:_line];
+        _rim.mask = _soft;
+        [self.layer addSublayer:_rim];
+        for (CALayer *l in @[ self.layer, _soft, _line ]) l.cornerCurve = kCACornerCurveContinuous;
+        for (CALayer *l in @[ self.layer, _rim, _soft, _line ]) Untouchable(l);
+    }
+    return self;
+}
+
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { return nil; }
+
+// White over the grey of a module, black over a dark notification.
+- (void)colour {
+    float g = RG.glass, white, alpha;
+    if (_part == RGPartModule) { white = 1; alpha = .30f + .16f * g; }
+    else if (DarkUnder(self))   { white = 0; alpha = .36f + .28f * g; }
+    else                       { white = 1; alpha = .06f + .24f * g; }
+    self.backgroundColor = [UIColor colorWithWhite:white alpha:alpha];
+    [self setNeedsLayout];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)old {
+    [super traitCollectionDidChange:old];
+    if (old.userInterfaceStyle != self.traitCollection.userInterfaceStyle) [self colour];
+}
+
+- (void)round:(CGFloat)r {
+    if (fabs(r - _r) < .1) return;
+    _r = r;
+    self.layer.cornerRadius = r;   // follows iOS's animation when set inside one
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect b = self.bounds;
+    BOOL wait = Moving(self.layer);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _rim.hidden = wait || _r < 6 || b.size.height < 20;
+    _rim.frame = _soft.frame = _line.frame = b;
+    CGFloat r = MIN(_r, MIN(b.size.width, b.size.height) / 2);
+    _soft.cornerRadius = _line.cornerRadius = r;
+    if (b.size.height > 0) {
+        // Bright at the top and bottom, almost nothing along the sides.
+        float s = MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? (DarkUnder(self) ? .42f : .8f) : 1);
+        id (^w)(float) = ^id(float a) { return (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(a * s, 1)].CGColor; };
+        CGFloat q = r / b.size.height;
+        _rim.colors = @[ w(.98), w(.55), w(.28), w(.16), w(.16), w(.26), w(.5), w(.85) ];
+        _rim.locations = @[ @0, @(q * .14), @(q * .5), @(q), @(1 - q), @(1 - q * .5), @(1 - q * .14), @1 ];
+    }
+    [CATransaction commit];
+    if (wait && !_again) {
+        _again = YES;
+        __weak RGPane *me = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 45 / 100), dispatch_get_main_queue(), ^{ RGPane *p = me; if (p) { p->_again = NO; [p setNeedsLayout]; } });
+    }
+}
+@end
+
+static NSHashTable *sPanes;
+static char kPane, kPart, kClip;
+
+static RGPane *PaneOf(UIView *m) { return objc_getAssociatedObject(m, &kPane); }
+
+// ------------------------------------------------------- which material is it ---
+
+static Class sTile;   // CCUIContentModuleContentContainerView
+
+static UIView *TileOf(UIView *v) {
+    if (!sTile) return nil;
+    for (UIView *s = v.superview; s; s = s.superview) if ([s isKindOfClass:sTile]) return s;
+    return nil;
+}
+
+static BOOL Same(CGSize a, CGSize b) { return fabs(a.width - b.width) < 2 && fabs(a.height - b.height) < 2; }
+
+static BOOL Flag(id o, NSString *getter) { SEL s = NSSelectorFromString(getter); return [o respondsToSelector:s] && ((BOOL (*)(id, SEL))objc_msgSend)(o, s); }
+static long long Recipe(id m) { SEL s = NSSelectorFromString(@"recipe"); return [m respondsToSelector:s] ? ((long long (*)(id, SEL))objc_msgSend)(m, s) : -1; }
+
+static RGPart PartOf(UIView *m) {
+    NSNumber *known = objc_getAssociatedObject(m, &kPart);
+    if (known) return (RGPart)known.intValue;
+    RGPart p = RGPartNone;
+    long long recipe = Recipe(m);
+    if (!Flag(m, @"isCaptureOnly")) {
+        NSString *up = NSStringFromClass(m.superview.class);
+        if (recipe == 4 && TileOf(m)) p = RGPartModule;
+        else if ([up isEqualToString:@"NCToggleControl"]) p = RGPartNote;
+        else if ([up containsString:@"PLPlatterView"]) {
+            for (UIView *s = m.superview.superview; s && p == RGPartNone; s = s.superview)
+                if ([NSStringFromClass(s.class) containsString:@"NCNotificationShortLookView"]) p = RGPartNote;
+        }
+    }
+    objc_setAssociatedObject(m, &kPart, @(p), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return p;
+}
+
+static CGFloat RadiusOf(UIView *v) {
+    CGFloat r = v.layer.cornerRadius;
+    UIView *s = v.superview;   // often a parent of the same size does the rounding
+    for (int i = 0; r <= 0 && s && i < 3 && Same(s.bounds.size, v.bounds.size); i++, s = s.superview) r = s.layer.cornerRadius;
+    return r;
+}
+
+static void Dress(UIView *m) {
+    RGPane *pane = PaneOf(m);
+    RGPart p = m.window ? PartOf(m) : RGPartNone;
+    CGSize z = m.bounds.size;
+    BOOL on = p == RGPartModule ? CCOn() && z.width >= 30 && z.height >= 30 && Same(z, m.superview.bounds.size) :
+              p == RGPartNote   ? NotesOn() && z.width >= 20 && z.height >= 20 : NO;
+    if (!on) { if (pane && m.window) pane.hidden = YES; return; }
+    if (!pane) {
+        static BOOL counted[3];
+        if (!counted[p]) { counted[p] = YES; RGGuardHomePart(); }
+        pane = [[RGPane alloc] initWithFrame:m.bounds];
+        objc_setAssociatedObject(m, &kPane, pane, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [sPanes addObject:pane];
+        pane.part = p;
+        [UIView performWithoutAnimation:^{
+            [m insertSubview:pane atIndex:0];
+            pane.alpha = [m respondsToSelector:@selector(weighting)] ? ((MTMaterialView *)m).weighting : 1;
+            [pane colour];
+        }];
+    }
+    if (pane.part != p) { pane.part = p; [pane colour]; }
+    if (pane.hidden) pane.hidden = NO;
+    if (!CGRectEqualToRect(pane.frame, m.bounds)) pane.frame = m.bounds;
+    [pane round:MIN(RadiusOf(m), MIN(z.width, z.height) / 2)];
+}
+
+// --------------------------------------------------- round modules (GlassKit 27) ---
+
+static void Round(UIView *v, CGFloat r) {
+    SEL s = NSSelectorFromString(@"_setContinuousCornerRadius:");
+    if ([v respondsToSelector:s]) ((void (*)(id, SEL, CGFloat))objc_msgSend)(v, s, r);
+    if (fabs(v.layer.cornerRadius - r) > .5) v.layer.cornerRadius = r;
+    v.layer.cornerCurve = kCACornerCurveContinuous;
+}
+
+static BOOL Differs(UIView *v, CGFloat r) {
+    if (fabs(v.layer.cornerRadius - r) > .5) return YES;
+    SEL s = NSSelectorFromString(@"_continuousCornerRadius");
+    if (![v respondsToSelector:s]) return NO;
+    CGFloat c = ((CGFloat (*)(id, SEL))objc_msgSend)(v, s);
+    return c > 0 && fabs(c - r) > .5;
+}
+
+static BOOL IsSlider(UIView *v) { NSString *n = NSStringFromClass(v.class); return [n hasSuffix:@"SliderView"] && ![n hasPrefix:@"_"]; }
+static BOOL HasSlider(UIView *v, int depth) {
+    for (UIView *s in v.subviews) if (IsSlider(s) || (depth > 0 && HasSlider(s, depth - 1))) return YES;
+    return NO;
+}
+
+// All layers of the module's full size; in big ones only those that are rounded already.
+static void RoundInside(UIView *v, CGSize full, CGFloat r, int depth) {
+    BOOL small = MIN(full.width, full.height) <= 80;
+    for (UIView *s in v.subviews) {
+        if ([s isKindOfClass:RGPane.class]) continue;
+        if (Same(s.bounds.size, full) && (small || s.layer.cornerRadius > 0) && Differs(s, r)) Round(s, r);
+        if (depth > 0) RoundInside(s, full, r, depth - 1);
+    }
+}
+
+// The view that cuts a slider's fill off at its level must stay square.
+static void SquareFill(UIView *root, CGFloat height, int depth) {
+    static Class mt; if (!mt) mt = NSClassFromString(@"MTMaterialView");
+    for (UIView *v in root.subviews) {
+        if (v.clipsToBounds && v.layer.cornerRadius > 0 && v.bounds.size.height < height - 1)
+            for (UIView *c in v.subviews)
+                if ([c isKindOfClass:mt] && c.frame.origin.y < -.5 && c.bounds.size.height > v.bounds.size.height + 1) { v.layer.cornerRadius = 0; break; }
+        if (depth > 0) SquareFill(v, height, depth - 1);
+    }
+}
+
+static void RoundSliders(UIView *v, int depth) {
+    for (UIView *s in v.subviews) {
+        if (!IsSlider(s)) { if (depth > 0) RoundSliders(s, depth - 1); continue; }
+        CGFloat r = MIN(s.bounds.size.width, s.bounds.size.height) / 2;
+        if (r <= 0) continue;
+        if (Differs(s, r)) Round(s, r);
+        RoundInside(s, s.bounds.size, r, 8);
+        for (UIView *a = s.superview; a && a != v.superview && Same(a.bounds.size, s.bounds.size); a = a.superview) {
+            if (a.layer.cornerRadius > 0 && Differs(a, r)) Round(a, r);
+            RoundInside(a, a.bounds.size, r, 3);
+            if (a == v) break;
+        }
+        SquareFill(s, s.bounds.size.height, 8);
+    }
+}
+
+// Buttons: circles. Sliders, also opened ones: capsules. The two big tiles: 47 of 159, as on iOS 27.
+// Other opened modules (menus, music) keep iOS's own corners: their rows run to the edges.
+static CGFloat TileRadius(UIView *tile) {
+    CGFloat w = tile.bounds.size.width, h = tile.bounds.size.height, mn = MIN(w, h), mx = MAX(w, h);
+    if (mn <= 0) return -1;
+    if (mx / mn >= 1.8 && HasSlider(tile, 5)) return mn / 2;
+    if (mx > 170) return -1;
+    return mn <= 80 ? mn / 2 : mn * .3;
+}
+
+static CGFloat SliderRadius(UIView *v) {   // for a slider or a layer in one, else -1
+    if (!CCOn()) return -1;
+    int i = 0;
+    for (UIView *s = v; s && i < 8 && ![s isKindOfClass:sTile]; s = s.superview, i++)
+        if (IsSlider(s)) return TileOf(s) && s.bounds.size.width > 0 ? MIN(s.bounds.size.width, s.bounds.size.height) / 2 : -1;
+    return -1;
+}
+
+static void RoundTile(UIView *tile) {
+    static BOOL busy;
+    if (busy || !CCOn() || !tile.window) return;
+    busy = YES;
+    @try {
+        CGSize full = tile.bounds.size;
+        if (Moving(tile.layer)) {   // look again when it has settled
+            __weak UIView *weak = tile;
+            static char kLater;
+            if (!objc_getAssociatedObject(tile, &kLater)) {
+                objc_setAssociatedObject(tile, &kLater, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+                    UIView *t = weak; if (!t) return;
+                    objc_setAssociatedObject(t, &kLater, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    RoundTile(t);
+                });
+            }
+        }
+        CGFloat r = TileRadius(tile);
+        if (r > 0) {
+            if (Differs(tile, r)) Round(tile, r);
+            // Small tiles cut their contents too: some buttons keep putting their own corners back.
+            BOOL small = MAX(full.width, full.height) <= 170;
+            if (small && !tile.layer.masksToBounds) { tile.layer.masksToBounds = YES; objc_setAssociatedObject(tile, &kClip, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+            else if (!small && objc_getAssociatedObject(tile, &kClip)) { tile.layer.masksToBounds = NO; objc_setAssociatedObject(tile, &kClip, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+            RoundInside(tile, full, r, 10);
+        } else if (objc_getAssociatedObject(tile, &kClip)) { tile.layer.masksToBounds = NO; objc_setAssociatedObject(tile, &kClip, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        RoundSliders(tile, 6);
+        SquareFill(tile, full.height, 10);
+    } @catch (NSException *e) {}
+    busy = NO;
+}
+
+// ----------------------------------------------------------- Wi-Fi & co. ---
+
+static void Recolour(UIView *button) {
+    if (!CCOn()) return;
+    SEL s = NSSelectorFromString(@"selectedStateBackgroundView");
+    UIView *v = [button respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(button, s) : nil;
+    CGFloat r, g, b, a;
+    if (![v isKindOfClass:UIView.class] || ![[v.backgroundColor resolvedColorWithTraitCollection:v.traitCollection] getRed:&r green:&g blue:&b alpha:&a] || a < .9) return;
+    if (b > .95 && r < .3 && g > .4 && g < .7) v.backgroundColor = [UIColor colorWithRed:83 / 255. green:131 / 255. blue:239 / 255. alpha:1];
+    else if (r > .95 && b < .4 && g > .5 && g < .8) v.backgroundColor = [UIColor colorWithRed:221 / 255. green:112 / 255. blue:45 / 255. alpha:1];
+}
+
+// ----------------------------------------------------------------- hooks ---
+
+%group Materials
+%hook MTMaterialView
+- (void)layoutSubviews { %orig; TRY(Dress(self)); }
+- (void)didMoveToWindow {
+    %orig;
+    objc_setAssociatedObject(self, &kPart, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // it may have a new place
+    [self setNeedsLayout];
+}
+// iOS fades materials with this: the pane goes along, in the same animation.
+- (void)setWeighting:(double)w { %orig; RGPane *p = PaneOf(self); if (p) p.alpha = w; }
+- (void)_setContinuousCornerRadius:(double)r {
+    CGFloat c = SliderRadius(self);
+    if (c > 0) r = c;
+    %orig(r);
+    RGPane *p = PaneOf(self);
+    if (p && r > 0) [p round:MIN(r, MIN(self.bounds.size.width, self.bounds.size.height) / 2)];
+}
+%end
+%end
+
+%group Tile
+%hook CCUIContentModuleContentContainerView
+- (void)layoutSubviews { %orig; RoundTile(self); }
+%end
+%end
+
+%group TileCorner
+%hook CCUIContentModuleContentContainerView
+// Set when a module opens or closes, inside the animation: it then goes straight to the right shape.
+- (void)_setContinuousCornerRadius:(double)r { CGFloat c = CCOn() ? TileRadius(self) : -1; %orig(c > 0 ? c : r); }
+%end
+%end
+
+%group SliderLayout
+%hook _CCUIBaseSliderContentView
+- (void)layoutSubviews { %orig; UIView *t = TileOf(self); if (t) RoundTile(t); }
+%end
+%end
+
+%group SliderCorner
+%hook _CCUIBaseSliderContentView
+- (void)_setContinuousCornerRadius:(double)r { CGFloat c = SliderRadius(self); %orig(c > 0 ? c : r); }
+%end
+%end
+
+%group Button
+%hook CCUIButtonModuleView
+- (void)layoutSubviews { %orig; UIView *t = TileOf(self); if (t) RoundTile(t); }
+- (void)setSelected:(BOOL)on { %orig; UIView *t = TileOf(self); if (t) RoundTile(t); }
+%end
+%end
+
+%group Connect
+%hook CCUIRoundButton
+- (void)layoutSubviews { %orig; TRY(Recolour(self)); }
+%end
+%end
+
+void RGStartHomeGlass(void) {
+    if (!RG.controlCenter && !RG.notifications) return;   // a respring brings them in
+    sPanes = [NSHashTable weakObjectsHashTable];
+    if (RG.controlCenter && !NSClassFromString(@"CCUIContentModuleContentContainerView"))
+        dlopen("/System/Library/PrivateFrameworks/ControlCenterUI.framework/ControlCenterUI", RTLD_LAZY);
+    sTile = NSClassFromString(@"CCUIContentModuleContentContainerView");
+    NSString *m = @"MTMaterialView", *slider = @"_CCUIBaseSliderContentView", *corner = @"_setContinuousCornerRadius:";
+    if (!Owns(m, @"layoutSubviews", 0) || !Owns(m, @"didMoveToWindow", 0) || !Owns(m, @"setWeighting:", 1) || !Owns(m, corner, 1)) return;
+    %init(Materials);
+    if (!RG.controlCenter || !sTile) return;
+    if (Owns(@"CCUIContentModuleContentContainerView", @"layoutSubviews", 0)) %init(Tile);
+    if (class_getInstanceMethod(sTile, NSSelectorFromString(corner))) %init(TileCorner);
+    if (Owns(slider, @"layoutSubviews", 0)) %init(SliderLayout);
+    if (class_getInstanceMethod(NSClassFromString(slider), NSSelectorFromString(corner))) %init(SliderCorner);
+    if (Owns(@"CCUIButtonModuleView", @"layoutSubviews", 0) && Owns(@"CCUIButtonModuleView", @"setSelected:", 1)) %init(Button);
+    if (Owns(@"CCUIRoundButton", @"layoutSubviews", 0)) %init(Connect);
+}
+
+void RGRefreshHomeGlass(void) {
+    for (RGPane *p in sPanes.allObjects) TRY({ [p colour]; if (p.superview) Dress(p.superview); });
+}
+
+NSString *RGHomeGlassNote(void) {
+    int cc = 0, notes = 0;
+    for (RGPane *p in sPanes.allObjects) if (p.window) { if (p.part == RGPartModule) cc++; else notes++; }
+    return [NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d", RG.controlCenter, cc, RG.notifications, notes];
+}
