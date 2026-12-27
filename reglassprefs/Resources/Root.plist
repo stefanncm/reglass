@@ -210,6 +210,20 @@
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.stefanncm.reglass.prefs</string>
+			<key>key</key>
+			<string>hideWebBar</string>
+			<key>label</key>
+			<string>Hide Bar Above Web Keyboard</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.stefanncm.reglass.changed</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
 			<true/>
 			<key>defaults</key>
 			<string>com.stefanncm.reglass.prefs</string>

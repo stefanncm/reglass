@@ -448,6 +448,49 @@ void RGStartKeyboard(void) {
     CFRelease(o);
 }
 
+// ----------------------------------------------------- the bar on web pages ---
+
+// The bar with the two arrows and Done above the keyboard, for text fields on web pages. A page's
+// view hands it to iOS; with the switch on it hands over none, and iOS makes no room for it. A bar
+// an app made itself stays, and so does this one while it offers AutoFill.
+static __weak UIView *sPage;
+static const char kFills;
+static void Fills(id bar, BOOL y) {
+    objc_setAssociatedObject(bar, &kFills, y ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (y && sPage.isFirstResponder) [sPage reloadInputViews];
+}
+%group WebBar
+%hook WKContentView
+- (UIView *)inputAccessoryView {
+    UIView *bar = %orig;
+    if (!bar || !RG.enabled || !RG.hideWebBar || !([NSStringFromClass(bar.class) isEqualToString:@"UIWebFormAccessory"] || [NSStringFromClass(bar.class) isEqualToString:@"WKFormAccessoryView"])) return bar;
+    sPage = (UIView *)self;
+    return objc_getAssociatedObject(bar, &kFills) ? bar : nil;
+}
+%end
+%end
+%group WebFill
+%hook UIWebFormAccessory
+- (void)showAutoFillButton { %orig; if (RG.hideWebBar) Fills(self, YES); }
+- (void)showAutoFillButtonWithTitle:(id)t { %orig; if (RG.hideWebBar) Fills(self, YES); }
+- (void)hideAutoFillButton { %orig; Fills(self, NO); }
+%end
+%end
+
+static void HookWebBar(void) {   // the part of iOS for web pages may be loaded late
+    static BOOL done;
+    if (done || !Owns(@"WKContentView", @"inputAccessoryView", 0)) return;
+    done = YES;
+    %init(WebBar);
+    if (Owns(@"UIWebFormAccessory", @"showAutoFillButton", 0) && Owns(@"UIWebFormAccessory", @"showAutoFillButtonWithTitle:", 1) && Owns(@"UIWebFormAccessory", @"hideAutoFillButton", 0)) %init(WebFill);
+}
+
+void RGStartWebBar(void) {
+    HookWebBar();
+    for (NSNotificationName n in @[ UIApplicationDidBecomeActiveNotification, UIWindowDidBecomeVisibleNotification, UIKeyboardWillShowNotification ])
+        [NSNotificationCenter.defaultCenter addObserverForName:n object:nil queue:nil usingBlock:^(NSNotification *x) { HookWebBar(); }];
+}
+
 // ------------------------------------------------------------- diagnostics ---
 
 // What the app shows in the place it keeps free above the keyboard: sizes and class names.

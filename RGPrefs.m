@@ -40,6 +40,7 @@ static uint64_t PackGlobal(NSDictionary *p) {
     if (B(p, @"share", YES))       s |= 1ULL << 43;
     if (B(p, @"sheets", YES))      s |= 1ULL << 44;
     if (B(p, @"textMenu", YES))    s |= 1ULL << 45;
+    if (B(p, @"hideWebBar", NO))   s |= 1ULL << 47;
     if (B(p, @"keyboard", YES))    s |= 1ULL << 46;
     if (B(p, @"whiteText", NO))    s |= 1ULL << 42;
     id r = p[@"retry"];
@@ -121,6 +122,7 @@ void RGLoadSettings(void) {
     RG.share       = g >> 43 & 1;
     RG.sheets      = g >> 44 & 1;
     RG.textMenu    = g >> 45 & 1;
+    RG.hideWebBar  = g >> 47 & 1;
     RG.keyboard    = g >> 46 & 1;
     RG.whiteText   = g >> 42 & 1;
     RG.glass       = (g >> 8 & 0x7F) / 100.f;

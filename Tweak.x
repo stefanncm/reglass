@@ -2710,6 +2710,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.menus) RGStartMenus();
         if (RG.textMenu) RGStartTextMenu();
         if (RG.keyboard) RGStartKeyboard();
+        if (RG.hideWebBar) RGStartWebBar();
         if (RG.alerts) RGStartAlerts();
         if (RG.share || RG.sheets) RGStartShare();
         if (RG.whiteText) RGStartText();
