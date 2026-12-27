@@ -540,7 +540,7 @@ static void Corners(void) {
 static BOOL RealKeyboard(id set) {
     UIView *in = [set valueForKey:@"inputView"];
     NSString *k = NSStringFromClass(in.class);
-    return in && ![k containsString:@"Placeholder"] && ([k hasPrefix:@"UIKeyboard"] || [k isEqualToString:@"_UIKBCompatInputView"]) && [set valueForKey:@"inputAssistantView"] != nil;
+    return in && ![k containsString:@"Placeholder"] && ([k hasPrefix:@"UIKeyboard"] || [k isEqualToString:@"_UIKBCompatInputView"]);   // number pads have no suggestions at all, but the same place for them
 }
 %group Strip
 %hook UIInputViewSetPlacement
