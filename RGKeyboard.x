@@ -68,6 +68,7 @@ void RGKeyboardRelay(int retry) {   // in SpringBoard; the counter lives as long
 static void Working(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        if (RGInHome) { RGGuardHomePart(); return; }   // the counter here would be gone together with SpringBoard
         Counter(YES, Counter(NO, 0) + 1);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ Counter(YES, 0); });
     });
@@ -532,7 +533,7 @@ static void Corners(void) {
     if (!On() || !sWindows.count) return;
     NSMutableArray<UIView *> *all = [NSMutableArray new], *bars = [NSMutableArray new];
     UIView *spot = nil;
-    CGFloat room = 0, real = 0;   // what the app keeps free for the keyboard; the keys and the suggestions
+    CGFloat room = 0, real = 0, keys = 0;   // what the app keeps free for the keyboard; the keys and the suggestions
     for (UIWindow *w in sWindows.allObjects) {
         if (w.hidden) continue;
         for (UIView *box in w.subviews) for (UIView *host in box.subviews) {
@@ -540,7 +541,7 @@ static void Corners(void) {
             Backs(host, all, 3);
             for (UIView *v in host.subviews) {   // the bar of the app
                 if (Is2(v, @"_UIRemoteKeyboardPlaceholderView") && v.bounds.size.height > 150) room = v.bounds.size.height;
-                if (Is2(v, @"_UIKBCompatInputView")) real += v.bounds.size.height;
+                if (Is2(v, @"_UIKBCompatInputView")) { real += v.bounds.size.height; keys = v.bounds.size.height; }
                 if (Is2(v, @"TUISystemInputAssistantView") && Seen(v)) Words(v, 8);
                 CGSize z = v.bounds.size;
                 if (!Seen(v) || z.height < 30 || z.height > 120 || z.width < host.bounds.size.width - 1 || [NSStringFromClass(v.class) containsString:@"Keyboard"] || [NSStringFromClass(v.class) hasPrefix:@"TUI"] || [all containsObject:v]) continue;
@@ -575,7 +576,7 @@ static void Corners(void) {
     for (UIView *v in all) {
         CGRect r = [v convertRect:v.bounds toView:nil];
         // Straight under the keys' own corners a small curve, so it stays clear of the first key.
-        CGFloat want = r.origin.y > top + 1 || r.size.width < r.size.height * .8 ? 0 : r.size.height > 120 && grown < 1 ? 18 : 27;
+        CGFloat want = r.origin.y > top + 1 || r.size.width < r.size.height * .8 ? 0 : r.size.height > 120 && grown < 1 && !(RGInHome && keys > 150 && r.size.height - keys > 12) ? 18 : 27;   // the Home Screen draws its own keyboard, with the room above the keys already in it
         Round(v, want);
         if (RG.diagnostics) sTop = [sTop stringByAppendingFormat:@"%@ y%.0f h%.0f -> %.0f; ", v.class, r.origin.y, r.size.height, want];
     }
@@ -688,7 +689,7 @@ static NSArray<UIWindow *> *AllWindows(void) {
 }
 
 static void Look(void) {
-    for (UIWindow *w in AllWindows()) { NSString *k = NSStringFromClass(w.class); if ([k containsString:@"RemoteKeyboard"] || [k containsString:@"TextEffects"]) [sWindows addObject:w]; }
+    for (UIWindow *w in AllWindows()) { NSString *k = NSStringFromClass(w.class); if ([k containsString:@"RemoteKeyboard"] || (!RGInHome && [k containsString:@"TextEffects"])) [sWindows addObject:w]; }
 }
 
 BOOL RGIsKeyboardHelper(void) {   // not on iPads, like the rest

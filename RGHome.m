@@ -38,6 +38,7 @@ static NSString *Text(void) {
         NSString *d = RGDescribeView(w);
         [s appendString:d.length > 90000 ? [d substringToIndex:90000] : d];
     }
+    if (RG.keyboard && RGKeyboardNote()) [s appendFormat:@"\n-- keyboard\n%@", RGKeyboardNote()];
     return s;
 }
 
@@ -64,4 +65,5 @@ void RGStartHome(void) {
     notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); if (sAllowed) RGRefreshHomeGlass(); });
     if (sAllowed) RGStartHomeGlass();
     if (sAllowed && RG.iconMenu) RGStartMenus();
+    if (sAllowed && RG.keyboard) RGStartKeyboard();   // App Library search: SpringBoard draws that keyboard itself
 }

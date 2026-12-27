@@ -47,7 +47,7 @@ static BOOL Owns(NSString *cls, NSString *sel, unsigned args) {
 
 // --------------------------------------------------------------- the pane ---
 
-typedef NS_ENUM(int, RGPart) { RGPartNone, RGPartModule, RGPartNote, RGPartBack, RGPartDock, RGPartPill, RGPartIcon, RGPartFolder, RGPartCount };
+typedef NS_ENUM(int, RGPart) { RGPartNone, RGPartModule, RGPartNote, RGPartBack, RGPartDock, RGPartPill, RGPartIcon, RGPartFolder, RGPartSearch, RGPartPod, RGPartWidget, RGPartCount };
 
 // Its shape is being animated.
 static BOOL Moving(CALayer *l) {
@@ -116,6 +116,7 @@ static BOOL DarkUnder(UIView *pane) {
     float g = RG.glass, white, alpha;
     if (_part == RGPartModule) { white = 1; alpha = .46f + .12f * g; }
     else if (_part == RGPartBack) { white = 0; alpha = .45f; }
+    else if (_part == RGPartWidget) { white = 1; alpha = 0; }   // a widget keeps its own look: only the edge
     else if (_part >= RGPartDock) {   // measured on the SE and the 15 Pro: Dock .5, folder .35. A closed folder is like the
         // Dock; next to black, as on the SE among dark icons, was too dark among coloured ones (0.2.53)
         BOOL dark = DarkUnder(self);
@@ -163,7 +164,7 @@ static BOOL DarkUnder(UIView *pane) {
 
 // How much of iOS's own material stays, and the blur under a thinned one. On iOS 27 the Dock is hardly
 // blurred at all; an open folder keeps its material and only gets darker.
-static double ThinOf(RGPart p) { return p == RGPartNote ? Thin() : p == RGPartDock || p == RGPartPill || p == RGPartIcon ? .30 + .70 * RG.glass : 1; }
+static double ThinOf(RGPart p) { return p == RGPartNote ? Thin() : p == RGPartDock || p == RGPartPill || p == RGPartIcon || p == RGPartSearch ? .30 + .70 * RG.glass : 1; }
 // None under a closed folder: iOS fades its background on its own while the folder opens.
 static float BlurOf(RGPart p) { return p == RGPartNote ? 6 : p == RGPartIcon ? 0 : 3; }
 
@@ -202,6 +203,7 @@ static RGPart PartOf(UIView *m) {
         else if ([up isEqualToString:@"NCToggleControl"]) p = RGPartNote;
         else if ([up isEqualToString:@"SBDockView"]) p = RGPartDock;
         else if (recipe == 19 && ([up isEqualToString:@"_UIPageControlContentView"] || [up isEqualToString:@"SBHSearchPillView"])) p = RGPartPill;
+        else if ([up isEqualToString:@"SBHSearchTextField"]) p = RGPartSearch;
         else if ([up isEqualToString:@"SBFolderIconImageView"]) p = RGPartIcon;
         else if ([up isEqualToString:@"SBFolderBackgroundView"]) p = RGPartFolder;
         else if ([up containsString:@"PLPlatterView"]) {
@@ -268,6 +270,11 @@ static void Blur(UIView *m, RGPart p, CGFloat radius) {   // RGPartNone: away wi
     if (fabs(b.alpha - a) > .01) b.alpha = a;
 }
 
+static void Round(UIView *v, CGFloat r);
+static BOOL Differs(UIView *v, CGFloat r);
+static BOOL InSearch(UIView *m) { return RG.enabled && RG.library && [NSStringFromClass(m.superview.class) isEqualToString:@"SBHSearchTextField"]; }
+static void Capsule(UIView *m) { CGFloat r = m.bounds.size.height / 2; if (Differs(m, r)) Round(m, r); }
+
 static void Dress(UIView *m) {
     RGPane *pane = PaneOf(m);
     RGPart p = m.window ? PartOf(m) : RGPartNone;
@@ -276,7 +283,8 @@ static void Dress(UIView *m) {
               p == RGPartNote   ? NotesOn() && z.width >= 20 && z.height >= 20 :
               p == RGPartBack   ? CCOn() :
               p == RGPartDock || p == RGPartPill   ? RG.enabled && RG.dock && z.width >= 20 && z.height >= 20 :
-              p == RGPartIcon || p == RGPartFolder ? RG.enabled && RG.folders && z.width >= 20 && z.height >= 20 : NO;
+              p == RGPartIcon || p == RGPartFolder ? RG.enabled && RG.folders && z.width >= 20 && z.height >= 20 :
+              p == RGPartSearch ? RG.enabled && RG.library && z.width >= 60 && z.height >= 20 : NO;
     if (m.window) Weigh(m, on ? ThinOf(p) : 1);
     if (!on) { if (pane && m.window) { pane.hidden = YES; Still(m, NO); Blur(m, RGPartNone, 0); } return; }
     if (!pane) {
@@ -297,6 +305,7 @@ static void Dress(UIView *m) {
     if (pane.hidden) pane.hidden = NO;
     Still(m, YES);
     if (!CGRectEqualToRect(pane.frame, m.bounds)) pane.frame = m.bounds;
+    if (p == RGPartSearch) Capsule(m);
     CGFloat r = MIN(RadiusOf(m), MIN(z.width, z.height) / 2);
     [pane round:r];
     Blur(m, p, r);
@@ -526,6 +535,7 @@ static void Recolour(UIView *button) {
 - (void)_setContinuousCornerRadius:(double)r {
     CGFloat c = SliderRadius(self);
     if (c > 0) r = c;
+    else if (InSearch(self) && self.bounds.size.height > 20) r = self.bounds.size.height / 2;
     %orig(r);
     RGPane *p = PaneOf(self);
     if (p && r > 0) [p round:MIN(r, MIN(self.bounds.size.width, self.bounds.size.height) / 2)];
@@ -731,6 +741,93 @@ static void HookFolders(void) {
     KeepName();
 }
 
+// ------------------------------------------------ App Library and widgets ---
+
+// Runs `after` when a method without arguments has run, in this class alone, whether it has the method
+// itself or only gets it from the class above.
+static BOOL After(NSString *name, NSString *method, void (^after)(id)) {
+    Class c = NSClassFromString(name); SEL s = NSSelectorFromString(method);
+    Method m = c ? class_getInstanceMethod(c, s) : NULL;
+    if (!m || method_getNumberOfArguments(m) != 2) return NO;
+    BOOL own = m != class_getInstanceMethod(class_getSuperclass(c), s);
+    void (*before)(id, SEL) = (void *)(own ? method_getImplementation(m) : class_getMethodImplementation(class_getSuperclass(c), s));
+    IMP now = imp_implementationWithBlock(^(id me) { before(me, s); @try { after(me); } @catch (NSException *e) {} });
+    if (own) { method_setImplementation(m, now); return YES; }
+    return class_addMethod(c, s, now, method_getTypeEncoding(m));
+}
+
+static RGPane *PaneOn(UIView *owner, RGPart p) {   // one that isn't part of a material
+    RGPane *pane = PaneOf(owner);
+    if (pane) return pane;
+    static BOOL counted[RGPartCount];
+    if (!counted[p]) { counted[p] = YES; RGGuardHomePart(); }
+    pane = [[RGPane alloc] initWithFrame:owner.bounds];
+    objc_setAssociatedObject(owner, &kPane, pane, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [sPanes addObject:pane];
+    pane.part = p;
+    return pane;
+}
+
+// A box of the App Library. iOS fills it with a grey that is mixed with the page behind; the page is
+// blurred already, so the Dock's black over it is all the glass needs. It stands right above iOS's fill.
+static void Pod(UIView *fill) {
+    if (!fill.window || !fill.superview || fill.bounds.size.width < 60) return;
+    BOOL on = RG.enabled && RG.library;
+    RGPane *pane = on ? PaneOn(fill, RGPartPod) : PaneOf(fill);
+    if (!pane) return;
+    pane.hidden = !on;
+    if (fill.alpha != !on) fill.alpha = !on;
+    if (!on) return;
+    [UIView performWithoutAnimation:^{
+        if (pane.superview != fill.superview) { [fill.superview insertSubview:pane aboveSubview:fill]; [pane colour]; }
+        if (!CGRectEqualToRect(pane.frame, fill.frame)) pane.frame = fill.frame;
+        [pane round:RadiusOf(fill)];
+    }];
+}
+
+// A widget: its own process draws it and gets the taps, so nothing but a light edge on top that no finger
+// can meet (GlassKit 27 stopped widgets from working by doing more).
+static void Widget(UIViewController *c) {
+    UIView *v = c.viewIfLoaded;
+    if (!v.window || v.bounds.size.width < 60) return;
+    BOOL on = RG.enabled && RG.widgets;
+    RGPane *pane = on ? PaneOn(v, RGPartWidget) : PaneOf(v);
+    if (!pane) return;
+    pane.hidden = !on;
+    if (!on) return;
+    if (pane.superview != v) { [UIView performWithoutAnimation:^{ pane.frame = v.bounds; [v addSubview:pane]; [pane colour]; }]; }
+    else if (v.subviews.lastObject != pane) [v bringSubviewToFront:pane];
+    if (!CGRectEqualToRect(pane.frame, v.bounds)) pane.frame = v.bounds;
+    CGFloat r = RadiusOf(v);
+    for (UIView *k = v.subviews.firstObject; r <= 0 && k && Same(k.bounds.size, v.bounds.size); k = k.subviews.firstObject) r = k.layer.cornerRadius;
+    [pane round:r];
+}
+
+// The search field of the App Library: white words and a white glass, not grey ones mixed with the page.
+static void WhiteSearch(UITextField *f) {
+    if (!RG.enabled || !RG.library || !f.window || !RGIsDark(f)) return;
+    for (UIView *v in f.subviews) {
+        BOOL label = [v isKindOfClass:UILabel.class], image = [v isKindOfClass:UIImageView.class];
+        if (!label && !image) continue;
+        if (v.layer.compositingFilter) v.layer.compositingFilter = nil;
+        if (v.layer.filters.count) v.layer.filters = nil;
+        if (label && ![((UILabel *)v).textColor isEqual:UIColor.whiteColor]) ((UILabel *)v).textColor = UIColor.whiteColor;
+        if (image && ![v.tintColor isEqual:UIColor.whiteColor]) v.tintColor = UIColor.whiteColor;
+    }
+}
+
+static NSString *sLibrary = @"";
+static void HookLibrary(void) {
+    NSString *pod = @"SBHLibraryCategoryPodBackgroundView", *stack = @"SBHWidgetStackViewController", *s = @"";
+    if (RG.library) {
+        if (After(pod, @"layoutSubviews", ^(UIView *v) { Pod(v); })) s = [s stringByAppendingString:@"p"];
+        if (After(pod, @"didMoveToWindow", ^(UIView *v) { Pod(v); })) s = [s stringByAppendingString:@"w"];
+        if (After(@"SBHSearchTextField", @"layoutSubviews", ^(UITextField *f) { WhiteSearch(f); })) s = [s stringByAppendingString:@"s"];
+    }
+    if (RG.widgets && After(stack, @"viewDidLayoutSubviews", ^(UIViewController *c) { Widget(c); })) s = [s stringByAppendingString:@"v"];
+    sLibrary = s;
+}
+
 %group MusicText
 %hook MRUNowPlayingLabelView
 - (void)updateVisualStyling { %orig; TRY(Placeholder((UIView *)self)); }
@@ -744,7 +841,7 @@ static void HookMusicText(void) {
 }
 
 void RGStartHomeGlass(void) {
-    if (!RG.controlCenter && !RG.notifications && !RG.dock && !RG.folders) return;   // a respring brings them in
+    if (!RG.controlCenter && !RG.notifications && !RG.dock && !RG.folders && !RG.library && !RG.widgets) return;   // a respring brings them in
     sPanes = [NSHashTable weakObjectsHashTable];
     if (RG.controlCenter && !NSClassFromString(@"CCUIContentModuleContentContainerView"))
         dlopen("/System/Library/PrivateFrameworks/ControlCenterUI.framework/ControlCenterUI", RTLD_LAZY);
@@ -755,6 +852,7 @@ void RGStartHomeGlass(void) {
     if (Owns(m, @"_reduceMotionStatusDidChange", 0)) %init(MotionSwitch);
     if (RG.dock && Owns(@"SBDockView", @"setBackgroundAlpha:", 1)) %init(DockAlpha);
     if (RG.folders) HookFolders();
+    if (RG.library || RG.widgets) HookLibrary();
     if (!RG.controlCenter || !sTile) return;
     if (Owns(@"CCUIContentModuleContentContainerView", @"layoutSubviews", 0)) %init(Tile);
     if (class_getInstanceMethod(sTile, NSSelectorFromString(corner))) %init(TileCorner);
@@ -773,12 +871,17 @@ void RGStartHomeGlass(void) {
 }
 
 void RGRefreshHomeGlass(void) {
-    for (RGPane *p in sPanes.allObjects) TRY({ [p colour]; if (p.superview) Dress(p.superview); });
+    for (RGPane *p in sPanes.allObjects) TRY({
+        [p colour];
+        if (p.part == RGPartWidget) p.hidden = !(RG.enabled && RG.widgets);
+        else if (p.part == RGPartPod) { for (UIView *v in p.superview.subviews) if (PaneOf(v) == p) { Pod(v); break; } }
+        else if (p.superview) Dress(p.superview);
+    });
 }
 
 NSString *RGHomeGlassNote(void) {
     int n[RGPartCount] = {0};
     for (RGPane *p in sPanes.allObjects) if (p.window) n[p.part]++;
-    return [NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote],
-        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu];
+    return [NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d, library %d panes %d+%d widgets %d panes %d hooks %@", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote],
+        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu, RG.library, n[RGPartSearch], n[RGPartPod], RG.widgets, n[RGPartWidget], sLibrary];
 }
