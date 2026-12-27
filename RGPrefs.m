@@ -63,6 +63,7 @@ static uint64_t PackApp(NSDictionary *p, NSString *bundleID) {
     if (B(p, [@"shrink." stringByAppendingString:bundleID], NO)) s |= 2;
     if (B(p, @"lockClock", YES)) s |= 8;
     s |= (uint64_t)Pct(p, @"clockGlass", 70) << 8;   // to bit 14
+    s |= (uint64_t)Pct(p, @"clockTall", 0) << 15;   // to bit 21
     if (B(p, @"clearWidgets", YES)) s |= 4;   // for the Home Screen; the state for all apps is full
     return s;
 }
@@ -155,4 +156,5 @@ void RGLoadSettings(void) {
     RG.clearWidgets = a >> 2 & 1;
     RG.lockClock    = a >> 3 & 1;
     RG.clockGlass   = (a >> 8 & 0x7F) / 100.f;
+    RG.clockTall    = (a >> 15 & 0x7F) / 100.f;
 }
