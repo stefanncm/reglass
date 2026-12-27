@@ -17,8 +17,11 @@
 - (BOOL)_popupMenuStyleForKey:(id)k;
 - (id)controlKeyTraits;
 - (id)defaultKeyBackgroundColorName;
-- (double)symbolImageControlKeyFontSize;
-- (CGPoint)symbolImageControlKeyOffset;
+- (id)controlKeyForegroundColorName;
+- (NSString *)displayString;
+- (BOOL)colorDetectMode;
+- (CGContextRef)context;
+- (double)textOpacity;
 - (id)geometry;
 - (id)symbolStyle;
 - (NSArray *)renderEffects;
@@ -29,14 +32,8 @@
 - (void)setLayeredBackgroundRoundRectRadius:(double)r;
 - (double)layeredForegroundRoundRectRadius;
 - (void)setLayeredForegroundRoundRectRadius:(double)r;
-- (void)setUsesSymbolImage:(BOOL)y;
-- (void)setFontSizeForSymbolImage:(double)s;
-- (void)setTextOffset:(CGPoint)p;
-- (void)setDisplayString:(NSString *)s;
-- (void)setDisplayStringImage:(NSString *)s;
 - (void)setHashString:(NSString *)s;
 - (NSString *)hashString;
-- (UIView *)inputBackdropFullView;
 @end
 
 static int Int(id o, NSString *sel) {   // -1: it has no such answer
@@ -107,7 +104,6 @@ static BOOL PlainReturn(void) {
     id i = [c respondsToSelector:NSSelectorFromString(@"activeInstance")] ? [c valueForKey:@"activeInstance"] : nil;
     return Int(i, @"returnKeyType") == 0;
 }
-static BOOL Arrow(id key) { return Named(key, @"return-key") && PlainReturn(); }
 
 static NSString *Mark(void) { return [NSString stringWithFormat:@"-RG%s%@", RG_VERSION, PlainReturn() ? @"a" : @""]; }
 static id Marked(id s) {
@@ -137,12 +133,8 @@ static void Change(id factory, id key, id t) {
     r = [g layeredBackgroundRoundRectRadius]; if (r > 0 && r < 8.5) [g setLayeredBackgroundRoundRectRadius:8.5];
     r = [g layeredForegroundRoundRectRadius]; if (r > 0 && r < 8.5) [g setLayeredForegroundRoundRectRadius:8.5];
     [t removeAllRenderEffects];
-    if (Arrow(key)) {
-        id s = [t symbolStyle];
-        [s setUsesSymbolImage:YES];
-        if ([factory respondsToSelector:@selector(symbolImageControlKeyFontSize)]) [s setFontSizeForSymbolImage:[factory symbolImageControlKeyFontSize]];
-        if ([factory respondsToSelector:@selector(symbolImageControlKeyOffset)]) [s setTextOffset:[factory symbolImageControlKeyOffset]];
-    }
+    // Shift that is on: iOS makes its arrow black, for the white key it draws then.
+    if (Named(key, @"shift-key") && [factory respondsToSelector:@selector(controlKeyForegroundColorName)]) [[t symbolStyle] setValue:[factory controlKeyForegroundColorName] forKey:@"textColor"];
     if ([t hashString]) [t setHashString:Marked([t hashString])];
     Note(factory, key, t, before);
 }
@@ -154,15 +146,50 @@ static void Change(id factory, id key, id t) {
 %end
 %end
 
+// What iOS writes on the space bar and the return key, in the language of the keyboard. It changes
+// the word again after it made the list of what to draw, so it is caught while being drawn.
+static NSMutableSet *sSpace, *sReturn;
+static int sSpaceDrawn, sReturnDrawn;
+static void Learn(id key, id contents) {
+    NSMutableSet *set = Named(key, @"space-key") && !Named(key, @"backspace") ? sSpace : Named(key, @"return-key") && PlainReturn() ? sReturn : nil;
+    if (!set) return;
+    for (id o in @[ key, contents ?: key ]) {
+        NSString *w = [o respondsToSelector:@selector(displayString)] ? [o displayString] : nil;
+        if ([w isKindOfClass:NSString.class] && w.length > 1) @synchronized (sSpace) { [set addObject:[w lowercaseString]]; }
+    }
+}
+static BOOL Is(NSMutableSet *set, NSString *w) { @synchronized (sSpace) { return [w isKindOfClass:NSString.class] && [set containsObject:w.lowercaseString]; } }
+
+static BOOL DrawArrow(id renderer, CGRect r, id style) {
+    CGContextRef c = [renderer context];
+    UIImage *i = [UIImage systemImageNamed:@"return" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightRegular]];
+    if (!c || !i || CGRectIsEmpty(r) || CGRectIsInfinite(r)) return NO;
+    double o = [style textOpacity];
+    BOOL black = [[[style valueForKey:@"textColor"] description] containsString:@"Black"];
+    i = [i imageWithTintColor:[UIColor colorWithWhite:black ? 0 : 1 alpha:o > 0 && o < 1 ? o : 1] renderingMode:UIImageRenderingModeAlwaysOriginal];
+    CGRect at = CGRectMake(CGRectGetMidX(r) - i.size.width / 2, CGRectGetMidY(r) - i.size.height / 2, i.size.width, i.size.height);
+    CGContextSaveGState(c);
+    if (CGContextGetCTM(c).d > 0) { CGContextTranslateCTM(c, 0, 2 * CGRectGetMidY(r)); CGContextScaleCTM(c, 1, -1); }
+    UIGraphicsPushContext(c);
+    [i drawInRect:at];
+    UIGraphicsPopContext();
+    CGContextRestoreGState(c);
+    return YES;
+}
+
 %group Contents
 %hook UIKBRenderFactory
-- (id)displayContentsForKey:(id)key {
-    id c = %orig;
-    TRY(if (c && Ours(self)) {
-        if (Named(key, @"space-key") && !Named(key, @"backspace")) [c setDisplayString:@" "];
-        else if (Arrow(key)) [c setDisplayStringImage:@"return"];
-    });
-    return c;
+- (id)displayContentsForKey:(id)key { id c = %orig; TRY(if (Ours(self)) Learn(key, c)); return c; }
+%end
+%hook UIKBRenderer
+- (BOOL)_drawKeyString:(NSString *)w inRect:(CGRect)r withStyle:(id)style {
+    @try {
+        if (On() && !([(id)self respondsToSelector:@selector(colorDetectMode)] && [(id)self colorDetectMode])) {
+            if (Is(sSpace, w)) { sSpaceDrawn++; return YES; }
+            if (Is(sReturn, w) && PlainReturn() && DrawArrow(self, r, style)) { sReturnDrawn++; return YES; }
+        }
+    } @catch (NSException *e) { Failed(e); }
+    return %orig;
 }
 %end
 %end
@@ -195,28 +222,91 @@ static id MarkedAll(id keys) {
 
 // ------------------------------------------------------------------- corners ---
 
-static const char kRound;
-static void Corners(UIView *back) {
-    UIView *f = [back inputBackdropFullView];
-    if (!f) return;
-    BOOL want = On() && f.bounds.size.height > 120 && f.bounds.size.width > f.bounds.size.height;
-    if (!want && !objc_getAssociatedObject(f, &kRound)) return;
-    objc_setAssociatedObject(f, &kRound, want ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if ((f.layer.cornerRadius == 27) == want) return;
-    f.layer.cornerRadius = want ? 27 : 0;
-    f.layer.cornerCurve = kCACornerCurveContinuous;
-    f.layer.maskedCorners = want ? kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner : 15;
-    f.clipsToBounds = want;
+// iOS 27 rounds the top of everything together: the keys, the suggestions, a bar above them. Here
+// each of those has its own background, and the bar is in another window. Only what is topmost is
+// rounded. Not iOS's blurred view itself but the plain one around it: GlassKit 27 draws an
+// edge around blurred views that are round.
+static NSHashTable *sWindows, *sRounded;
+static NSString *sTop;
+static const char kGlass;
+
+static BOOL Is2(UIView *v, NSString *c) { Class k = NSClassFromString(c); return k && [v isKindOfClass:k]; }
+static BOOL Seen(UIView *v) { return !v.hidden && v.alpha > .01 && v.bounds.size.height > 1; }
+
+static void Round(UIView *v, CGFloat r) {
+    if (r > 0 ? v.layer.cornerRadius == r && v.clipsToBounds : ![sRounded containsObject:v]) return;
+    if (r > 0) [sRounded addObject:v]; else [sRounded removeObject:v];
+    v.layer.cornerRadius = r;
+    v.layer.cornerCurve = kCACornerCurveContinuous;
+    v.layer.maskedCorners = r > 0 ? kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner : 15;
+    v.clipsToBounds = r > 0;
 }
+
+static UIToolbar *BarOf(UIView *v, int depth) {
+    if ([v isKindOfClass:UIToolbar.class]) return Seen(v) ? (UIToolbar *)v : nil;
+    if (depth > 0) for (UIView *k in v.subviews) { UIToolbar *b = BarOf(k, depth - 1); if (b) return b; }
+    return nil;
+}
+
+static void Backs(UIView *v, NSMutableArray *out, int depth) {
+    if (!Seen(v)) return;
+    if (Is2(v, @"UIKBInputBackdropView")) { [out addObject:v]; return; }
+    if (depth > 0) for (UIView *k in v.subviews) Backs(k, out, depth - 1);
+}
+
+// The tools above the keyboard in Notes: a glass capsule of its own, as on iOS 27. The buttons are
+// iOS's; they only sit a little higher, so there is room under the glass.
+static void NotesBar(UIView *v) {
+    UIToolbar *b = BarOf(v, 3);
+    UIView *box = b.superview;
+    if (!b || !box || box == v.superview) return;
+    RGGlassView *g = objc_getAssociatedObject(b, &kGlass);
+    if (!g) { g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; objc_setAssociatedObject(b, &kGlass, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    CGSize z = b.bounds.size;
+    CGRect f = CGRectMake(10, (z.height - 46) / 2, z.width - 20, 46);
+    if (g.superview != b) [b insertSubview:g atIndex:0];
+    if (!CGRectEqualToRect(g.frame, f)) g.frame = f;
+    for (UIView *k in b.subviews) if (Is2(k, @"_UIBarBackground") && !k.hidden) k.hidden = YES;
+    if (b.backgroundColor && CGColorGetAlpha(b.backgroundColor.CGColor) > 0) b.backgroundColor = UIColor.clearColor;
+    if (b.clipsToBounds) b.clipsToBounds = NO;
+    for (UIView *u = box; u; u = u.superview) { if (u.clipsToBounds) u.clipsToBounds = NO; if (u == v) break; }
+    UIView *moved = box == v ? b : box;
+    if (CGAffineTransformIsIdentity(moved.transform)) moved.transform = CGAffineTransformMakeTranslation(0, -5);
+}
+
+static void Corners(void) {
+    if (!On() || !sWindows.count) return;
+    NSMutableArray<UIView *> *all = [NSMutableArray new];
+    for (UIWindow *w in sWindows.allObjects) {
+        if (w.hidden) continue;
+        for (UIView *box in w.subviews) for (UIView *host in box.subviews) {
+            if (!Is2(host, @"UIInputSetHostView") || !Seen(host)) continue;
+            Backs(host, all, 3);
+            for (UIView *v in host.subviews) {   // the bar of the app
+                CGSize z = v.bounds.size;
+                if (!Seen(v) || z.height < 30 || z.height > 120 || z.width < host.bounds.size.width - 1 || [NSStringFromClass(v.class) containsString:@"Keyboard"] || [NSStringFromClass(v.class) hasPrefix:@"TUI"] || [all containsObject:v]) continue;
+                if (Is2(v, @"ICNoteEditorInputAccessoryView")) { NotesBar(v); continue; }
+                UIToolbar *b = BarOf(v, 3);
+                if (Is2(v, @"UIInputView") || (b && b.bounds.size.width > z.width - 1)) [all addObject:v];
+            }
+        }
+    }
+    CGFloat top = CGFLOAT_MAX;
+    for (UIView *v in all) top = MIN(top, [v convertRect:v.bounds toView:nil].origin.y);
+    sTop = @"";
+    for (UIView *v in all) {
+        CGRect r = [v convertRect:v.bounds toView:nil];
+        // Straight under the keys' own corners a small curve, so it stays clear of the first key.
+        CGFloat want = r.origin.y > top + 1 || r.size.width < r.size.height * .8 ? 0 : r.size.height > 120 ? 18 : 27;
+        Round(v, want);
+        if (RG.diagnostics) sTop = [sTop stringByAppendingFormat:@"%@ y%.0f h%.0f -> %.0f; ", v.class, r.origin.y, r.size.height, want];
+    }
+    for (UIView *v in sRounded.allObjects) if (![all containsObject:v]) Round(v, 0);
+}
+
 %group Back
 %hook UIKBInputBackdropView
-- (void)layoutInputBackdropToFullWithRect:(CGRect)r { %orig; TRY(Corners((UIView *)self)); }
-%end
-%end
-%group Light
-%hook _UIKBLightEffectsBackground
-- (void)layoutInputBackdropToFullWithRect:(CGRect)r { %orig; TRY(Corners((UIView *)self)); }
-- (void)layoutSubviews { %orig; TRY(Corners((UIView *)self)); }
+- (void)layoutInputBackdropToFullWithRect:(CGRect)r { %orig; TRY(if (((UIView *)self).window) [sWindows addObject:((UIView *)self).window]); }
 %end
 %end
 
@@ -235,17 +325,28 @@ static void Hook(void) {
     if (sHooked || !On()) return;
     sHooked = YES;
     sSeen = [NSMutableDictionary new];
+    sSpace = [NSMutableSet new]; sReturn = [NSMutableSet new];
+    sWindows = [NSHashTable weakObjectsHashTable]; sRounded = [NSHashTable weakObjectsHashTable];
     // Without names of their own for the pictures, none of the keys may change.
     BOOL names = YES;
     for (NSString *c in @[ @"UIKBKeyView", @"UIKBKeyplaneView" ]) names = names && Owns(c, @"cacheKeysForRenderFlags:", 1) && Owns(c, @"cacheKey", 0);
     BOOL traits = Owns(@"UIKBRenderFactory", @"traitsForKey:onKeyplane:", 2) && Owns(@"UIKBRenderFactory", @"controlKeyBackgroundColorName", 0);
     if (names && traits) {
         %init(Pictures); %init(Traits); sHooks = @"keys ";
-        if (Owns(@"UIKBRenderFactory", @"displayContentsForKey:", 1)) { %init(Contents); sHooks = [sHooks stringByAppendingString:@"words "]; }
+        if (Owns(@"UIKBRenderFactory", @"displayContentsForKey:", 1) && Owns(@"UIKBRenderer", @"_drawKeyString:inRect:withStyle:", 3)) { %init(Contents); sHooks = [sHooks stringByAppendingString:@"words "]; }
         if (Owns(@"UIKBRenderFactoryiPhone", @"shiftedControlKeyTraits", 0) && Owns(@"UIKBRenderFactoryiPhone", @"shiftLockControlKeyTraits", 0)) { %init(Shift); sHooks = [sHooks stringByAppendingString:@"shift "]; }
     } else sHooks = [NSString stringWithFormat:@"no keys (%d %d) ", names, traits];
     if (Owns(@"UIKBInputBackdropView", @"layoutInputBackdropToFullWithRect:", 1)) { %init(Back); sHooks = [sHooks stringByAppendingString:@"back "]; }
-    if (Owns(@"_UIKBLightEffectsBackground", @"layoutInputBackdropToFullWithRect:", 1) && Owns(@"_UIKBLightEffectsBackground", @"layoutSubviews", 0)) { %init(Light); sHooks = [sHooks stringByAppendingString:@"light "]; }
+}
+
+static NSArray<UIWindow *> *AllWindows(void) {
+    SEL s = NSSelectorFromString(@"allWindowsIncludingInternalWindows:onlyVisibleWindows:");
+    if (![UIWindow respondsToSelector:s]) return @[];
+    return ((NSArray *(*)(id, SEL, BOOL, BOOL))[UIWindow methodForSelector:s])(UIWindow.class, s, YES, YES);
+}
+
+static void Look(void) {
+    for (UIWindow *w in AllWindows()) { NSString *k = NSStringFromClass(w.class); if ([k containsString:@"RemoteKeyboard"] || [k containsString:@"TextEffects"]) [sWindows addObject:w]; }
 }
 
 BOOL RGIsKeyboardHelper(void) {   // not on iPads, like the rest
@@ -256,21 +357,21 @@ BOOL RGIsKeyboardHelper(void) {   // not on iPads, like the rest
 void RGStartKeyboard(void) {
     sPaused = Counter(NO, 0) >= 2;
     Hook();
-    [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardDidShowNotification object:nil queue:nil usingBlock:^(NSNotification *n) { sShown = YES; }];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardWillShowNotification object:nil queue:nil usingBlock:^(NSNotification *n) { TRY(Look()); }];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardDidShowNotification object:nil queue:nil usingBlock:^(NSNotification *n) { sShown = YES; TRY(Look()); }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardDidHideNotification object:nil queue:nil usingBlock:^(NSNotification *n) { sShown = NO; }];
+    // Just before a frame goes to the screen; nothing to do while there is no keyboard.
+    CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000010, ^(CFRunLoopObserverRef x, CFRunLoopActivity a) { if (sWindows.count) TRY(Corners()); });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
+    CFRelease(o);
 }
 
 // ------------------------------------------------------------- diagnostics ---
 
-static NSArray<UIWindow *> *AllWindows(void) {
-    SEL s = NSSelectorFromString(@"allWindowsIncludingInternalWindows:onlyVisibleWindows:");
-    if (![UIWindow respondsToSelector:s]) return @[];
-    return ((NSArray *(*)(id, SEL, BOOL, BOOL))[UIWindow methodForSelector:s])(UIWindow.class, s, YES, YES);
-}
-
 // What draws the keyboard and how: names of keys and colours, never what was typed.
 static NSString *Text(void) {
     NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s keyboard, in %@, hooks %@paused %d count %d error %@\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, sHooks, sPaused, (int)Counter(NO, 0), sError];
+    @synchronized (sSpace) { [s appendFormat:@"words known %d %d drawn %d %d\ntop: %@\n", (int)sSpace.count, (int)sReturn.count, sSpaceDrawn, sReturnDrawn, sTop]; }
     @synchronized (sSeen) { for (NSString *k in [sSeen.allKeys sortedArrayUsingSelector:@selector(compare:)]) [s appendFormat:@"%@: %@\n", k, sSeen[k]]; }
     for (UIWindow *w in AllWindows()) {
         NSString *k = NSStringFromClass(w.class);
@@ -281,10 +382,9 @@ static NSString *Text(void) {
 
 NSString *RGKeyboardNote(void) { return sShown ? Text() : nil; }
 
-// The first picture with the keyboard open copies the helper's text, the next one the app's, and so on.
+// Only when this app doesn't draw its keyboard itself.
 void RGAskKeyboard(void) {
-    static int shots;
-    if (sShown && shots++ % 2 == 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ notify_post(kAskKeys); });
+    if (sShown && !sSeen.count) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ notify_post(kAskKeys); });
 }
 
 void RGStartKeyboardHelper(void) {
