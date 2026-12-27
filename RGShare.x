@@ -238,6 +238,7 @@ static BOOL IsCross(UIImageView *v) {
 }
 static UIImageView *CrossIn(UIView *v, int depth) {
     for (UIView *k in v.subviews) {
+        if ([k.layer.name isEqualToString:@"RGClose"]) continue;   // ours: found first, it kept the new pictures of iOS from being hidden (0.2.34)
         if (IsCross((UIImageView *)k)) return (UIImageView *)k;
         UIImageView *f = depth > 0 ? CrossIn(k, depth - 1) : nil;
         if (f) return f;
@@ -277,6 +278,7 @@ static void CloseButton(UIView *drop) {
     UIView *box = objc_getAssociatedObject(content, &kCloseKey);
     if (!box) {
         box = [UIView new];
+        box.layer.name = @"RGClose";
         RGGlassView *g = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
         g.frame = CGRectMake(0, 0, 44, 44);
         UIImageView *x = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18.5 weight:UIImageSymbolWeightRegular]]];
