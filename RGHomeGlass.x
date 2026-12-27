@@ -635,6 +635,19 @@ static CGRect Flat(UIView *v) {   // its frame without a transform
     return CGRectMake(v.center.x - b.size.width * a.x, v.center.y - b.size.height * a.y, b.size.width, b.size.height);
 }
 
+static char kNamePlace;
+static BOOL sPlacing;
+
+// By its middle and size, not its frame: a transform on it stays iOS's.
+static void PlaceName(UITextField *f, CGRect want) {
+    CGRect b = CGRectMake(f.bounds.origin.x, f.bounds.origin.y, want.size.width, want.size.height);
+    CGPoint a = f.layer.anchorPoint, m = CGPointMake(want.origin.x + want.size.width * a.x, want.origin.y + want.size.height * a.y);
+    sPlacing = YES;
+    if (!CGRectEqualToRect(f.bounds, b)) f.bounds = b;
+    if (fabs(f.center.x - m.x) > .01 || fabs(f.center.y - m.y) > .01) f.center = m;
+    sPlacing = NO;
+}
+
 static void FolderName(UIView *folder) {
     // Found by what is there: the names inside the class are not the same in every iOS 17 (0.2.53).
     UITextField *f = nil; UIView *card = nil;
@@ -644,25 +657,43 @@ static void FolderName(UIView *folder) {
         if ([NSStringFromClass(k.class) containsString:@"FolderBackgroundClipView"]) card = k;
     }
     sFolder = !f ? @"no name" : !card ? @"no card" : @"found";
-    if (!f || !card) return;
-    // Shrunk or moved by a transform while it opens: only its own layout counts.
-    CGRect c = Flat(card);
+    if (!f || !card) return;   // the card may be elsewhere while the folder opens: the place from before counts
+    CGRect c = Flat(card);     // shrunk by a transform meanwhile: only its own layout counts
     int up = 0;
     for (UIView *v = card.superview; v != f.superview; v = v.superview) {
         if (!v || ++up > 4) return;   // built differently: iOS's own place
         CGRect o = Flat(v), b = v.bounds;
         c = CGRectOffset(c, o.origin.x - b.origin.x, o.origin.y - b.origin.y);
     }
-    sFolder = [NSString stringWithFormat:@"card %@ name %@", NSStringFromCGRect(c), NSStringFromCGRect(f.frame)];
-    if (c.size.width < 150 || c.origin.y < 100) return;   // sideways, or no room over it
+    sFolder = [NSString stringWithFormat:@"card %@ name %@ moved %@", NSStringFromCGRect(c), NSStringFromCGRect(Flat(f)), NSStringFromCGAffineTransform(f.transform)];
+    if (c.size.width < 150 || c.origin.y < 100) { objc_setAssociatedObject(f, &kNamePlace, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); return; }   // sideways, or no room over it
     if (f.textAlignment != NSTextAlignmentLeft) f.textAlignment = NSTextAlignmentLeft;
     UIFont *bold = [UIFont systemFontOfSize:34 weight:UIFontWeightBold];
     if (![f.font isEqual:bold]) f.font = bold;
-    CGSize z = f.bounds.size;
-    CGFloat in = [f textRectForBounds:CGRectMake(0, 0, c.size.width, z.height)].origin.x;
-    CGRect want = CGRectMake(c.origin.x + 25 - in, c.origin.y - 48 - z.height / 2, c.size.width - 25 + in, z.height);
-    if (!CGAffineTransformIsIdentity(f.transform) || CGRectEqualToRect(f.frame, want)) return;
-    f.frame = want;
+    NSValue *known = objc_getAssociatedObject(f, &kNamePlace);
+    CGFloat h = known ? known.CGRectValue.size.height : f.bounds.size.height;
+    CGFloat in = [f textRectForBounds:CGRectMake(0, 0, c.size.width, h)].origin.x;
+    CGRect want = CGRectMake(c.origin.x + 25 - in, c.origin.y - 48 - h / 2, c.size.width - 25 + in, h);
+    if (h < 20) return;   // not laid out yet
+    objc_setAssociatedObject(f, &kNamePlace, [NSValue valueWithCGRect:want], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    PlaceName(f, want);
+}
+
+// iOS puts the name back to its own place outside of the folder's layout, when a folder starts to open and
+// to close: it jumped by 50 points (0.2.54). So its own setters end at the right place too. The class has
+// none itself, they are added to it alone.
+static void KeepName(void) {
+    Class c = NSClassFromString(@"SBFolderTitleTextField"), up = c ? class_getSuperclass(c) : Nil;
+    if (!up || ![c isSubclassOfClass:UITextField.class]) return;
+    void (^after)(UITextField *) = ^(UITextField *f) {
+        NSValue *v = objc_getAssociatedObject(f, &kNamePlace);
+        if (v && !sPlacing && RG.enabled && RG.folders) TRY(PlaceName(f, v.CGRectValue));
+    };
+    SEL frame = @selector(setFrame:), center = @selector(setCenter:);
+    void (*supFrame)(id, SEL, CGRect) = (void *)class_getMethodImplementation(up, frame);
+    void (*supCenter)(id, SEL, CGPoint) = (void *)class_getMethodImplementation(up, center);
+    if (class_addMethod(c, frame, imp_implementationWithBlock(^(UITextField *f, CGRect r) { supFrame(f, frame, r); after(f); }), method_getTypeEncoding(class_getInstanceMethod(up, frame)))) sFolderHooks = [sFolderHooks stringByAppendingString:@"f"];
+    if (class_addMethod(c, center, imp_implementationWithBlock(^(UITextField *f, CGPoint p) { supCenter(f, center, p); after(f); }), method_getTypeEncoding(class_getInstanceMethod(up, center)))) sFolderHooks = [sFolderHooks stringByAppendingString:@"c"];
 }
 
 static void Named(UIView *v) {
@@ -697,6 +728,7 @@ static void HookFolders(void) {
     if (Owns(floaty, b, 0)) { %init(FolderB); sFolderHooks = [sFolderHooks stringByAppendingString:@"B"]; }
     if (Owns(base, a, 0))   { %init(FolderC); sFolderHooks = [sFolderHooks stringByAppendingString:@"C"]; }
     if (Owns(base, b, 0))   { %init(FolderD); sFolderHooks = [sFolderHooks stringByAppendingString:@"D"]; }
+    KeepName();
 }
 
 %group MusicText
