@@ -105,7 +105,7 @@ static RGPosterPage *sPage;
     UIPanGestureRecognizer *_pan; UIPinchGestureRecognizer *_pinch; UITapGestureRecognizer *_tap;
     UIView *_grip, *_details; CAShapeLayer *_body, *_light;
     NSTimer *_beat; double _from; CGFloat _one, _lower; CGRect _frame; BOOL _open;
-    __weak UIButton *_done;
+    __weak UIButton *_done; CADisplayLink *_link; CGFloat _told;
 }
 
 - (void)open {
@@ -145,6 +145,12 @@ static RGPosterPage *sPage;
     _open = NO;
     [_beat invalidate]; _beat = nil;
     RGPosterGuard(NO);
+}
+
+// Another font: the frame, its corner and the widgets go along with the clock.
+- (void)tick:(CADisplayLink *)l {
+    TRY([self place]);
+    if (!RGClockMorphs() || !_open) { [_link invalidate]; _link = nil; }
 }
 
 - (BOOL)covered { return Yes(self.root, @"titleReticleActive") || Yes(self.root, @"presentingModalViewController") || Yes(self.root, @"controlsHidden") || Yes(self.root, @"topButtonsHidden"); }
@@ -189,6 +195,13 @@ static RGPosterPage *sPage;
     for (NSString *k in @[ @"cancelButton", @"acceptButton" ]) Pill(ViewIn(self.root, k));
     UIButton *done = (UIButton *)ViewIn(self.root, @"acceptButton");
     if ([done isKindOfClass:UIControl.class] && done != _done) { _done = done; [done addTarget:self action:@selector(keep) forControlEvents:UIControlEventTouchUpInside]; }
+    if (RGClockMorphs()) {
+        if (!_link) {
+            _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+            if (@available(iOS 15.0, *)) _link.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
+            [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+        }
+    } else if (fabs(_lower - _told) > 1 && _pan.state != UIGestureRecognizerStateChanged) { _told = _lower; RGSendClock(NO, _lower); }   // the widgets lie elsewhere now
     if (RG.diagnostics) [self details:v]; else [_details removeFromSuperview];
 }
 
@@ -557,6 +570,18 @@ static void Float(UIViewController *c) {
     }
     CGFloat end = MIN(top.bounds.size.height, [top convertPoint:CGPointMake(0, win.bounds.size.height) fromView:win].y);
     if (end < 150) return;
+    // While iOS makes the sheet taller or lower, its lower edge stays at the bottom of the screen: the sheet is put at
+    // its end at once and only animated there, so ask where it is on the screen right now.
+    UIViewController *way = c.navigationController ?: c;
+    if (!way.isBeingPresented && !way.isBeingDismissed) {
+        CGFloat y = 0; BOOL moves = NO;
+        for (CALayer *l = top.layer; l && l != win.layer; l = l.superlayer) {
+            CALayer *u = l.superlayer, *p = l.animationKeys.count ? l.presentationLayer ?: l : l, *q = u.animationKeys.count ? u.presentationLayer ?: u : u;
+            if (p != l) moves = YES;
+            y += p.frame.origin.y - (u == win.layer ? 0 : q.bounds.origin.y);
+        }
+        if (moves) end = MIN(MAX(win.bounds.size.height - y, 150), win.bounds.size.height);
+    }
     CGRect f = CGRectMake(8, 0, top.bounds.size.width - 16, end - 8);
     [UIView performWithoutAnimation:^{
         if (g.superview != top) [top insertSubview:g atIndex:0]; else if (top.subviews.firstObject != g) [top sendSubviewToBack:g];
@@ -575,10 +600,26 @@ static void Float(UIViewController *c) {
     }
 }
 
+// Keeps the glass right while the sheet moves by itself.
+@interface RGSheetTick : NSObject
+@end
+static CADisplayLink *sSheetLink;
+@implementation RGSheetTick
++ (void)tick:(CADisplayLink *)l {
+    UIViewController *c = sSheet;
+    if (!c.viewIfLoaded.window) { [l invalidate]; sSheetLink = nil; return; }
+    TRY(Float(c));
+}
+@end
+
 static void Sheet(UIViewController *c) {
     if (!SheetOn() || !ForLock(c)) return;
     Seen(4);
     TRY(AddRows(c)); TRY(Tints(c)); TRY(Float(c));
+    if (!sSheetLink && c.view.window) {
+        sSheetLink = [CADisplayLink displayLinkWithTarget:RGSheetTick.class selector:@selector(tick:)];
+        [sSheetLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    }
     if (RG.diagnostics && !objc_getAssociatedObject(c, &kNoted)) {   // what it is made of, for "Copy details"
         objc_setAssociatedObject(c, &kNoted, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         __weak UIViewController *me = c;
@@ -612,6 +653,7 @@ void RGStartPoster(void) {
     if (!RGGuardAllows()) { Seen(5); return; }
     Seen(2);
     RGStartPosterClock();
+    RGClockMorphStarted = ^{ TRY([sPage place]); };
     void (^page)(id) = ^(UIViewController *c) {
         if (!c.viewIfLoaded.window) return;
         if (sPage.root != c) { [sPage close]; sPage = [RGPosterPage new]; sPage.root = c; }

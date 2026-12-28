@@ -52,6 +52,8 @@ void RGStartHostClock(void);                    // in PosterBoard: the small pic
 void RGShowPosterClock(void);
 BOOL RGPosterClockBox(UIView *v, CGRect *box, CGFloat *one);
 BOOL RGOwnDigits(void);
+extern void (^RGClockMorphStarted)(void);
+BOOL RGClockMorphs(void);                       // it is on its way to another font
 void RGClockSlid(double t);                      // where the slider under the colours stands
 BOOL RGClockResizes(void);                      // the first font only
 BOOL RGAfter(NSString *c, NSString *m, void (^after)(id));

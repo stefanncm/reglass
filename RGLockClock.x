@@ -257,6 +257,8 @@ static CGPathRef Drawn(UILabel *l, double s, CGFloat most, CGSize *size, NSMutab
 @property (nonatomic, weak) UIView *time;
 @property (nonatomic, copy) NSString *drawn;
 @property (nonatomic) BOOL dim;
+@property (nonatomic) CGRect box;   // the digits in the superview, and how tall they are at iOS's own height
+@property (nonatomic) CGFloat one;
 @end
 
 static void Clock(UIView *time);
@@ -264,7 +266,8 @@ static void Clock(UIView *time);
 @implementation RGClock { UIView *_blur; CALayer *_shape; CAShapeLayer *_cut, *_body, *_inside, *_shade, *_glow, *_rim, *_line; CALayer *_light; UIImageView *_fill, *_edge;
     NSArray *_parts; NSString *_text, *_look; CGPathRef _whole; CGSize _size; CGFloat _labelWide;   // the digits as they are
     NSArray *_was; NSString *_wasText; CGRect _wasInk; RGClock *_in, *_out; CADisplayLink *_flip; CFTimeInterval _start;   // and one of them changing
-    CAGradientLayer *_soft[2]; CGPathRef _coming; }
+    CAGradientLayer *_soft[2]; CGPathRef _coming;
+    NSString *_family; RGClock *_ghost; }   // another font is chosen: the digits as they were
 
 - (instancetype)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) {
@@ -445,6 +448,62 @@ static CGPathRef Below(CGPathRef path, CGFloat y) CF_RETURNS_RETAINED {
     [self flipAt:0];
 }
 
+// MARK: another font on the Customise page
+
+// The digits as they are now, to fade away over the new ones.
+- (RGClock *)ghost {
+    RGClock *g = [[RGClock alloc] initWithFrame:self.bounds];
+    if (_whole) [g dress:self path:_whole size:_size];
+    else {
+        g->_blur.hidden = YES; g->_body.hidden = g->_line.hidden = g->_light.hidden = YES;
+        g->_fill.image = _fill.image; g->_fill.tintColor = _fill.tintColor; g->_edge.image = _edge.image;
+        g->_fill.alpha = _fill.alpha; g->_edge.alpha = _edge.alpha;
+        g->_fill.frame = g->_edge.frame = g.bounds;
+    }
+    return g;
+}
+
+void (^RGClockMorphStarted)(void);
+static CFTimeInterval sMorph; static CGRect sMorphBox; static CGFloat sMorphOne;   // since when, and from where
+#define kMorph .34
+static double Morphed(void) { double t = (CACurrentMediaTime() - sMorph) / kMorph; return t >= 1 || t < 0 ? 1 : t * t * (3 - 2 * t); }
+
+// Both change from the old size to the new one, while one fades into the other.
+- (void)morphFrom:(CGRect)from one:(CGFloat)one {
+    RGClock *old = _ghost; _ghost = nil;
+    CGRect to = self.box;
+    if (!old || CGRectIsEmpty(from) || CGRectIsEmpty(to) || !self.superview) return;
+    sMorph = CACurrentMediaTime(); sMorphBox = from; sMorphOne = one;
+    CGPoint shift = CGPointMake(CGRectGetMidX(to) - CGRectGetMidX(from), CGRectGetMidY(to) - CGRectGetMidY(from));
+    CGFloat w = to.size.width / from.size.width, h = to.size.height / from.size.height;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    [self.superview insertSubview:old aboveSubview:self];
+    old.frame = old.box;
+    // About the middle of the digits, which isn't always the middle of the view.
+    CATransform3D (^about)(CGRect, CGRect, CGFloat, CGFloat, CGFloat, CGFloat) = ^(CGRect digits, CGRect view, CGFloat sx, CGFloat sy, CGFloat dx, CGFloat dy) {
+        CGFloat x = CGRectGetMidX(digits) - CGRectGetMidX(view), y = CGRectGetMidY(digits) - CGRectGetMidY(view);
+        CATransform3D m = CATransform3DMakeTranslation(x + dx, y + dy, 0);
+        m = CATransform3DScale(m, sx, sy, 1);
+        return CATransform3DTranslate(m, -x, -y, 0);
+    };
+    void (^go)(CALayer *, NSString *, id, id) = ^(CALayer *l, NSString *key, id a, id b) {
+        CABasicAnimation *k = [CABasicAnimation animationWithKeyPath:key];
+        k.fromValue = a; k.toValue = b; k.duration = kMorph; k.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [l addAnimation:k forKey:[@"RG" stringByAppendingString:key]];
+    };
+    _blur.hidden = YES;
+    __weak RGClock *me = self; __weak UIView *blur = _blur;
+    CFTimeInterval mine = sMorph;
+    [CATransaction setCompletionBlock:^{ [old removeFromSuperview]; if (me && sMorph == mine) blur.hidden = NO; }];
+    NSValue *still = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    go(old.layer, @"transform", still, [NSValue valueWithCATransform3D:about(from, old.frame, w, h, shift.x, shift.y)]);
+    go(self.layer, @"transform", [NSValue valueWithCATransform3D:about(to, self.frame, 1 / w, 1 / h, -shift.x, -shift.y)], still);
+    go(old.layer, @"opacity", @1, @0); go(self.layer, @"opacity", @0, @1);
+    old.layer.opacity = 0;
+    [CATransaction commit];
+    if (RGClockMorphStarted) dispatch_async(dispatch_get_main_queue(), RGClockMorphStarted);
+}
+
 - (void)showLabel:(UILabel *)l colour:(UIColor *)colour dim:(BOOL)dim {
     CGFloat most = MIN(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height) - 30;
     float s = RG.clockGlass;
@@ -462,6 +521,9 @@ static CGPathRef Below(CGPathRef path, CGFloat y) CF_RETURNS_RETAINED {
             self.ink = CGRectMake((l.bounds.size.width - _size.width) / 2, base - _size.height / sNow, _size.width, _size.height);
         } else {
         [self endFlip];
+        NSString *family = l.font.familyName ?: @"-";
+        if (sPoster && !sHost && _family && ![_family isEqualToString:family] && self.window && !self.hidden && !UIAccessibilityIsReduceMotionEnabled()) { _ghost = [self ghost]; _ghost.box = self.frame; }
+        _family = family;
         if (_parts.count && only && !dim && !self.dim && !sPoster && !self.hidden && self.window && !UIAccessibilityIsReduceMotionEnabled()) { was = _parts; wasText = _text; wasInk = CGRectOffset(self.ink, grown, 0); }
         _parts = nil; _look = look; CGPathRelease(_whole); _whole = NULL;
         self.drawn = is;
@@ -637,6 +699,15 @@ static void Clock(UIView *time) {
             if (fabs(g.alpha - part.alpha) > .01) g.alpha = part.alpha;
             g.hidden = part.hidden;
             Off(l, YES);
+            CGRect box = CGRectInset(r, kRoom, kRoom); CGFloat one = box.size.height / MAX(sNow, 1);
+            if (CGRectIsNull(g.ink)) {   // iOS's own digits: their box has air above and below
+                CGFloat w = l.attributedText.length ? MIN(WidthOf(l.attributedText), l.bounds.size.width) : l.bounds.size.width;
+                one = l.font.capHeight;
+                box = CGRectMake(CGRectGetMidX(box) - w / 2, box.origin.y + (l.bounds.size.height - l.font.lineHeight) / 2 + l.font.ascender - one, w, one);
+            }
+            CGRect from = g.box; CGFloat was = g.one;
+            g.box = box; g.one = one;
+            [g morphFrom:from one:was];
             sBottom = CGRectIsNull(g.ink) ? 0 : CGRectGetMaxY(r) - kRoom; sTop = CGRectGetMinY(r) + kRoom;
         }];
         sLast = [NSString stringWithFormat:@"%@ %.1f in %@, alpha %.3f slider %.2f at %.2f colour %@ effect %@, dim %d light %lld/%lld", l.font.fontName, l.font.pointSize, NSStringFromCGRect(g.frame), alpha, RG.clockTint, RG.clockAlpha, colour, Of(Of(vibrant, @"configuration"), @"effectType"), dim, Backlight(screen.traitCollection), sAwake];
@@ -943,18 +1014,17 @@ BOOL RGPosterClockBox(UIView *v, CGRect *box, CGFloat *one) {
     for (UIView *t in sTimes.allObjects) {
         RGClock *g = objc_getAssociatedObject(t, &kClock);
         if (!g || g.hidden || !g.superview || t.window != v.window) continue;
-        CGRect r = [g.superview convertRect:CGRectInset(g.frame, kRoom, kRoom) toView:v];
-        if (CGRectIsNull(g.ink)) {   // iOS's own digits: their box has air above and below
-            UILabel *l = Of(t, @"textLabel"); CGFloat cap = [l isKindOfClass:UILabel.class] ? l.font.capHeight : r.size.height * .6;
-            r = CGRectMake(r.origin.x, CGRectGetMidY(r) - cap / 2, r.size.width, cap);
-        }
+        double p = Morphed(); CGRect b = g.box, a = sMorphBox;   // on its way from another font
+        if (p < 1) b = CGRectMake(a.origin.x + (b.origin.x - a.origin.x) * p, a.origin.y + (b.origin.y - a.origin.y) * p, a.size.width + (b.size.width - a.size.width) * p, a.size.height + (b.size.height - a.size.height) * p);
+        CGRect r = [g.superview convertRect:b toView:v];
         CGFloat off = fabs(CGRectGetMidX(r) - middle);
         if (off >= best) continue;
         best = off; found = YES;
-        *box = r; *one = CGRectIsNull(g.ink) ? r.size.height : r.size.height / MAX(sNow, 1);
+        *box = r; *one = p < 1 ? sMorphOne + (g.one - sMorphOne) * p : g.one;
     }
     return found;
 }
+BOOL RGClockMorphs(void) { return Morphed() < 1; }
 BOOL RGOwnDigits(void) { return Own(); }
 BOOL RGClockResizes(void) { return sFirst; }
 void RGClockSlid(double t) { sLive = t > -1.5; if (!sLive) return; RG.clockTint = t; RG.clockAlpha = sAlpha; }
