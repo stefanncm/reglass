@@ -264,7 +264,7 @@ static void Clock(UIView *time);
 @implementation RGClock { UIView *_blur; CALayer *_shape; CAShapeLayer *_cut, *_body, *_inside, *_shade, *_glow, *_rim, *_line; CALayer *_light; UIImageView *_fill, *_edge;
     NSArray *_parts; NSString *_text, *_look; CGPathRef _whole; CGSize _size; CGFloat _labelWide;   // the digits as they are
     NSArray *_was; NSString *_wasText; CGRect _wasInk; RGClock *_in, *_out; CADisplayLink *_flip; CFTimeInterval _start;   // and one of them changing
-    CAGradientLayer *_soft[3]; }
+    CAGradientLayer *_soft[2]; CGPathRef _coming; }
 
 - (instancetype)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) {
@@ -332,30 +332,50 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
 // MARK: a new minute, as on iOS 27 (measured there): the old digit goes from the bottom up in a few frames, the new
 // one comes the same way with a soft edge, fast and then slower, and the others slide to their new places.
 
-- (void)dealloc { CGPathRelease(_whole); }
+- (void)dealloc { CGPathRelease(_whole); CGPathRelease(_coming); }
 
 // Only what is below (or above) a soft edge that moves up is seen. front: 0 at the feet of the digits, 1 at their tops.
 - (void)wipe:(double)front coming:(BOOL)coming digits:(CGFloat)h {
     const double soft = .3; CGRect b = self.bounds;
     CGRect f = CGRectMake(0, -h, b.size.width, b.size.height + 2 * h);   // larger than the digits, so that the edge never leaves it
-    if (!_soft[0]) for (int i = 0; i < 3; i++) {
+    if (!_soft[0]) for (int i = 0; i < 2; i++) {
         CAGradientLayer *g = _soft[i] = [CAGradientLayer layer];
         id clear = (id)UIColor.clearColor.CGColor, full = (id)UIColor.blackColor.CGColor;
         g.colors = coming ? @[ clear, full ] : @[ full, clear ];
-        if (i == 0) _fill.layer.mask = g; else if (i == 1) _edge.layer.mask = g; else if (_blur) { _blur.layer.mask = nil; g.mask = _cut; _blur.layer.mask = g; }
+        if (i == 0) _fill.layer.mask = g; else _edge.layer.mask = g;
     }
     double top = (h + kRoom + h * (1 - front)) / f.size.height, end = top + soft * h / f.size.height;
     NSArray *at = @[ @(MIN(MAX(top, 0), 1)), @(MIN(MAX(end, 0), 1)) ];
-    for (int i = 0; i < 3; i++) { _soft[i].frame = f; _soft[i].locations = at; }
-    if (_blur) _cut.frame = CGRectMake(0, h, b.size.width, b.size.height);
+    for (int i = 0; i < 2; i++) { _soft[i].frame = f; _soft[i].locations = at; }
 }
 
-// The same glass as the clock it belongs to, for some of the characters.
+// What of a path made of lines lies below y.
+static CGPathRef Below(CGPathRef path, CGFloat y) CF_RETURNS_RETAINED {
+    CGMutablePathRef out = CGPathCreateMutable();
+    __block CGPoint first = CGPointZero, last = CGPointZero; __block BOOL open = NO;
+    void (^put)(CGFloat, CGFloat) = ^(CGFloat x, CGFloat v) { if (open) CGPathAddLineToPoint(out, NULL, x, v); else { CGPathMoveToPoint(out, NULL, x, v); open = YES; } };
+    void (^line)(CGPoint) = ^(CGPoint p) {
+        if ((last.y < y) != (p.y < y)) put(last.x + (p.x - last.x) * (y - last.y) / (p.y - last.y), y);
+        if (p.y >= y) put(p.x, p.y);
+        last = p;
+    };
+    CGPathApplyWithBlock(path, ^(const CGPathElement *e) {
+        if (e->type == kCGPathElementMoveToPoint) { first = last = e->points[0]; open = NO; if (last.y >= y) put(last.x, last.y); }
+        else if (e->type == kCGPathElementAddLineToPoint) line(e->points[0]);
+        else if (e->type == kCGPathElementCloseSubpath) { line(first); if (open) CGPathCloseSubpath(out); open = NO; }
+    });
+    return out;
+}
+
+// The same glass as the clock it belongs to, for some of the characters. Without a blur of its own: that one can
+// only be cut by a plain shape, not by a soft edge, and blurred the whole clock under it (0.2.72). The clock's blur
+// reaches into the new digit instead, as far as it has come.
 - (void)dress:(RGClock *)c path:(CGPathRef)p size:(CGSize)z {
     self.frame = c.bounds;
     [self showPath:p size:z strength:RG.clockGlass];
     _body.fillColor = c->_body.fillColor;
     _fill.alpha = c->_fill.alpha; _edge.alpha = c->_edge.alpha; _blur.alpha = c->_blur.alpha;
+    _blur.hidden = YES;
     for (UIView *v in self.subviews) v.frame = self.bounds;
     for (CALayer *k in @[ _cut, _body, _inside, _shade, _glow, _rim, _line, _light ]) k.frame = self.bounds;
 }
@@ -376,9 +396,18 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
         CGPathAddPath(p, &m, a);
     }
     [self showPath:p size:[self roomSize] strength:RG.clockGlass];
-    CGPathRelease(p);
+    double front = 1.3 * (1 - exp(-t / .16));
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    [_in wipe:1.3 * (1 - exp(-t / .16)) coming:YES digits:_size.height];
+    if (_blur && _coming) {
+        CGMutablePathRef cut = CGPathCreateMutable();
+        CGAffineTransform in = CGAffineTransformMakeTranslation(kRoom, kRoom);
+        CGPathRef come = Below(_coming, _size.height * (1 - front + .15));   // the middle of the soft edge
+        CGPathAddPath(cut, &in, p); CGPathAddPath(cut, &in, come);
+        _cut.path = cut;
+        CGPathRelease(come); CGPathRelease(cut);
+    }
+    CGPathRelease(p);
+    [_in wipe:front coming:YES digits:_size.height];
     [_out wipe:1.3 * t / .075 coming:NO digits:_size.height];
     _out.hidden = t > .075;
     [CATransaction commit];
@@ -407,6 +436,7 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
     _in = [[RGClock alloc] initWithFrame:self.bounds]; _out = [[RGClock alloc] initWithFrame:self.bounds];
     [self addSubview:_out]; [self addSubview:_in];
     [_in dress:self path:in size:[self roomSize]]; [_out dress:self path:out size:[self roomSize]];
+    CGPathRelease(_coming); _coming = CGPathRetain(in);
     CGPathRelease(in); CGPathRelease(out);
     _start = CACurrentMediaTime();
     _flip = [CADisplayLink displayLinkWithTarget:self selector:@selector(flipTick:)];
