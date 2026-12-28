@@ -856,9 +856,10 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
         CGFloat one = g.ink.size.height / sNow;
         // Measured from where the clock rests, not from where it has scrolled to: it comes back low and then grows.
         if (one > 10) {
-            double full = w, room = (top - 14 - sBelow - sTop) / one, soft = MIN(1.1, (full - 1) * .7), near = soft - fabs(room - full);
+            double full = w, room = (top - 14 - sBelow - sTop) / one, soft = MIN(.4, (full - 1) * .7), near = soft - fabs(room - full);
             w = MIN(room, full);
             // It gives way a little before the notifications touch it, slowly at first: waiting for the touch looked like a push.
+            // Only a little: with three notifications and room to spare it moved 3 points each time they came (0.2.98).
             if (soft > .05 && near > 0) w -= near * near / (4 * soft);
             sBare = w; w = MAX(w, 1);
         }
@@ -915,6 +916,7 @@ static void Track(double want) {
     static NSString *was;
     NSString *s = [NSString stringWithFormat:@"%.0f %.2f %.2f %.0f%@", sTopNow > 1e5 ? -1 : sTopNow, sBare, sNow, sPush, sTouch ? @" t" : @""];
     if ([s isEqualToString:was]) return;
+    if (RGRecording) RGRec([NSString stringWithFormat:@"clock %@ (%@)", s, sFirstOne]);
     if (!sTrack || t - last > .7) { sTrack = [NSMutableArray new]; began = t; }
     was = s; last = t;
     if (sTrack.count < 110) [sTrack addObject:[NSString stringWithFormat:@"%.0f %@ (%@)", (t - began) * 1000, s, sFirstOne]];
@@ -964,8 +966,9 @@ static void Step(void) {
             if (d >= -.5 || fall) drop = 0; else if (!drop) drop = t;
             if (drop && t - drop < .03) { Widgets(screen); Hold(time, screen); return; }
             if (fabs(d) > .25) walk = YES; else if (fabs(d) < .005) walk = NO; else if (d > .008 && !sTouch) walk = YES;
-            BOOL finger = d < 0 && d > -.5 && t - sScroll < .15 && !fall;
+            BOOL finger = d < 0 && d > -.5 && t - sScroll < .15 && sTouch && !fall;
             if (finger) walk = d < -.2;   // under a finger there is nothing to smooth, but for a sudden step
+            else if (d < -.008 && !sTouch) walk = YES;   // let go slowly it snapped the last bit (0.2.98)
             // The finger lets go: iOS sets the list to its end and lets it slide there. The clock slides along instead of
             // being there after three frames (0.2.96).
             static BOOL set; if (sTouch || d > -.03) set = NO; else if (d < -.2) set = YES;
@@ -973,7 +976,7 @@ static void Step(void) {
             if (set) walk = YES;
             if (!walk) fall = NO;
             if (walk && d < -.2 && !sTouch) fell = t;   // after a finger there is nothing to wait for: it stood still for .2 s (0.2.98)
-            sNow = walk ? sNow + d * (1 - exp(-dt / (d < 0 ? fall || set ? .1 : finger ? .015 : .03 : .065))) : want;
+            sNow = walk ? sNow + d * (1 - exp(-dt / (d < 0 ? fall || set ? .1 : finger ? .015 : .05 : .065))) : want;
             sUntil = MAX(sUntil, CACurrentMediaTime() + .2);
             Clock(time);
         }

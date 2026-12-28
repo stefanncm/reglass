@@ -38,6 +38,8 @@ BOOL RGGuardCounts(void);                      // it was written down, so a cras
 void RGGuardTurn(void);      // every turn of the run loop: the app isn't stuck
 void RGGuardWorking(void);   // called just before Reglass changes something on screen
 
+extern BOOL RGRecording;     // RGHome.m: the details for the developer are being written down
+void RGRec(NSString *line);
 void RGStartTaps(void);      // RGTaps.m: circles under the fingers, if switched on
 
 // RGHome.m
@@ -84,6 +86,7 @@ BOOL RGStartIconSize(void);                     // NO: not possible on this iOS
 void RGIconsLarge(BOOL on, BOOL moving);
 void RGIconSizeBadge(UIView *badge);            // keeps its size on a large icon
 NSString *RGIconSizeNote(void);
+NSString *RGIconSizeNow(void);              // which icons on the screen are not large this moment
 void RGStartHomePages(void); // in SpringBoard, in Tweak.x
 BOOL RGHomeAllows(void);
 extern BOOL RGInHome;        // this process is SpringBoard

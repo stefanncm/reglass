@@ -75,16 +75,77 @@ static NSString *Text(void) {
     return s;
 }
 
-// The button in Settings: eight seconds to open what is to be described, then two taps to feel.
+// The button in Settings: a countdown to go to the right place, then a while in which everything that moves is written
+// down, and what is on the screen at the end. The pill says how far it is; no touch ever reaches it.
+BOOL RGRecording;
+static NSMutableArray<NSString *> *sLines; static CFTimeInterval sBegan;
+void RGRec(NSString *line) {
+    if (!RGRecording || !NSThread.isMainThread || sLines.count >= 3000) return;
+    [sLines addObject:[NSString stringWithFormat:@"%.0f %@", (CACurrentMediaTime() - sBegan) * 1000, line]];
+}
+
+@interface RGPillWindow : UIWindow
+@end
+@implementation RGPillWindow
+- (BOOL)_shouldCreateContextAsSecure { return YES; }   // or the Lock Screen would hide it
+- (BOOL)canBecomeKeyWindow { return NO; }
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { return nil; }
+@end
+static RGPillWindow *sPill; static UILabel *sPillText; static UIView *sPillDot;
+static void Pill(NSString *text, UIColor *dot) {
+    if (!text) { UIWindow *w = sPill; sPill = nil; [UIView animateWithDuration:.3 animations:^{ w.alpha = 0; } completion:^(BOOL f) { w.hidden = YES; }]; return; }
+    if (!sPill) {
+        UIWindowScene *scene = nil;
+        for (UIWindow *w in AllWindows()) if (w.windowScene && [NSStringFromClass(w.class) isEqualToString:@"SBHomeScreenWindow"]) scene = w.windowScene;
+        if (!scene) for (UIScene *s in UIApplication.sharedApplication.connectedScenes) if ([s isKindOfClass:UIWindowScene.class] && ((UIWindowScene *)s).screen == UIScreen.mainScreen) { scene = (UIWindowScene *)s; break; }
+        if (!scene) return;
+        sPill = [[RGPillWindow alloc] initWithWindowScene:scene];
+        sPill.frame = UIScreen.mainScreen.bounds; sPill.windowLevel = 1100; sPill.backgroundColor = UIColor.clearColor; sPill.userInteractionEnabled = NO;
+        CGFloat top = 0; for (UIWindow *w in AllWindows()) top = MAX(top, w.safeAreaInsets.top);
+        UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(sPill.bounds.size.width / 2 - 95, MAX(top, 20) + 4, 190, 36)];
+        pill.backgroundColor = [UIColor colorWithWhite:0 alpha:.82]; pill.layer.cornerRadius = 18; pill.layer.borderWidth = .7; pill.layer.borderColor = [UIColor colorWithWhite:1 alpha:.3].CGColor;
+        sPillDot = [[UIView alloc] initWithFrame:CGRectMake(15, 13, 10, 10)]; sPillDot.layer.cornerRadius = 5;
+        sPillText = [[UILabel alloc] initWithFrame:CGRectMake(32, 0, 150, 36)]; sPillText.textColor = UIColor.whiteColor; sPillText.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightSemibold];
+        [pill addSubview:sPillDot]; [pill addSubview:sPillText]; [sPill addSubview:pill];
+        sPill.hidden = NO;
+    }
+    sPillText.text = text; sPillDot.backgroundColor = dot;
+}
+
+@interface RGRecordTick : NSObject
+@end
+@implementation RGRecordTick
++ (void)tick:(CADisplayLink *)l {   // every frame
+    static NSString *was;
+    @try { NSString *s = RGIconSizeNow(); if (s && ![s isEqualToString:was]) { was = s; RGRec(s); } } @catch (NSException *e) {}
+}
+@end
+
+#define kReady 8
+#define kRecord 12
 static void Later(void) {
-    static int turn; int mine = ++turn;
+    static int turn; int mine = ++turn; static CADisplayLink *link;
+    [link invalidate]; link = nil; RGRecording = NO;
     UINotificationFeedbackGenerator *tap = [UINotificationFeedbackGenerator new];
     [tap prepare];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        if (mine != turn) return;
-        @try { UIPasteboard.generalPasteboard.string = Text(); [tap notificationOccurred:UINotificationFeedbackTypeSuccess]; }
-        @catch (NSException *e) { [tap notificationOccurred:UINotificationFeedbackTypeError]; }
+    void (^at)(int, void (^)(void)) = ^(int s, void (^b)(void)) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, s * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (mine == turn) @try { b(); } @catch (NSException *e) {} }); };
+    for (int i = 0; i < kReady; i++) at(i, ^{ Pill([NSString stringWithFormat:@"Recording in %d", kReady - i], UIColor.systemYellowColor); });
+    for (int i = 0; i < kRecord; i++) at(kReady + i, ^{
+        if (!i) {
+            sLines = [NSMutableArray new]; sBegan = CACurrentMediaTime(); RGRecording = YES;
+            link = [CADisplayLink displayLinkWithTarget:RGRecordTick.class selector:@selector(tick:)]; [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+        }
+        Pill([NSString stringWithFormat:@"Recording  %d", kRecord - i], UIColor.systemRedColor);
     });
+    at(kReady + kRecord, ^{
+        [link invalidate]; link = nil; RGRecording = NO;
+        BOOL good = NO;
+        @try { UIPasteboard.generalPasteboard.string = [NSString stringWithFormat:@"%@\n-- recorded %d lines\n%@\n", Text(), (int)sLines.count, [sLines componentsJoinedByString:@"\n"]]; good = YES; } @catch (NSException *e) {}
+        [tap notificationOccurred:good ? UINotificationFeedbackTypeSuccess : UINotificationFeedbackTypeError];
+        Pill(good ? @"Copied" : @"Didn't work", good ? UIColor.systemGreenColor : UIColor.systemRedColor); sLines = nil;
+    });
+    at(kReady + kRecord + 2, ^{ Pill(nil, nil); });
 }
 
 // ------------------------------------------------------------------- start ---

@@ -201,6 +201,7 @@ static void LookNow(void) {
         int tries = [objc_getAssociatedObject(v, &kTries) intValue];
         if (tries >= 4) continue;
         objc_setAssociatedObject(v, &kTries, @(tries + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (RGRecording) RGRec([NSString stringWithFormat:@"icon late: %@", why]);
         sAgain++; sWhy = [NSString stringWithFormat:@"%@ %@", why, NSStringFromCGRect(Picture(v))];
         objc_setAssociatedObject(v, &kState, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [UIView performWithoutAnimation:^{ Fit(v, NO); }];
@@ -226,12 +227,13 @@ static void Shrunk(UIView *v) {
     if (n >= 4) return;   // iOS insists: the look a moment later has to do
     objc_setAssociatedObject(v, &kQuick, @[ same ? q[0] : @(t), @(n + 1) ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(v, &kState, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); sQuick++;
+    if (RGRecording) RGRec([NSString stringWithFormat:@"icon was small %.0f of %.0f, enlarged", now.size.width, plain * Growth(v)]);
     Fit(v, NO);
 }
 static int sReused;
 static void Forget(UIView *v) {   // about to be another icon
     if (!objc_getAssociatedObject(v, &kState)) return;
-    sReused++;
+    sReused++; if (RGRecording) RGRec(@"icon reused");
     for (int i = 0; i < 6; i++) objc_setAssociatedObject(v, (char *[]){ &kState, &kNow, &kShift, &kOff, &kHome, &kTries }[i], nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [v.layer removeAnimationForKey:@"reglass.size"];
     [CATransaction begin]; [CATransaction setDisableActions:YES]; v.layer.sublayerTransform = CATransform3DIdentity; [CATransaction commit];
@@ -464,6 +466,19 @@ BOOL RGStartIconSize(void) {
     }
     for (NSString *m in @[ @"didMoveToWindow", @"layoutSubviews" ]) if (RGAfter(@"SBIconView", m, ^(UIView *v) { TRY(Seen(v)); })) sHooks = [sHooks stringByAppendingFormat:@"%@ ", m];
     return YES;
+}
+
+NSString *RGIconSizeNow(void) {
+    if (!sLarge) return nil;
+    int n = 0; NSMutableArray *bad = [NSMutableArray new];
+    for (UIView *v in sViews.allObjects) {
+        if (!v.window || !Here(v) || !OnScreen(v)) continue;
+        n++;
+        CGRect p = Picture(v); CGFloat plain = [objc_getAssociatedObject(v, &kPlain) doubleValue];
+        if (!CGRectIsNull(p) && Grown(v) && plain > 20 && p.size.width > plain * Growth(v) - 2) continue;
+        [bad addObject:[NSString stringWithFormat:@"%.0f/%.0f %d %@", CGRectIsNull(p) ? 0 : p.size.width, plain, Grown(v), [Ask(v, @"location") stringByReplacingOccurrencesOfString:@"SBIconLocation" withString:@""]]];
+    }
+    return [NSString stringWithFormat:@"icons %d not large %d %@", n, (int)bad.count, [[bad subarrayWithRange:NSMakeRange(0, MIN(bad.count, 6))] componentsJoinedByString:@", "]];
 }
 
 NSString *RGIconSizeNote(void) {

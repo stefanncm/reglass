@@ -672,7 +672,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Tap this, then within 8 seconds open what is to be described: the Home Screen, a folder, the App Library, Control Center or your notifications. Wait for the vibration. Paste the text to the developer. It contains sizes and class names, no text from the screen.</string>
+			<string>Tap this and a countdown shows at the top of the screen. Go to where something goes wrong: the Home Screen, a folder, Control Center or your notifications. While the dot is red, for 12 seconds, do it. Wait for "Copied". Paste the text to the developer. It contains sizes and class names, no text from the screen.</string>
 		</dict>
 		<dict>
 			<key>action</key>

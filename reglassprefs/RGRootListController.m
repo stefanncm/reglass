@@ -32,10 +32,10 @@ static UISlider *FindSlider(UIView *v) {
     [self presentViewController:a animated:YES completion:nil];
 }
 
-// SpringBoard describes its screen eight seconds later: time to open Control Center or the notifications.
+// SpringBoard counts down on the screen, then records for a while.
 - (void)describeHome {
     notify_post("com.stefanncm.reglass.home");
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Started" message:@"Go to the screen you want to describe now and stay there for 8 seconds." preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Started" message:@"A countdown is at the top of the screen. Go to the right place now, and do what goes wrong while the dot is red." preferredStyle:UIAlertControllerStyleAlert];
     [self presentViewController:a animated:YES completion:^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [a dismissViewControllerAnimated:YES completion:nil]; });
     }];
