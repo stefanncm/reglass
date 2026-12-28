@@ -38,7 +38,7 @@ static CGFloat Growth(UIView *v) {
 }
 static BOOL Grows(UIView *v) { return sLarge && !sPlain && Here(v); }
 
-static char kState, kName, kPlain, kHome, kOff, kNow, kTries;   // kPlain, kHome: how wide it was and where; kOff: how far iOS thinks the picture is from there; kNow: how it was left
+static char kState, kName, kPlain, kHome, kOff, kNow, kTries, kShift;   // kPlain, kHome: how wide it was and where; kOff: how far iOS thinks the picture is from there; kNow: how it was left; kShift: how far it was put from its old place
 
 static void Name(UIView *v, BOOL away) {
     for (NSString *n in @[ @"labelView", @"labelAccessoryView" ]) {
@@ -91,8 +91,15 @@ void RGIconSizeBadge(UIView *b) {
     for (UIView *s = b.superview; s; s = s.superview) if (c && [s isKindOfClass:c]) { Badge(b, s, NO); return; }
 }
 
+static CGPoint Told(UIView *v) {   // iOS's own answer, {0, 0}: none
+    SEL s = NSSelectorFromString(@"iconImageCenter"); Method m = class_getInstanceMethod(v.class, s);
+    char *t = m ? method_copyReturnType(m) : NULL; BOOL point = t && !strncmp(t, "{CGPoint=", 9); free(t);
+    return point ? ((CGPoint (*)(id, SEL))objc_msgSend)(v, s) : CGPointZero;
+}
 static BOOL sFitting;
 static void Look(void);
+static CGPoint Offset(UIView *v);
+static int sFollows;   // icons whose told place went along with the picture
 static void Fit(UIView *v, BOOL moving) {
     BOOL on = Grows(v); NSNumber *was = objc_getAssociatedObject(v, &kState);
     if (was ? was.boolValue == on : !on) return;
@@ -111,12 +118,23 @@ static void Fit(UIView *v, BOOL moving) {
         objc_setAssociatedObject(v, &kPlain, @(before.size.width), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(v, &kHome, [NSValue valueWithCGPoint:home], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (!CGRectIsNull(now)) objc_setAssociatedObject(v, &kOff, [NSValue valueWithCGPoint:CGPointMake(Middle(now).x - home.x, Middle(now).y - home.y)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(v, &kShift, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (!CGRectIsNull(now) && now.size.width > 20) {
+            // The picture goes where iOS takes it to be, 1.4 points above the old place on the pages: an app that lands and a
+            // folder that closes end there, whichever way iOS moves them (up to 0.2.96 each was corrected by itself, and apps
+            // still dropped at the end).
             CGFloat s = want / now.size.width; CGPoint a = Middle(now);
+            CGPoint off = Offset(v), first = home, says = Told(v);
+            home.x += off.x; home.y += off.y;
             if (fabs(s - 1) > .01 || hypot(a.x - home.x, a.y - home.y) > .5) {
                 sFixed++;
                 v.layer.sublayerTransform = CATransform3DConcat(CATransform3DMakeScale(s, s, 1), CATransform3DMakeTranslation(home.x - mid.x - s * (a.x - mid.x), home.y - mid.y - s * (a.y - mid.y), 0));
             }
+            CGPoint then = Told(v);
+            if (hypot(then.x - says.x, then.y - says.y) > .2) {   // it is told from the picture itself: then it can't be caught up with
+                sFollows++; home = first;
+                v.layer.sublayerTransform = CATransform3DConcat(CATransform3DMakeScale(s, s, 1), CATransform3DMakeTranslation(home.x - mid.x - s * (a.x - mid.x), home.y - mid.y - s * (a.y - mid.y), 0));
+            } else objc_setAssociatedObject(v, &kShift, [NSValue valueWithCGPoint:off], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
     }
     CGRect left = Picture(v);
@@ -145,13 +163,13 @@ static NSString *Wrong(UIView *v) {
 // middle of the whole icon with its name would give.
 static CGPoint sSays; static int sFrom;
 static CGPoint Offset(UIView *v) {
+    if (objc_getAssociatedObject(v, &kShift)) return CGPointZero;   // it is there already
     CGPoint off = [objc_getAssociatedObject(v, &kOff) CGPointValue], home = [objc_getAssociatedObject(v, &kHome) CGPointValue];
     sFrom = 1;
     if (hypot(off.x, off.y) > .3) return off;
-    SEL s = NSSelectorFromString(@"iconImageCenter"); Method m = class_getInstanceMethod(v.class, s);
-    char *t = m ? method_copyReturnType(m) : NULL; BOOL point = t && !strncmp(t, "{CGPoint=", 9); free(t);
-    if (point) {
-        CGPoint c = ((CGPoint (*)(id, SEL))objc_msgSend)(v, s); sSays = c;
+    CGPoint c = Told(v);
+    if (c.x > 0 && c.y > 0) {
+        sSays = c;
         CGPoint d = CGPointMake(c.x - home.x, c.y - home.y);
         sFrom = 2;
         if (hypot(d.x, d.y) > .3 && hypot(d.x, d.y) < 4) return d;
@@ -423,7 +441,7 @@ NSString *RGIconSizeNote(void) {
         if ([objc_getAssociatedObject(v, &kState) boolValue]) large++;
         UIView *l = Ask(v, @"labelView"); if (l && !l.hidden && Here(v)) names++;
     }
-    NSMutableString *s = [NSMutableString stringWithFormat:@"icon size large %d hooks %@ enlarged %d names left %d corrected %d last %@ folder zooms %d (late %d) %@ from %@ told %@ off %@ (%d, says %@) inner %d %@ %@ landings %d of %d %@ again %d %@ error %@", sLarge, sHooks, large, names, sFixed, NSStringFromCGRect(sGot), sZooms, sLate, NSStringFromCGPoint(sZoom), NSStringFromCGRect(sZoomFull), NSStringFromCGRect(sZoomTold), NSStringFromCGPoint(sZoomOff), sFrom, NSStringFromCGPoint(sSays), sInner, NSStringFromCGPoint(sInnerZoom), NSStringFromCGPoint(sInnerSize), sLands, sAsked, NSStringFromCGRect(sLand), sAgain, sWhy, sFailed];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"icon size large %d hooks %@ enlarged %d names left %d corrected %d last %@ folder zooms %d (late %d) %@ from %@ told %@ off %@ (%d, says %@) inner %d %@ %@ landings %d of %d %@ follows %d again %d %@ error %@", sLarge, sHooks, large, names, sFixed, NSStringFromCGRect(sGot), sZooms, sLate, NSStringFromCGPoint(sZoom), NSStringFromCGRect(sZoomFull), NSStringFromCGRect(sZoomTold), NSStringFromCGPoint(sZoomOff), sFrom, NSStringFromCGPoint(sSays), sInner, NSStringFromCGPoint(sInnerZoom), NSStringFromCGPoint(sInnerSize), sLands, sAsked, NSStringFromCGRect(sLand), sFollows, sAgain, sWhy, sFailed];
     for (NSString *k in sPlaces) [s appendFormat:@"\n   %d in %@", (int)[sPlaces countForObject:k], k];
     return s;
 }
