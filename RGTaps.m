@@ -5,6 +5,7 @@
 #import <objc/message.h>
 
 static NSMapTable<UITouch *, CALayer *> *sDots;
+static NSHashTable<CALayer *> *sAll;
 
 static BOOL Private(UITouch *t) {
     NSString *w = NSStringFromClass(t.window.class);
@@ -26,6 +27,27 @@ static void Drop(CALayer *l) {
     [CATransaction commit];
 }
 
+// iOS can take a finger away without telling the window (0.2.92: a circle stayed in the corner for good). So as long as
+// there are circles, they are looked at now and then.
+static void Sweep(void) {
+    static BOOL waiting;
+    if (waiting || !sDots.count) return;
+    waiting = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        waiting = NO;
+        @try {
+            NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+            NSMutableArray *gone = [NSMutableArray new];
+            for (UITouch *t in sDots.keyEnumerator.allObjects)
+                if (t.phase == UITouchPhaseEnded || t.phase == UITouchPhaseCancelled || !t.window || now - t.timestamp > 3) [gone addObject:t];
+            for (UITouch *t in gone) { CALayer *l = [sDots objectForKey:t]; [sDots removeObjectForKey:t]; if (l) Drop(l); }
+            // Also those whose finger no longer exists at all.
+            for (CALayer *l in sAll.allObjects) if (l.superlayer && l.opacity > 0 && ![sDots.objectEnumerator.allObjects containsObject:l]) Drop(l);
+        } @catch (NSException *x) {}
+        Sweep();
+    });
+}
+
 static void Show(UIEvent *e) {
     for (UITouch *t in e.allTouches) {
         CALayer *l = [sDots objectForKey:t];
@@ -40,20 +62,21 @@ static void Show(UIEvent *e) {
             l.shadowColor = UIColor.blackColor.CGColor; l.shadowOpacity = .55; l.shadowRadius = 4; l.shadowOffset = CGSizeZero;
             l.shadowPath = [UIBezierPath bezierPathWithOvalInRect:l.bounds].CGPath;
             l.zPosition = 1e5;
-            [sDots setObject:l forKey:t];
+            [sDots setObject:l forKey:t]; [sAll addObject:l];
         }
         [CATransaction begin]; [CATransaction setDisableActions:YES];
         if (l.superlayer != t.window.layer) [t.window.layer addSublayer:l];
         l.position = [t locationInView:t.window];
         [CATransaction commit];
     }
+    Sweep();
 }
 
 void RGStartTaps(void) {
     static BOOL done;
     if (done || !RG.showTaps) return;
     done = YES;
-    sDots = [NSMapTable weakToStrongObjectsMapTable];
+    sDots = [NSMapTable weakToStrongObjectsMapTable]; sAll = [NSHashTable weakObjectsHashTable];
     SEL s = @selector(sendEvent:);
     Method m = class_getInstanceMethod(UIWindow.class, s);
     if (!m) return;
