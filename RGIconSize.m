@@ -167,6 +167,53 @@ static IMP Swap(Class c, SEL s, char back, id block, void **before) {   // only 
     return now;
 }
 
+// Opening a folder, iOS zooms its icon up to the size of the open folder, and takes the icon for a small one: a large
+// one went 1.2 times too far and jumped back at the end (0.2.79). The way it still has to go gets shorter by that.
+static int sZooms; static CGPoint sZoomWas, sZoomNow;
+static char kWay;
+static CGFloat Ahead(id animator) {   // how large the icon is already
+    UIView *v = Ask(animator, @"targetIconView");
+    return [v isKindOfClass:UIView.class] && [objc_getAssociatedObject(v, &kState) boolValue] ? Growth(v) : 1;
+}
+static void HookZoom(void) {
+    Class c = NSClassFromString(@"SBFolderIconZoomAnimator");
+    SEL ready = NSSelectorFromString(@"_prepareAnimation"), at = NSSelectorFromString(@"_targetIconScaleForZoomFraction:");
+    Method m = c ? class_getInstanceMethod(c, at) : NULL; Ivar way = c ? class_getInstanceVariable(c, "_zoomScaleDimension") : NULL;
+    if (!m || method_getNumberOfArguments(m) != 3 || !way) return;
+    char *back = method_copyReturnType(m), *arg = method_copyArgumentType(m, 2); const char *kept = ivar_getTypeEncoding(way);
+    BOOL fits = back && arg && kept && !strncmp(back, "{CGPoint=", 9) && arg[0] == 'd' && !strncmp(kept, "{CGPoint=", 9);
+    free(back); free(arg);
+    if (!fits) return;
+    ptrdiff_t place = ivar_getOffset(way);
+    CGPoint (*scale)(id, SEL, double) = (void *)method_getImplementation(m);
+    IMP now = imp_implementationWithBlock(^CGPoint(id me, double f) {
+        CGPoint p = scale(me, at, f);
+        @try {
+            NSValue *w = objc_getAssociatedObject(me, &kWay);
+            CGFloat g = w ? Ahead(me) : 1;
+            if (g > 1.001 && fabs(scale(me, at, 1).x / w.CGPointValue.x - 1) < .02) {   // iOS works it out anew instead of taking what was kept
+                CGFloat d = 1 + (g - 1) * MIN(MAX(f, 0), 1);
+                p.x /= d; p.y /= d;
+            }
+        } @catch (NSException *e) {}
+        return p;
+    });
+    if (!class_addMethod(c, at, now, method_getTypeEncoding(m))) method_setImplementation(m, now);
+    if (!RGAfter(@"SBFolderIconZoomAnimator", NSStringFromSelector(ready), ^(id me) {
+        TRY({
+            CGPoint *p = (CGPoint *)((char *)(__bridge void *)me + place);
+            CGFloat g = Ahead(me);
+            objc_setAssociatedObject(me, &kWay, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (g > 1.001 && p->x > 1.5 && p->y > 1.5) {
+                objc_setAssociatedObject(me, &kWay, [NSValue valueWithCGPoint:*p], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                sZoomWas = *p; p->x /= g; p->y /= g; sZooms++;
+                sZoomNow = scale(me, at, 1);
+            }
+        });
+    })) return;
+    sHooks = [sHooks stringByAppendingString:@"folder "];
+}
+
 BOOL RGStartIconSize(void) {
     Class c = NSClassFromString(@"SBIconView");
     sScale = NSSelectorFromString(@"effectiveIconContentScale"); sRescale = NSSelectorFromString(@"_updateIconContentScale");
@@ -179,6 +226,7 @@ BOOL RGStartIconSize(void) {
     SEL d = NSSelectorFromString(@"shouldShowLabelAccessoryView");
     if (Swap(c, d, 'B', ^BOOL(UIView *me) { BOOL b = dot(me, d); @try { if (b && sLarge && !sFading && Here(me)) b = NO; } @catch (NSException *e) {} return b; }, (void **)&dot)) sHooks = [sHooks stringByAppendingString:@"dot "];
     sViews = [NSHashTable weakObjectsHashTable];
+    HookZoom();
     for (NSString *m in @[ @"didMoveToWindow", @"layoutSubviews" ]) if (RGAfter(@"SBIconView", m, ^(UIView *v) { TRY(Seen(v)); })) sHooks = [sHooks stringByAppendingFormat:@"%@ ", m];
     return YES;
 }
@@ -190,7 +238,7 @@ NSString *RGIconSizeNote(void) {
         if ([objc_getAssociatedObject(v, &kState) boolValue]) large++;
         UIView *l = Ask(v, @"labelView"); if (l && !l.hidden && Here(v)) names++;
     }
-    NSMutableString *s = [NSMutableString stringWithFormat:@"icon size large %d hooks %@ enlarged %d names left %d corrected %d last %@ error %@", sLarge, sHooks, large, names, sFixed, NSStringFromCGRect(sGot), sFailed];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"icon size large %d hooks %@ enlarged %d names left %d corrected %d last %@ folder zooms %d %@ to %@ error %@", sLarge, sHooks, large, names, sFixed, NSStringFromCGRect(sGot), sZooms, NSStringFromCGPoint(sZoomWas), NSStringFromCGPoint(sZoomNow), sFailed];
     for (NSString *k in sPlaces) [s appendFormat:@"\n   %d in %@", (int)[sPlaces countForObject:k], k];
     return s;
 }
