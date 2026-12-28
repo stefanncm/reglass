@@ -64,6 +64,8 @@ void RGGuardStart(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { Survived(); }];
 }
 
+BOOL RGGuardCounts(void) { return Count() == sBefore + 1; }   // the count could be written down
+
 // SpringBoard: a crash there takes the whole Home Screen along. Its start is counted until it has been
 // up for ten seconds, and so is each first use of a part Reglass changes (RGGuardHomePart, for example
 // Control Center opening) until five seconds later. The count from before goes back only when such a

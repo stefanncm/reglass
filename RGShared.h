@@ -34,6 +34,7 @@ BOOL RGGuardAllows(void);    // NO when this app crashed several times in a row 
 BOOL RGGuardHome(void);      // the same for SpringBoard, counted from its start
 void RGGuardHomePart(void);  // SpringBoard: before the first change to a part of it
 void RGGuardStart(void);     // while the app is loading
+BOOL RGGuardCounts(void);                      // it was written down, so a crash will be remembered
 void RGGuardTurn(void);      // every turn of the run loop: the app isn't stuck
 void RGGuardWorking(void);   // called just before Reglass changes something on screen
 

@@ -31,7 +31,7 @@ and 16.5.1.
 It changes nothing on the Home Screen, so it can be installed next to GlassKit 27.
 
 ## Safety
-- Never loads into daemons, extensions, iOS's hidden helper apps, Sileo, Zebra, Filza or Dopamine.
+- Never loads into daemons, extensions, iOS's hidden helper apps or Dopamine.
 - An app that crashes or freezes twice in a row is paused; Settings → Reglass → Try Paused Apps Again.
 - Each app has its own off switch: Settings → Reglass → Apps.
 - Glass never takes touches.

@@ -2691,6 +2691,11 @@ static void StartSearchFields(void) {
 // Pages the Home Screen shows itself, as the lists in a widget's settings: their search field and Cancel.
 void RGStartHomePages(void) { StartTurnCounter(); StartSearchFields(); }
 
+// The apps that can remove Reglass: only where a crash is sure to be remembered, so that it stays out the third time.
+static BOOL CanRemoveUs(void) {
+    return [@[ @"org.coolstar.SileoStore", @"xyz.willy.Zebra", @"me.apptapp.installer", @"com.tigisoftware.Filza" ] containsObject:NSBundle.mainBundle.bundleIdentifier ?: @""];
+}
+
 static BOOL WantedHere(void) {
     NSBundle *b = NSBundle.mainBundle;
     NSString *app = b.bundleIdentifier;
@@ -2700,9 +2705,8 @@ static BOOL WantedHere(void) {
     // Some background services are packaged as apps, like the one that delivers messages
     // (imagent.app). They live in the system's library; apps with an icon don't.
     if ([b.bundlePath containsString:@"/System/Library/"]) return NO;
-    // The apps needed to remove Reglass must work whatever Reglass does.
-    NSArray *rescue = @[ @"org.coolstar.SileoStore", @"xyz.willy.Zebra", @"me.apptapp.installer", @"com.tigisoftware.Filza", @"com.opa334.Dopamine", @"com.opa334.Dopamine-roothide" ];
-    if ([rescue containsObject:app]) return NO;
+    // The jailbreak itself must work whatever Reglass does: from there all tweaks can be turned off.
+    if ([app hasPrefix:@"com.opa334.Dopamine"]) return NO;
     // iOS's helper apps (screenshots, sharing, calls...) that never show an icon.
     if ([app hasPrefix:@"com.apple."] && [app rangeOfString:@"service" options:NSCaseInsensitiveSearch].location != NSNotFound) return NO;
     id tags = b.infoDictionary[@"SBAppTags"];
@@ -2746,6 +2750,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         RGLoadSettings();
         if (!RG.enabled || !RG.appOn || !RGGuardAllows()) return;
         RGGuardStart();
+        if (CanRemoveUs() && !RGGuardCounts()) return;
         StartTurnCounter();
 
         if (RG.tabBars) %init(TabBars);
