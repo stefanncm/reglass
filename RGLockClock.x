@@ -972,7 +972,7 @@ static void Step(void) {
             if (d < -.5) fall = walk = YES;   // but no finger is that fast: something was set, not moved
             if (set) walk = YES;
             if (!walk) fall = NO;
-            if (walk && d < -.2) fell = t;
+            if (walk && d < -.2 && !sTouch) fell = t;   // after a finger there is nothing to wait for: it stood still for .2 s (0.2.98)
             sNow = walk ? sNow + d * (1 - exp(-dt / (d < 0 ? fall || set ? .1 : finger ? .015 : .03 : .065))) : want;
             sUntil = MAX(sUntil, CACurrentMediaTime() + .2);
             Clock(time);
