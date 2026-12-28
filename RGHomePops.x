@@ -64,6 +64,7 @@ static void Pill(UIButton *b) {
         [box addSubview:[[RGGlassView alloc] initWithStyle:RGStyleGlass]]; [box addSubview:what];
         objc_setAssociatedObject(b, &kPill, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    if (plus) RGIconsMenu(b);
     CGRect r = CGRectZero;   // iOS's plate: the button is larger, for the finger
     for (NSString *k in @[ @"materialView", @"backgroundView" ]) {
         UIView *v = ViewIn(b, k);

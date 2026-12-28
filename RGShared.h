@@ -66,6 +66,12 @@ CGFloat RGSentLower(uint64_t state);
 void RGPosterGuard(BOOL begin);                 // RGGuard.m
 void RGStartHomePops(void);  // in SpringBoard, RGHomePops.x
 NSString *RGHomePopsNote(void);
+// RGIcons.m: icon styles and the Customise sheet, in SpringBoard
+void RGStartIcons(void);
+void RGRefreshIcons(void);                      // after a settings change
+void RGIconsMenu(UIButton *plus);               // + opens a menu
+UIColor *RGIconFolderColour(void);              // behind a closed folder's icons; nil: as usual
+NSString *RGIconsNote(void);
 void RGStartHomePages(void); // in SpringBoard, in Tweak.x
 BOOL RGHomeAllows(void);
 extern BOOL RGInHome;        // this process is SpringBoard

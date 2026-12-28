@@ -68,6 +68,7 @@ static NSString *Text(void) {
     }
     [s appendFormat:@"\n%@\n", RGLockClockNote()];
     [s appendFormat:@"%@\n", RGHomePopsNote()];
+    [s appendFormat:@"%@\n", RGIconsNote()];
     [s appendFormat:@"customise page seen %llx clock %llx\n", RGGetState(kRGSeen), RGGetState(kRGClock)];
     [s appendString:Widgets(windows)];
     if (RG.keyboard && RGKeyboardNote()) [s appendFormat:@"\n-- keyboard\n%@", RGKeyboardNote()];
@@ -94,9 +95,10 @@ void RGStartHome(void) {
     int token;
     notify_register_dispatch(kRGHome, &token, dispatch_get_main_queue(), ^(int t) { Later(); });
     // The settings as they are now, also for what is described.
-    notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); if (sAllowed) { RGRefreshHomeGlass(); RGRefreshLockClock(); } });
+    notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); if (sAllowed) { RGRefreshHomeGlass(); RGRefreshLockClock(); RGRefreshIcons(); } });
     if (sAllowed) RGStartHomeGlass();
     if (sAllowed) RGStartLockClock();
+    if (sAllowed) RGStartIcons();
     if (sAllowed) RGStartHomePops();
     if (sAllowed && RG.iconMenu) RGStartMenus();
     if (sAllowed && RG.searchBars) RGStartHomePages();

@@ -127,7 +127,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
         alpha = _part == RGPartIcon ? (dark ? .36f : .08f) + .25f * g : _part == RGPartFolder ? (dark ? .40f : .08f) + .25f * g : (dark ? .42f : .10f) + .25f * g;
         if (_part == RGPartNote) alpha *= NoteShade();
     }
-    self.backgroundColor = [UIColor colorWithWhite:white alpha:alpha];
+    self.backgroundColor = (_part == RGPartIcon ? RGIconFolderColour() : nil) ?: [UIColor colorWithWhite:white alpha:alpha];
     [self setNeedsLayout];
 }
 
