@@ -194,14 +194,21 @@ static UILabel *FindLabel(UIView *v) {
     return nil;
 }
 
+// iOS 27.0.1 shrinks and grows it in .15 s without a bounce (measured frame by frame).
+static void Shrink(void (^layout)(void)) {
+    static const CGFloat fast = 2 * M_PI / .15;
+    UISpringTimingParameters *t = [[UISpringTimingParameters alloc] initWithMass:1 stiffness:fast * fast damping:2 * fast initialVelocity:CGVectorMake(0, 0)];
+    UIViewPropertyAnimator *a = [[UIViewPropertyAnimator alloc] initWithDuration:0 timingParameters:t];
+    [a addAnimations:layout];
+    [a startAnimation];
+}
+
 static void SetMini(UITabBar *b, BOOL mini) {
     RGTabState *s = TabState(b, NO);
     if (!s.on || s.mini == mini) return;
     s.mini = mini;
     [b setNeedsLayout];
-    [UIView animateWithDuration:.45 delay:0 usingSpringWithDamping:.82 initialSpringVelocity:0
-                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                     animations:^{ [b layoutIfNeeded]; } completion:nil];
+    Shrink(^{ [b layoutIfNeeded]; });
 }
 
 // iOS 27 shows the other tabs in black or white, not grey.
@@ -2200,11 +2207,10 @@ static void ButtonWasBuilt(UIView *v) {
 
 // ------------------------------------------------------- shrink on scrolling ---
 
-// Small while the page moves, up or down, and back by itself once it has come to rest. A finger that holds the page
-// still is still scrolling.
-static const CFTimeInterval kRest = .3;
+// As on iOS 27.0.1: small once the page goes down, and it stays that, at rest and on the way up, until the page is back at
+// its top. Or until it is tapped, another tab is picked or the page is left.
 static __weak UIScrollView *sMoving; static __weak UIView *sSmall;   // a tab bar or a toolbar
-static CFTimeInterval sMovedAt; static CGFloat sFrom, sWas;
+static CFTimeInterval sMovedAt; static CGFloat sFrom;   // where the page began to go down
 
 static UITabBarController *TabController(UIViewController *c) {
     if ([c isKindOfClass:UITabBarController.class]) return (UITabBarController *)c;
@@ -2230,39 +2236,46 @@ static void SetRow(UIView *bar, BOOL mini) {
     UIView *stack = StackIn(bar, 5);
     if (!stack) return;
     [stack setNeedsLayout];
-    [UIView animateWithDuration:.45 delay:0 usingSpringWithDamping:.82 initialSpringVelocity:0
-                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                     animations:^{ [stack layoutIfNeeded]; } completion:nil];
+    Shrink(^{ [stack layoutIfNeeded]; });
 }
 static void SetSmall(UIView *bar, BOOL small) {
     if ([bar isKindOfClass:UITabBar.class]) SetMini((UITabBar *)bar, small); else SetRow(bar, small);
 }
 
-static void WaitForRest(void) {
+static BOOL IsSmall(UIView *bar) {
+    return [bar isKindOfClass:UITabBar.class] ? TabState((UITabBar *)bar, NO).mini : objc_getAssociatedObject(bar, &kMiniKey) != nil;
+}
+static void Grow(void) { UIView *b = sSmall; sSmall = nil; if (b) TRY(SetSmall(b, NO)); }
+
+static CGFloat TopOf(UIScrollView *v) { return -v.adjustedContentInset.top; }
+static CGFloat EndOf(UIScrollView *v) { return v.contentSize.height + v.adjustedContentInset.bottom - v.bounds.size.height; }
+
+// Not every way back tells: another page is opened, or a tap on the status bar brings this one to its top.
+static void WhileSmall(void) {
     static BOOL waiting;
     if (waiting) return;
     waiting = YES;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         waiting = NO;
         UIScrollView *v = sMoving; UIView *b = sSmall;
         if (!b) return;
-        if (v.window && (v.dragging || v.decelerating || CACurrentMediaTime() - sMovedAt < kRest)) { WaitForRest(); return; }
-        sSmall = nil; sMoving = nil;
-        TRY(SetSmall(b, NO));
+        if (!IsSmall(b)) { sSmall = nil; if (v) sFrom = v.contentOffset.y; return; }   // tapped
+        if (!v.window || v.contentOffset.y <= TopOf(v) + 4 || EndOf(v) - TopOf(v) < 80) Grow(); else WhileSmall();
     });
 }
 
 static void Scrolled(UIScrollView *v) {
     if (!RG.shrink || !v.window || !(v.dragging || v.decelerating)) return;
-    CGFloat y = v.contentOffset.y, top = -v.adjustedContentInset.top, h = v.bounds.size.height;
-    CGFloat end = v.contentSize.height + v.adjustedContentInset.bottom - h;
-    if (h < 300 || end - top < 80) return;                     // small or sideways lists
+    CGFloat y = v.contentOffset.y, top = TopOf(v), end = EndOf(v);
+    if (v.bounds.size.height < 300 || end - top < 80) return;   // small or sideways lists
     CFTimeInterval now = CACurrentMediaTime();
     if (v != sMoving && sMoving.window && now - sMovedAt < .1) return;   // one inside the other: the first counts
-    if (v != sMoving || (!sSmall && now - sMovedAt > kRest)) { sMoving = v; sFrom = sWas = y; sMovedAt = now; return; }   // a new scroll begins
-    if (y == sWas) return;
-    sWas = y; sMovedAt = now;
-    if (sSmall || y <= top + 4 || y > end - 4 || fabs(y - sFrom) < 24) return;   // pulling at the top or the end isn't scrolling
+    if (v != sMoving) { sMoving = v; sFrom = y; }
+    sMovedAt = now;
+    if (sSmall && !IsSmall(sSmall)) { sSmall = nil; sFrom = y; }   // tapped: only going on down makes it small again
+    if (y <= top + 4) { sFrom = top; if (sSmall) Grow(); return; }
+    if (y < sFrom) sFrom = y;
+    if (sSmall || y > end - 4 || y - sFrom < 24) return;   // pulling at the end isn't scrolling
     UIResponder *r = v;
     while (r && ![r isKindOfClass:UITabBarController.class]) r = r.nextResponder;
     UITabBarController *t = (UITabBarController *)r ?: TabController(v.window.rootViewController);
@@ -2270,8 +2283,9 @@ static void Scrolled(UIScrollView *v) {
     if (!bar) bar = RowIn(v.window, 14);
     if (!bar) return;
     SetSmall(bar, YES);
+    if (!IsSmall(bar)) { sFrom = y; return; }
     sSmall = bar;
-    WaitForRest();
+    WhileSmall();
 }
 
 %group Shrink
