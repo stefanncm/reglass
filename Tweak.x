@@ -1229,6 +1229,18 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             for (NSUInteger i = 1; even && i < one.count; i++) if (fabs(((UIView *)one[i]).center.x - ((UIView *)one[i - 1]).center.x - step) > step * .3) even = NO;
             if (even && b - a > bar.bounds.size.width * .5) runs = [NSMutableArray arrayWithObject:one];
         }
+        // Symbols with a word under each (Filza, while files are picked) are one bar too, like tabs: a piece of glass for
+        // each doesn't fit next to each other.
+        BOOL tabs = tool && all && words && runs.count > 2 && runs.count < 7;
+        if (tabs) {
+            NSMutableArray *one = [NSMutableArray new];
+            for (NSArray *g in runs) {
+                [one addObjectsFromArray:g];
+                BOOL t = NO; CGRect q = g.count == 1 ? ButtonGlyphs(g[0], &t) : CGRectNull;
+                if (!t || CGRectIsNull(q) || q.size.height < 30 || q.size.height > 60 || q.size.width > 90) tabs = NO;
+            }
+            if (tabs) runs = [NSMutableArray arrayWithObject:one];
+        }
         BOOL alone = tool && runs.count == 1 && runs[0].count > 3 && !words;
         objc_setAssociatedObject(bar, &kRowKey, alone ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (!alone) objc_setAssociatedObject(bar, &kMiniKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1256,6 +1268,17 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             BOOL lines = !title && text && u.size.height > h - 10 && u.size.height < 60;
             if (lines) mid = CGRectGetMidY(u);
             CGFloat tall = lines ? u.size.height + 14 : row ? kRowHeight : h, drop = row && lift < 1 ? RowDrop(bar) : 0;
+            CGFloat slot = 0;
+            if (tabs) {
+                CGFloat widest = 0, middle = [bar convertPoint:CGPointMake(barWidth / 2, 0) toView:host].x;
+                for (UIView *v in group) { BOOL t = NO; widest = MAX(widest, ButtonGlyphs(v, &t).size.width); }
+                slot = MIN(MAX(widest + 14, 66), (barWidth - 2 * kBarMargin - 12) / count);
+                for (NSUInteger i = 0; i < count; i++) {
+                    UIView *v = group[i]; BOOL t = NO;
+                    closer[i] = middle + slot * (i - (count - 1) / 2.) - (v.center.x - v.bounds.size.width / 2 + CGRectGetMidX(ButtonGlyphs(v, &t)));
+                }
+                u = CGRectMake(middle - slot * count / 2, u.origin.y, slot * count, u.size.height);
+            }
             if (!title && !text && count > 2) {
                 CGFloat at[count], half[count], widest = 0; BOOL known = YES;
                 for (NSUInteger i = 0; i < count; i++) {
@@ -1275,6 +1298,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             }
             // One symbol is a circle; words and groups are capsules.
             CGFloat w = !text && group.count == 1 && u.size.width <= 34 ? h : MAX(tall, u.size.width + 2 * (text ? kTextPad : row ? kIconPad + 6 : kIconPad));
+            if (tabs) w = u.size.width + 12;
             CGRect r = CGRectMake(CGRectGetMidX(u) - w / 2, mid - tall / 2, w, tall);
             CGRect inBar = [host convertRect:r toView:bar];
             CGFloat dx = 0;
@@ -1463,9 +1487,43 @@ static void LateButtons(void) {
     }
 }
 
+// The word in a button gets its place in the layout of the control inside it, which comes after the button's own: the
+// glass was measured before that and stood beside "Recover" in Files. So that layout is done first, and when something
+// has changed all the same, the bar is looked at once more a moment later.
+static void Settle(UIView *v, int depth) {
+    for (UIView *k in v.subviews) {
+        if ([k isKindOfClass:RGGlassView.class]) continue;
+        if ([k isKindOfClass:UIControl.class] || depth == 2) [k layoutIfNeeded];
+        if (depth > 0) Settle(k, depth - 1);
+    }
+}
+static char kSeenKey, kAgainKey;
+static void LookAgain(UIStackView *stack) {
+    NSMutableString *now = [NSMutableString new];
+    for (UIView *v in stack.arrangedSubviews) {
+        if (v.hidden) continue;
+        BOOL text = NO; CGRect q = ButtonGlyphs(v, &text);
+        [now appendFormat:@"%.0f %.0f %.0f %.0f|", v.center.x, v.bounds.size.width, CGRectIsNull(q) ? -1 : CGRectGetMidX(q), CGRectIsNull(q) ? -1 : q.size.width];
+    }
+    if ([now isEqualToString:objc_getAssociatedObject(stack, &kSeenKey)]) return;
+    objc_setAssociatedObject(stack, &kSeenKey, now, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    if (objc_getAssociatedObject(stack, &kAgainKey)) return;
+    objc_setAssociatedObject(stack, &kAgainKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIStackView *weak = stack;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIStackView *st = weak; if (!st) return;
+        objc_setAssociatedObject(st, &kAgainKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [st setNeedsLayout];
+    });
+}
+
 static void LayoutStack(UIStackView *stack) {
     UIView *bar = ButtonBar(stack, 6);
     if (!bar) return;
+    if ([bar isKindOfClass:UIToolbar.class] && ToolbarOn((UIToolbar *)bar)) {
+        [UIView performWithoutAnimation:^{ for (UIView *v in stack.arrangedSubviews) Settle(v, 2); }];
+        LookAgain(stack);
+    }
     if (gPhotos) { if (!gStacks) gStacks = [NSHashTable weakObjectsHashTable]; [gStacks addObject:stack]; }
     BOOL nav = [bar isKindOfClass:UINavigationBar.class];
     BOOL on = nav ? NavOn((UINavigationBar *)bar) : ToolbarOn((UIToolbar *)bar);
