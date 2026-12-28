@@ -863,6 +863,10 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
     static CFTimeInterval still, gone; static CGFloat before = -1e4, first = 1e6; CFTimeInterval at_ = CACurrentMediaTime();
     BOOL none = top > 1e5;
     if (!none) {
+        // Taken by a finger so soon that nobody had seen it at rest: where it was taken counts, if that's lower. It was at
+        // 442 but still counted as 281, and the clock went up with the first swipe (0.3.1). Higher up it's only flying by.
+        static BOOL held; if (sTouch && !held && sRestTop < 1e5 && before > sRestTop) sRestTop = before;
+        held = sTouch;
         if (fabs(top - before) > .3 || sTouch) still = at_;
         before = top; gone = 0;
         if (at_ - still > .07) {
@@ -986,6 +990,7 @@ static void Step(void) {
         } else if (fabs(want - sNow) > .002) {   // a jump is walked, a finger is followed
             static BOOL walk, fall; static CFTimeInterval last, free, drop, fell;
             CFTimeInterval t = CACurrentMediaTime(); double d = want - sNow, dt = MIN(MAX(t - last, 0), 1 / 30.);
+            if (t - last > .1) free = drop = 0;   // left over from an earlier time: it didn't wait then
             last = t;
             sUntil = MAX(sUntil, t + .2);
             // The list is put at its end for a moment, then its animation starts far below that: the clock had begun to
@@ -995,7 +1000,7 @@ static void Step(void) {
             // once would push the widgets into them, so wait until they are seen on their way. Once it grows it goes on:
             // it had jumped a bit, stopped for five frames and gone on (0.2.96).
             if (d > .06 && d <= .25) walk = YES;
-            if (d <= .25 || walk) free = 0;
+            if (d <= .25 || walk || sTouch) free = 0;   // down with a finger at once
             else if (!free) free = t;
             if (free && t - free < .06) { Widgets(screen); Hold(time, screen); return; }
             free = 0;
