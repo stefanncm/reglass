@@ -258,7 +258,7 @@ static void Refresh(BOOL all) {
         Work_out(); Shade();
         for (UIView *v in sIcons.allObjects) if (all || OnScreen(v)) Apply(v);
         for (UIView *v in sBadges.allObjects) if (all || OnScreen(v)) Tone(v, YES);
-        if (!all) { if (sLook == RGIconClear) RGRecolourWidgets(); return; }
+        if (!all) { if (sLook == RGIconClear) RGRecolourClear(); return; }
         static uint64_t made; if (made == Key()) return;   // the folders have them already
         made = Key();
         NSHashTable *caches = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
@@ -281,8 +281,11 @@ static void Changed(void) {
 
 UIColor *RGIconFolderColour(void) {   // behind the small icons of a closed folder
     int look = sLook; if (look < RGIconClear) return nil;
-    if (look == RGIconClear) return [UIColor colorWithWhite:1 alpha:.52];   // TODO: the dark one has not been measured
     float t[3], k = look == RGIconTintLight ? .62f : .30f; Parts(sRGB, t);
+    if (look == RGIconClear) {   // measured: light grey (202 on 149), the dark one like the icons (22)
+        float a = .52f + .35f * t[0], lit = .52f - .503f * t[0];
+        return [UIColor colorWithWhite:lit / a alpha:a];
+    }
     return [UIColor colorWithRed:t[0] * k green:t[1] * k blue:t[2] * k alpha:.85];
 }
 
