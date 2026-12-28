@@ -4,6 +4,7 @@
 #include "RGIconArt.h"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 static float clamp(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 static float smooth(float x, float a, float b) { float t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
@@ -65,6 +66,36 @@ static float fit(const float *p, const unsigned char *a, int n, int out, int in,
     return got > n / step ? (float)good / got : 0;
 }
 
+// Where a symbol ends, a point is part symbol, part plate. How much of each: its distance from the plate against that
+// of the full colour next to it, in the same direction of colour (from GlassKit 27). The plate's part is then taken
+// out of the colour, or a line of the old plate stays around everything. Such points come back as -1 - weight.
+static void edges(const float *p, const unsigned char *a, float *d, int n, float still, float full, const Plate *q, float *u) {
+    int r = n >= 120 ? 3 : 2; size_t N = (size_t)n * n;
+    unsigned char *near = calloc(N, 1); float *w = malloc(N * sizeof *w);
+    if (near && w) {
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) if (a[y * n + x] > 128 && d[y * n + x] < still + .04f)
+            for (int j = y - r; j <= y + r; j++) if (j >= 0 && j < n) for (int i = x - r; i <= x + r; i++) if (i >= 0 && i < n) near[j * n + i] = 1;
+        for (size_t i = 0; i < N; i++) w[i] = -1;
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+            int i = y * n + x; if (!near[i] || a[i] < 128 || d[i] <= still) continue;
+            float fy = (float)y / n, fx = (float)x / n, e[3], v[3], top = d[i], len = 0;
+            for (int k = 0; k < 3; k++) { e[k] = plateAt(q, k, fy, fx); v[k] = p[3 * i + k] - e[k]; len += v[k] * v[k]; }
+            for (int j = y - r; j <= y + r; j++) if (j >= 0 && j < n) for (int l = x - r; l <= x + r; l++) if (l >= 0 && l < n) {
+                int o = j * n + l; if (a[o] < 128 || d[o] <= top) continue;
+                float dot = 0, far = 0;
+                for (int k = 0; k < 3; k++) { float t = p[3 * o + k] - e[k]; dot += t * v[k]; far += t * t; }
+                if (dot > 0 && dot * dot > .85f * len * far) top = d[o];
+            }
+            if (top < full) continue;   // no solid colour beside it: a soft shadow
+            float g = clamp((d[i] - still * .6f) / (top - still * .6f), 0, 1), k0 = fmaxf(d[i] / top, .3f);
+            w[i] = g;
+            for (int k = 0; k < 3; k++) u[3 * i + k] = clamp(e[k] + v[k] / k0, 0, 1);
+        }
+        for (size_t i = 0; i < N; i++) if (w[i] >= 0) d[i] = -1 - w[i];
+    }
+    free(near); free(w);
+}
+
 int RGIconArt(unsigned char *px, int n, RGIconLook look, const float tint[3]) {
     if (n < 16 || n > 1100) return 0;
     size_t N = (size_t)n * n;
@@ -74,6 +105,9 @@ int RGIconArt(unsigned char *px, int n, RGIconLook look, const float tint[3]) {
         a[i] = px[4 * i + 3];
         for (int k = 0; k < 3; k++) p[3 * i + k] = a[i] ? fminf(px[4 * i + k] / (float)a[i], 1) : 0;
     }
+    float *u = malloc(N * 3 * sizeof *u);   // the symbol's own colours, without the plate that shines through at its edges
+    if (!u) { free(p); free(m); free(a); return 0; }
+    memcpy(u, p, N * 3 * sizeof *u);
     Plate q0 = { {{0}}, 3 }; float plate[3] = {0};
     int bent = 0, rim = n / 60 > 0 ? n / 60 : 1;
     int ok = fit(p, a, n, 14, 24, 0, .05f, &q0) > .9f;
@@ -90,9 +124,12 @@ int RGIconArt(unsigned char *px, int n, RGIconLook look, const float tint[3]) {
             shown++; if (d > .08f) count(&far, d);
         }
         float T = far.all ? clamp(at(&far, .7f) * .6f, .12f, .4f) : .3f;
+        edges(p, a, m, n, bent ? .1f : .05f, T, &q0, u);
         for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
             int i = y * n + x;
-            m[i] = x < rim || y < rim || x >= n - rim || y >= n - rim ? 0 : smooth(m[i], bent ? .1f : .04f, bent ? fmaxf(T, .25f) : T);   // not iOS's thin line around light icons
+            if (m[i] < 0) m[i] = -m[i] - 1; else   // an edge, worked out already
+            m[i] = smooth(m[i], bent ? .1f : .04f, bent ? fmaxf(T, .25f) : T);
+            if (x < rim || y < rim || x >= n - rim || y >= n - rim) m[i] = 0;   // not iOS's thin line around light icons
             if (a[i] >= 128 && m[i] > .9f) solid++;
         }
         for (int k = 0; k < 3; k++) plate[k] = plateAt(&q0, k, .5f, .5f);
@@ -101,30 +138,35 @@ int RGIconArt(unsigned char *px, int n, RGIconLook look, const float tint[3]) {
 
     // Its brightness: one colour becomes white, several keep their differences.
     Hist L = {{0}, 0}; double colourful = 0;
-    for (size_t i = 0; i < N; i++) if (a[i] >= 128 && (!ok || m[i] > .9f)) { count(&L, lum(p + 3 * i)); colourful += hue(p + 3 * i); }
+    for (size_t i = 0; i < N; i++) if (a[i] >= 128 && (!ok || m[i] > .9f)) { count(&L, lum(u + 3 * i)); colourful += hue(u + 3 * i); }
     float lo = at(&L, ok ? .04f : .02f), hi = at(&L, ok ? .96f : .98f);
     int neutral = L.all && colourful / L.all < .12, flat = ok && (hi - lo < .12f || at(&L, .8f) - at(&L, .1f) < (neutral && at(&L, .8f) < lum(plate) - .3f ? .2f : .05f));
-    // One big coloured shape with something on it (a compass on a disc) is a plate of its own: what is on it shows,
-    // also where that has the colour of the plate around it.
+    // One coloured shape with something on it (a compass on a disc, an arrow on a box) is a plate of its own. In Dark
+    // it stays, with what is on it, also where that has the colour of the plate around it. In the others a very big
+    // one goes the way of the plate and what is on it shows.
     unsigned char *on = 0;
-    if (ok && !neutral && solid > shown * .42) {
+    if (ok && !neutral && solid > shown * (look == RGIconDark ? .28 : .5)) {
         Plate q1 = { {{0}}, 3 }; int *way = malloc(N * sizeof *way);
-        if (fit(p, a, n, 0, 0, m, .08f, &q1) > .55f && way && (on = malloc(N))) {
+        if (fit(u, a, n, 0, 0, m, .08f, &q1) > .55f && way && (on = malloc(N))) {
             // Everything that can be reached from the edge without crossing the shape lies outside of it.
-            int have = 0;
+            int have = 0, x0 = n, x1 = 0, y0 = n, y1 = 0;
             for (size_t i = 0; i < N; i++) on[i] = 1;
             for (int i = 0; i < n; i++) { int e[4] = { i, (n - 1) * n + i, i * n, i * n + n - 1 }; for (int j = 0; j < 4; j++) if (on[e[j]]) { on[e[j]] = 0; way[have++] = e[j]; } }
             while (have) {
                 int i = way[--have], x = i % n, y = i / n, e[4] = { x ? i - 1 : -1, x < n - 1 ? i + 1 : -1, y ? i - n : -1, y < n - 1 ? i + n : -1 };
-                for (int j = 0; j < 4; j++) if (e[j] >= 0 && on[e[j]] && m[e[j]] < .5f) { on[e[j]] = 0; way[have++] = e[j]; }
+                for (int j = 0; j < 4; j++) if (e[j] >= 0 && on[e[j]] && (m[e[j]] < .5f || a[e[j]] < 128)) { on[e[j]] = 0; way[have++] = e[j]; }
             }
-            long some = 0;
+            long some = 0, whole = 0; int r = n >= 120 ? 3 : 2;
             for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
                 int i = y * n + x; if (!on[i]) continue;
-                float e = smooth(off(&q1, p + 3 * i, (float)y / n, (float)x / n), .06f, .3f);
+                whole++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+                int brim = 0;   // the shape's own edge is no part of what is on it
+                for (int j = -r; j <= r && !brim; j++) for (int k = -r; k <= r; k++) if (y + j < 0 || y + j >= n || x + k < 0 || x + k >= n || !on[i + j * n + k]) { brim = 1; break; }
+                float e = brim ? 0 : smooth(off(&q1, p + 3 * i, (float)y / n, (float)x / n), .06f, .3f);
                 on[i] = (unsigned char)(1 + 254 * e + .5f); if (e > .9f) some++;
             }
-            if (some < shown * .01 || some > shown * .3) { free(on); on = 0; }
+            // Full enough for a box or a disc: the hole in a letter is no sign on a plate.
+            if (some < shown * .008 || some > whole * .35 || whole < .74 * (x1 - x0 + 1.) * (y1 - y0 + 1.)) { free(on); on = 0; }
         }
         free(way);
     }
@@ -133,12 +175,12 @@ int RGIconArt(unsigned char *px, int n, RGIconLook look, const float tint[3]) {
 
     for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
         int i = y * n + x; if (!a[i]) continue;
-        const float *c = p + 3 * i; float g = m[i], fy = (float)y / n, out[3], see = 1;
+        const float *c = u + 3 * i; float g = m[i], fy = (float)y / n, out[3], see = 1;
         float v = flat ? 1 : clamp((lum(c) - lo) / fmaxf(hi - lo, .1f), 0, 1);
         if (!flat && ok) v = neutral ? .2f + .8f * v : .62f + .38f * v;
         if (on) {   // on the shape: white shows white, a colour a little less; the shape itself is only a hint
             float e = on[i] / 255.f;
-            if (look >= RGIconClear) { v = (.55f + .45f * lum(c)) * e + .45f * (1 - e); g = on[i] ? .2f + .8f * e : g * .2f; }
+            if (look >= RGIconClear) { v = (.55f + .45f * lum(p + 3 * i)) * e + .45f * (1 - e); g = on[i] ? .2f + .8f * e : g * .2f; }
         }
         if (look == RGIconDark) {
             if (!ok) for (int k = 0; k < 3; k++) out[k] = c[k] * .82f;
@@ -147,7 +189,7 @@ int RGIconArt(unsigned char *px, int n, RGIconLook look, const float tint[3]) {
                 for (int k = 0; k < 3; k++) { here[k] = plateAt(&q0, k, fy, (float)x / n); top = fmaxf(top, here[k]); }
                 for (int k = 0; k < 3; k++) {
                     float s = neutral && hue(plate) > .2f ? here[k] / fmaxf(top, .01f) * fmaxf(top, .86f) * (1.03f - .15f * fy) * v : neutral ? v * (.97f - .12f * fy) : c[k] * (big < .75f ? .75f / fmaxf(big, .2f) : 1);
-                    out[k] = on && on[i] > 1 ? c[k] * (.96f - .04f * fy) : base * (1 - g) + clamp(s, 0, 1) * g;
+                    out[k] = on && on[i] > 1 ? p[3 * i + k] * (.96f - .04f * fy) : base * (1 - g) + clamp(s, 0, 1) * g;
                 }
             }
         } else {
@@ -173,6 +215,6 @@ int RGIconArt(unsigned char *px, int n, RGIconLook look, const float tint[3]) {
         for (int k = 0; k < 3; k++) px[4 * i + k] = (unsigned char)(clamp(out[k], 0, 1) * A + .5f);
         px[4 * i + 3] = (unsigned char)(A + .5f);
     }
-    free(p); free(m); free(a); free(on);
+    free(p); free(u); free(m); free(a); free(on);
     return ok ? 2 : 1;
 }
