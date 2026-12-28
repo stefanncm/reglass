@@ -773,6 +773,19 @@ static CGFloat Beyond(id v) {
     UIEdgeInsets i = s.adjustedContentInset;
     return MAX(s.contentOffset.y - MAX(-i.top, s.contentSize.height + i.bottom - s.bounds.size.height), 0);
 }
+// What is inside a notification can still be on its way while the notification itself is at its end already.
+static CGFloat Lag(CALayer *l) {
+    if (sRest) return 0;
+    CGFloat y = 0;
+    for (int i = 0; l && i < 4; i++) {
+        CALayer *big = nil; for (CALayer *k in l.sublayers) if (!k.hidden && k.bounds.size.height > big.bounds.size.height) big = k;
+        CALayer *p = big.animationKeys.count ? big.presentationLayer : nil;
+        if (p) y += p.frame.origin.y - big.frame.origin.y;
+        l = big;
+    }
+    return y;
+}
+static NSString *sFirstOne = @"-";   // the notification at the top: what it is and what moves it, for the report
 static void Look(CALayer *l, CGFloat zero, float alpha, int deep, CGFloat high, CGFloat *top) {
     for (CALayer *k in l.sublayers.copy) {
         CALayer *p = Seen(k);
@@ -783,7 +796,11 @@ static void Look(CALayer *l, CGFloat zero, float alpha, int deep, CGFloat high, 
         if ([v isKindOfClass:UIView.class]) {
             NSString *is = NSStringFromClass([v class]);
             if (([is hasPrefix:@"NCNotificationList"] && [is hasSuffix:@"Cell"]) || [is isEqualToString:@"NCNotificationListSectionHeaderView"] || [is hasPrefix:@"CSAdjunctItem"]) {
-                if (f.size.height >= 4 && y + f.size.height > 0 && y < high) *top = MIN(*top, y);
+                CGFloat lag = Lag(k); y += lag;
+                if (f.size.height >= 4 && y + f.size.height > 0 && y < high && y < *top) {
+                    *top = y;
+                    if (!sRest) sFirstOne = [NSString stringWithFormat:@"%@ %.0f %.0f %d", [is hasPrefix:@"NCNotificationList"] ? [is substringFromIndex:18] : is, y - lag - p.frame.origin.y + k.frame.origin.y, lag, (int)k.animationKeys.count];
+                }
                 continue;
             }
         }
@@ -807,6 +824,7 @@ static CGFloat HighOf(CALayer *l, CALayer *sheet) {
 
 // The clock that is to be seen and the height it should have now. NO: there is none.
 static CGFloat sPush;   // how far the notifications push the clock up
+static double sBare;    // the height wanted, also below the lowest
 static CGFloat sPlace, sTopNow;   // where the clock is with that, 0: at its own place; and where the list begins
 static BOOL sHeld;      // iOS has taken the clock and the date away, and they are kept
 static BOOL Wanted(UIView **time, UIView **screen, double *want) {
@@ -832,7 +850,7 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
             if (end < 1e5 && over > 0 && over < 28) { CGFloat x = 1 - over / 28; top += over * MIN(1, x * 1.5); }
         }
     }
-    double w = Taller();
+    double w = Taller(); sBare = w;
     RGClock *g = objc_getAssociatedObject(t, &kClock);
     if (g && !g.hidden && !CGRectIsNull(g.ink) && top < 1e5) {
         CGFloat one = g.ink.size.height / sNow;
@@ -842,7 +860,7 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
             w = MIN(room, full);
             // It gives way a little before the notifications touch it, slowly at first: waiting for the touch looked like a push.
             if (soft > .05 && near > 0) w -= near * near / (4 * soft);
-            w = MAX(w, 1);
+            sBare = w; w = MAX(w, 1);
         }
     }
     // iOS can put the clock back in its place while the list still slides down over it: then it's held above the list.
@@ -891,15 +909,15 @@ static void Hold(UIView *time, UIView *screen) {
 }
 
 // The last movement, for the report: milliseconds, where the list begins, the height wanted and the one it has, the push.
-static NSMutableArray<NSString *> *sTrack;
+static NSMutableArray<NSString *> *sTrack, *sKept;   // kept: the last one in which the list was let go
 static void Track(double want) {
     static CFTimeInterval began, last; CFTimeInterval t = CACurrentMediaTime();
     static NSString *was;
-    NSString *s = [NSString stringWithFormat:@"%.0f %.2f %.2f %.0f", sTopNow > 1e5 ? -1 : sTopNow, want, sNow, sPush];
+    NSString *s = [NSString stringWithFormat:@"%.0f %.2f %.2f %.0f%@", sTopNow > 1e5 ? -1 : sTopNow, sBare, sNow, sPush, sTouch ? @" t" : @""];
     if ([s isEqualToString:was]) return;
     if (!sTrack || t - last > .7) { sTrack = [NSMutableArray new]; began = t; }
     was = s; last = t;
-    if (sTrack.count < 110) [sTrack addObject:[NSString stringWithFormat:@"%.0f %@", (t - began) * 1000, s]];
+    if (sTrack.count < 110) [sTrack addObject:[NSString stringWithFormat:@"%.0f %@ (%@)", (t - began) * 1000, s, sFirstOne]];
 }
 
 static void Step(void) {
@@ -907,7 +925,26 @@ static void Step(void) {
         UIView *time = nil, *screen = nil; double want = 1;
         if (!Wanted(&time, &screen, &want)) { sUntil = 0; return; }
         Track(want);
-        if (fabs(want - sNow) > .002) {   // a jump is walked, a finger is followed
+        // The finger lets go: iOS sets the list past its end and lets it come back, the more so the faster it was. The clock
+        // went with it, 10 points down and up again, though the list to be seen was far below (0.2.97). So where it will
+        // stop is worked out from how fast it comes back, and the clock goes there and no further.
+        static BOOL thrown; static double was, ends[3]; static int known; static CFTimeInterval before, since, still;
+        CFTimeInterval at = CACurrentMediaTime(); double gone = MIN(MAX(at - before, .004), .05), bare = sBare;
+        BOOL list = sTopNow < 1e5;
+        if (sTouch || !list) thrown = NO;
+        else if (!thrown && at - before < .3 && bare < was - .04) { thrown = YES; since = still = at; known = 0; sKept = sTrack; }
+        else if (thrown) {
+            ends[known++ % 3] = MIN(Taller(), bare + MAX((bare - was) / gone, 0) * .071);
+            if (fabs(bare - was) > .003) still = at;
+            if (at - still > .09 || at - since > .8) thrown = NO;
+        }
+        before = at; was = bare;
+        if (thrown) {
+            double end = 0; int n = MIN(known, 3); for (int i = 0; i < n; i++) end += ends[i] / n;
+            end = MAX(end, 1);
+            if (n && end < sNow - .001) { sNow += (end - sNow) * (1 - exp(-gone / .1)); Clock(time); }
+            sUntil = MAX(sUntil, at + .3);
+        } else if (fabs(want - sNow) > .002) {   // a jump is walked, a finger is followed
             static BOOL walk, fall; static CFTimeInterval last, free, drop, fell;
             CFTimeInterval t = CACurrentMediaTime(); double d = want - sNow, dt = MIN(MAX(t - last, 0), 1 / 30.);
             last = t;
@@ -926,7 +963,7 @@ static void Step(void) {
             // The same the other way: the list is put at its end a moment before its animation is there to be asked.
             if (d >= -.5 || fall) drop = 0; else if (!drop) drop = t;
             if (drop && t - drop < .03) { Widgets(screen); Hold(time, screen); return; }
-            if (fabs(d) > .25) walk = YES; else if (fabs(d) < .012) walk = NO;
+            if (fabs(d) > .25) walk = YES; else if (fabs(d) < .005) walk = NO; else if (d > .008 && !sTouch) walk = YES;
             BOOL finger = d < 0 && d > -.5 && t - sScroll < .15 && !fall;
             if (finger) walk = d < -.2;   // under a finger there is nothing to smooth, but for a sudden step
             // The finger lets go: iOS sets the list to its end and lets it slide there. The clock slides along instead of
@@ -1123,4 +1160,4 @@ static NSString *RGClockText(void) {   // its characters by number: digits only 
     return s;
 }
 
-NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"first font %@ %d clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d held %d push %.0f hooks %@ times %d %@ error %@\n   moved: %@", sFirstName, sFirst, RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHeld, sPush, sHooks, (int)sTimes.count, sLast, sFailed, [sTrack componentsJoinedByString:@" | "] ?: @"-"]; }
+NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"first font %@ %d clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d held %d push %.0f hooks %@ times %d %@ error %@\n   moved: %@", sFirstName, sFirst, RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHeld, sPush, sHooks, (int)sTimes.count, sLast, sFailed, [sKept ?: sTrack componentsJoinedByString:@" | "] ?: @"-"]; }
