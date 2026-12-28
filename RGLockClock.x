@@ -828,6 +828,7 @@ static CGFloat HighOf(CALayer *l, CALayer *sheet) {
 // The clock that is to be seen and the height it should have now. NO: there is none.
 static CGFloat sPush;   // how far the notifications push the clock up
 static double sBare;    // the height wanted, also below the lowest
+static __weak UIView *sPushed, *sSheet;   // what is pushed, and the sheet it is measured in
 static CGFloat sPlace, sTopNow;   // where the clock is with that, 0: at its own place; and where the list begins
 static BOOL sHeld;      // iOS has taken the clock and the date away, and they are kept
 static CGFloat sRestTop = 1e6, sLowest;   // where the list came to rest last, 1e6: it is away; and its lower end
@@ -911,7 +912,7 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
         if (!since || n - asked > .3) since = n;
         if (n - since > (sTouch ? .025 : .06)) sPlace += (goal - sPlace) * (1 - exp(-dt / (sTouch ? .02 : .05)));
     } else { since = 0; sPlace = goal; }
-    asked = n; sPush = sPlace - own;
+    asked = n; sPush = sPlace - own; sPushed = d; sSheet = sheet;
     *time = t; *screen = d; *want = w;
     return YES;
 }
@@ -923,6 +924,32 @@ static CFTimeInterval sScroll;   // the last time the list was scrolled
 static UIView *Holder(UIView *screen) {
     for (UIView *v = screen; v; v = v.superview) if ([NSStringFromClass(v.class) isEqualToString:@"SBFLockScreenDateView"]) return v.superview ?: screen;
     return screen;
+}
+// iOS puts the time back in its place at once when the finger lets go, and that comes after the look of that frame: for one
+// frame the clock stood 250 points too low, under the notifications (0.3.1). So whenever iOS moves it, the push is made to
+// fit before anything is drawn.
+static void Fit(void) {
+    UIView *d = sPushed, *sheet = sSheet;
+    if (!d.window || !sheet || sPoster) return;
+    CALayer *l = Holder(d).layer; CGFloat now = l.sublayerTransform.m42;
+    if (fabs(now) < .05 && !(sTouch && sTopNow < 1e5)) return;
+    CGFloat push = sPlace - HighOf(d.layer, sheet.layer);
+    if (fabs(push - now) < .05) return;
+    sPush = push;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    l.sublayerTransform = CATransform3DMakeTranslation(0, push, 0);
+    [CATransaction commit];
+}
+static BOOL FitAfter(NSString *method) {   // methods with a rectangle, a point or a transform, none of which `AfterSet` can pass on
+    Class c = NSClassFromString(@"SBFLockScreenDateView"); SEL s = NSSelectorFromString(method);
+    Method m = c ? class_getInstanceMethod(c, s) : NULL; if (!m) return NO;
+    BOOL own = m != class_getInstanceMethod(class_getSuperclass(c), s);
+    IMP was = own ? method_getImplementation(m) : class_getMethodImplementation(class_getSuperclass(c), s), now = NULL;
+    #define FITS(type) now = imp_implementationWithBlock(^(id me, type x) { ((void (*)(id, SEL, type))was)(me, s, x); @try { Fit(); } @catch (NSException *e) {} })
+    if ([method isEqualToString:@"setFrame:"]) FITS(CGRect); else if ([method isEqualToString:@"setCenter:"]) FITS(CGPoint); else if ([method isEqualToString:@"setTransform:"]) FITS(CGAffineTransform);
+    if (!now) return NO;
+    if (own) { method_setImplementation(m, now); return YES; }
+    return class_addMethod(c, s, now, method_getTypeEncoding(m));
 }
 // The push from above, and the glass fades together with iOS's own digits.
 static void Hold(UIView *time, UIView *screen) {
@@ -1193,7 +1220,11 @@ void RGStartLockClock(void) {
     for (NSString *m in @[ @"_layoutListView", @"viewDidLoad" ]) if (After(list, m, ^(id c) { sList = c; Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
     for (NSString *m in @[ @"scrollViewDidScroll:", @"notificationStructuredListViewControllerDidUpdateVisibleContentExtent:" ]) if (AfterSet(list, m, ^(id c) { sList = c; if ([m hasPrefix:@"scroll"]) sScroll = CACurrentMediaTime(); Follow(); if (sLink) Step(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
     // Each layout of a list or of the whole sheet, and the Lock Screen coming back.
-    for (NSString *c in @[ @"NCNotificationListView", @"CSCoverSheetView" ]) if (After(c, @"layoutSubviews", ^(UIView *v) { Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", c];
+    for (NSString *c in @[ @"NCNotificationListView", @"CSCoverSheetView" ]) if (After(c, @"layoutSubviews", ^(UIView *v) { Fit(); Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", c];
+    for (NSString *m in @[ @"setFrame:", @"setCenter:", @"setTransform:" ]) if (FitAfter(m)) sHooks = [sHooks stringByAppendingFormat:@" fit %@", m];
+    // And whatever else moved it: the last look before the frame goes out (Core Animation's own comes at 2000000).
+    CFRunLoopObserverRef last = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1999000, ^(CFRunLoopObserverRef o, CFRunLoopActivity a) { if (sLink) @try { Fit(); } @catch (NSException *e) {} });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), last, kCFRunLoopCommonModes); CFRelease(last);
     [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { if ([NSStringFromClass([n.object class]) isEqualToString:@"SBCoverSheetWindow"]) Follow(); }];
     if (Insets()) sHooks = [sHooks stringByAppendingString:@" insets"];
     Changes();
