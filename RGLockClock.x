@@ -34,7 +34,7 @@ static long long Backlight(UITraitCollection *t) {
     SEL s = NSSelectorFromString(@"_backlightLuminance");
     return [t respondsToSelector:s] ? ((long long (*)(id, SEL))objc_msgSend)(t, s) : LLONG_MIN;
 }
-// The always-on display: the same digits, but dim and without the glass.
+// The always-on display: the same digits, in plain colour without the glass.
 // The brightest state seen so far is the phone in use; unspecified (-1) never counts as dim.
 static BOOL Dim(UIView *v) {
     long long now = Backlight(v.traitCollection);
@@ -358,7 +358,7 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
     if (![_fill.tintColor isEqual:colour]) _fill.tintColor = colour;
     if (!_body.hidden) { [CATransaction begin]; [CATransaction setDisableActions:YES]; _body.fillColor = colour.CGColor; [CATransaction commit]; }
     CGFloat a = (_blur && !UIAccessibilityIsReduceTransparencyEnabled() ? .10 : .30) + (_blur ? .88 : .68) * s;
-    a = dim ? .55 : RG.clockSolid ? 1 : MIN(a, 1);
+    a = dim || RG.clockSolid ? 1 : MIN(a, 1);   // Always-On: as bright as the date and the widgets, iOS dims them all
     CGFloat glass = dim || RG.clockSolid ? 0 : 1;   // solid: just the colour
     void (^show)(void) = ^{ self->_fill.alpha = a; self->_blur.alpha = glass; self->_edge.alpha = glass; };
     if (dim != self.dim && !self.hidden) {   // together with the light of the screen
