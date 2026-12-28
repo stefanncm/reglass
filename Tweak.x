@@ -2953,6 +2953,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (CanRemoveUs() && !RGGuardCounts()) return;
         StartTurnCounter();
 
+        RGStartTaps();
         if (RG.tabBars) %init(TabBars);
         if ((RG.tabBars || RG.toolbars) && RG.shrink) %init(Shrink);
         if (RG.tabBars && NSClassFromString(@"YTPivotBarView")) { %init(Pivot); WatchPivot(); }
@@ -2992,6 +2993,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         int token;
         notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) {
             RGLoadSettings();
+            RGStartTaps();
             for (UIWindow *w in Windows()) Refresh(w);
         });
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationUserDidTakeScreenshotNotification object:nil queue:NSOperationQueue.mainQueue

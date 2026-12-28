@@ -8,7 +8,7 @@
 #define kRGState   "com.stefanncm.reglass.state"
 
 typedef struct {
-    BOOL  clockSolid, enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, lockClock, diagnostics;
+    BOOL  clockSolid, enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, lockClock, diagnostics, showTaps;
     float clockTint, clockAlpha;   // the slider under iOS's colours (0 light - 1 full, -1: this colour has none), and what iOS's colour looked like then
     float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
     float noteGlass, clockGlass, clockTall, clockWide, clockBold;    // notifications: 1 = as `glass` says, 0 = much clearer than that
@@ -37,6 +37,8 @@ void RGGuardStart(void);     // while the app is loading
 BOOL RGGuardCounts(void);                      // it was written down, so a crash will be remembered
 void RGGuardTurn(void);      // every turn of the run loop: the app isn't stuck
 void RGGuardWorking(void);   // called just before Reglass changes something on screen
+
+void RGStartTaps(void);      // RGTaps.m: circles under the fingers, if switched on
 
 // RGHome.m
 void RGStartHome(void);      // in SpringBoard

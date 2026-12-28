@@ -632,6 +632,26 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
+			<string>Shows a circle where your fingers touch, for screen recordings. Never on the keyboard or the passcode.</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.stefanncm.reglass.changed</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.stefanncm.reglass.prefs</string>
+			<key>key</key>
+			<string>showTaps</string>
+			<key>label</key>
+			<string>Show Taps</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
 			<string>With this on, taking a screenshot in an app also copies a description of its bars. Paste it to the developer. It contains sizes and class names, no text from the screen.</string>
 		</dict>
 		<dict>

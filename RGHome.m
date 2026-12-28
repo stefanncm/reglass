@@ -95,7 +95,8 @@ void RGStartHome(void) {
     int token;
     notify_register_dispatch(kRGHome, &token, dispatch_get_main_queue(), ^(int t) { Later(); });
     // The settings as they are now, also for what is described.
-    notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); if (sAllowed) { RGRefreshHomeGlass(); RGRefreshLockClock(); RGRefreshIcons(); } });
+    notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); if (sAllowed) { RGStartTaps(); RGRefreshHomeGlass(); RGRefreshLockClock(); RGRefreshIcons(); } });
+    if (sAllowed) RGStartTaps();
     if (sAllowed) RGStartHomeGlass();
     if (sAllowed) RGStartLockClock();
     if (sAllowed) RGStartIcons();

@@ -34,6 +34,7 @@ static uint64_t PackGlobal(NSDictionary *p) {
     if (B(p, @"lists", YES))       s |= 1 << 6;
     if (B(p, @"controls", YES))    s |= 1 << 7;
     s |= (uint64_t)Pct(p, @"glass", 50) << 8;
+    if (B(p, @"showTaps", NO))    s |= 1 << 15;
     s |= (uint64_t)Pct(p, @"highlights", 70) << 16;
     if (B(p, @"menus", YES))       s |= 1ULL << 40;
     if (B(p, @"alerts", YES))      s |= 1ULL << 41;
@@ -166,6 +167,7 @@ void RGLoadSettings(void) {
     RG.toolbars    = g >> 3 & 1;
     RG.searchBars  = g >> 4 & 1;
     RG.diagnostics = g >> 5 & 1;
+    RG.showTaps    = g >> 15 & 1;
     RG.lists       = g >> 6 & 1;
     RG.controls    = g >> 7 & 1;
     RG.menus       = g >> 40 & 1;
