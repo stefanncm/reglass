@@ -75,6 +75,7 @@ NSString *RGIconsNote(void);
 // RGIconSize.m: large icons without names, in SpringBoard
 BOOL RGStartIconSize(void);                     // NO: not possible on this iOS
 void RGIconsLarge(BOOL on, BOOL moving);
+void RGIconSizeBadge(UIView *badge);            // keeps its size on a large icon
 NSString *RGIconSizeNote(void);
 void RGStartHomePages(void); // in SpringBoard, in Tweak.x
 BOOL RGHomeAllows(void);

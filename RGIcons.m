@@ -709,7 +709,7 @@ void RGStartIcons(void) {
     if (Updates()) sHooks = [sHooks stringByAppendingString:@"update "];
     if (Cells()) sHooks = [sHooks stringByAppendingString:@"cells "];
     for (NSString *m in @[ @"didMoveToWindow", @"layoutSubviews" ]) if (RGAfter(@"SBIconImageView", m, ^(UIView *v) { TRY(Seen(v)); })) sHooks = [sHooks stringByAppendingFormat:@"%@ ", m];
-    if (RGAfter(@"SBIconBadgeView", @"layoutSubviews", ^(UIView *v) { TRY({ [sBadges addObject:v]; Tone(v, YES); }); })) sHooks = [sHooks stringByAppendingString:@"badge "];
+    if (RGAfter(@"SBIconBadgeView", @"layoutSubviews", ^(UIView *v) { TRY({ [sBadges addObject:v]; Tone(v, YES); RGIconSizeBadge(v); }); })) sHooks = [sHooks stringByAppendingString:@"badge "];
     sCanGrow = RGStartIconSize();
     RGIconsLarge(RG.enabled && sSet.large, NO);
     int token; notify_register_dispatch("com.apple.springboard.lockcomplete", &token, dispatch_get_main_queue(), ^(int t) { [sLoupe done:-1]; [sSheet removeFromSuperview]; });

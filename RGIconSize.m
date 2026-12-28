@@ -17,12 +17,12 @@ static int sFixed; static CGRect sGot;
 static SEL sScale, sRescale, sShow, sLabel;
 static id Ask(id o, NSString *name) { SEL s = NSSelectorFromString(name); return [o respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(o, s) : nil; }
 
-// The pages and the Dock; not the App Library, open folders or widgets' own pages.
+// The pages, the Dock and open folders; not the App Library or the page of widgets.
 static BOOL Here(UIView *v) {
     NSString *l = Ask(v, @"location");
     if (![l isKindOfClass:NSString.class]) return NO;
-    if ([l containsString:@"Folder"] || [l containsString:@"Library"] || [l containsString:@"Floating"] || [l containsString:@"Today"]) return NO;
-    return [l containsString:@"Root"] || [l containsString:@"Dock"];
+    if ([l containsString:@"Library"] || [l containsString:@"Floating"] || [l containsString:@"Today"]) return NO;
+    return [l containsString:@"Root"] || [l containsString:@"Dock"] || [l containsString:@"Folder"];
 }
 
 // What stands for the icon: its picture, or the widget.
@@ -62,6 +62,35 @@ static CGRect Picture(UIView *v) {   // where the icon itself is, in its view
 }
 static CGPoint Middle(CGRect r) { return CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)); }
 
+static void Turn(CALayer *l, CATransform3D old, BOOL moving) {   // from there to where it is now
+    if (!moving || CATransform3DEqualToTransform(old, l.sublayerTransform)) return;
+    CASpringAnimation *a = [CASpringAnimation animationWithKeyPath:@"sublayerTransform"];
+    a.damping = 24; a.stiffness = 260; a.duration = a.settlingDuration;
+    a.fromValue = [NSValue valueWithCATransform3D:old]; a.toValue = [NSValue valueWithCATransform3D:l.sublayerTransform];
+    [l addAnimation:a forKey:@"reglass.size"];
+}
+
+// The red badge keeps its size, on the corner of the larger icon.
+static UIView *BadgeIn(UIView *v, int depth) {
+    static Class c; if (!c) c = NSClassFromString(@"SBIconBadgeView");
+    for (UIView *s in v.subviews) { if (c && [s isKindOfClass:c]) return s; UIView *b = depth > 0 ? BadgeIn(s, depth - 1) : nil; if (b) return b; }
+    return nil;
+}
+static void Badge(UIView *b, UIView *v, BOOL moving) {
+    if (!b) return;
+    BOOL small = [objc_getAssociatedObject(v, &kState) boolValue];
+    CGFloat s = small ? 1 / Growth(v) : 1;
+    CATransform3D old = b.layer.sublayerTransform, now = CATransform3DMakeScale(s, s, 1);
+    if (CATransform3DEqualToTransform(old, now)) return;
+    [CATransaction begin]; [CATransaction setDisableActions:YES]; b.layer.sublayerTransform = now; [CATransaction commit];
+    Turn(b.layer, old, moving);
+}
+void RGIconSizeBadge(UIView *b) {
+    if (!sViews) return;
+    static Class c; if (!c) c = NSClassFromString(@"SBIconView");
+    for (UIView *s = b.superview; s; s = s.superview) if (c && [s isKindOfClass:c]) { Badge(b, s, NO); return; }
+}
+
 static void Fit(UIView *v, BOOL moving) {
     BOOL on = Grows(v); NSNumber *was = objc_getAssociatedObject(v, &kState);
     if (was ? was.boolValue == on : !on) return;
@@ -85,12 +114,8 @@ static void Fit(UIView *v, BOOL moving) {
             }
         }
     }
-    if (moving && !CATransform3DEqualToTransform(old, v.layer.sublayerTransform)) {
-        CASpringAnimation *a = [CASpringAnimation animationWithKeyPath:@"sublayerTransform"];
-        a.damping = 24; a.stiffness = 260; a.duration = a.settlingDuration;
-        a.fromValue = [NSValue valueWithCATransform3D:old]; a.toValue = [NSValue valueWithCATransform3D:v.layer.sublayerTransform];
-        [v.layer addAnimation:a forKey:@"reglass.size"];
-    }
+    Turn(v.layer, old, moving);
+    Badge(BadgeIn(v, 3), v, moving);
 }
 
 static void Seen(UIView *v) {

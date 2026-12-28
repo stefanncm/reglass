@@ -187,8 +187,12 @@ int RGIconArt(unsigned char *px, int n, RGIconLook look, const float tint[3]) {
             else {
                 float base = (29 - 12 * fy) / 255, big = fmaxf(c[0], fmaxf(c[1], c[2])), here[3], top = 0;
                 for (int k = 0; k < 3; k++) { here[k] = plateAt(&q0, k, fy, (float)x / n); top = fmaxf(top, here[k]); }
+                float in[3];
+                for (int k = 0; k < 3; k++) in[k] = clamp(neutral && hue(plate) > .2f ? here[k] / fmaxf(top, .01f) * fmaxf(top, .86f) * (1.03f - .15f * fy) * v : neutral ? v * (.97f - .12f * fy) : c[k] * (big < .75f ? .75f / fmaxf(big, .2f) : 1), 0, 1);
+                // A deep blue can hardly be seen on black.
+                float pale = in[2] >= in[0] && in[2] >= in[1] ? clamp((.42f - lum(in)) * 1.6f, 0, .4f) : 0;
                 for (int k = 0; k < 3; k++) {
-                    float s = neutral && hue(plate) > .2f ? here[k] / fmaxf(top, .01f) * fmaxf(top, .86f) * (1.03f - .15f * fy) * v : neutral ? v * (.97f - .12f * fy) : c[k] * (big < .75f ? .75f / fmaxf(big, .2f) : 1);
+                    float s = in[k] + (1 - in[k]) * pale;
                     out[k] = on && on[i] > 1 ? p[3 * i + k] * (.96f - .04f * fy) : base * (1 - g) + clamp(s, 0, 1) * g;
                 }
             }
