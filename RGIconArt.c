@@ -203,7 +203,7 @@ int RGIconArt(unsigned char *px, int n, RGIconLook look, const float tint[3]) {
                 for (int k = 0; k < 3; k++) out[k] = (12 / 255.f * (1 - g) + v * g) / see;
             } else for (int k = 0; k < 3; k++) {
                 int light = look == RGIconTintLight;
-                float t = t3[k], q = light ? powf(t, 1.6f) * .27f : t * (.2f - .11f * fy), s = light ? (t * .47f + .53f) * 1.04f : t * 1.03f;
+                float t = t3[k], q = light ? RGTintPlate(t3, k) : t * (.2f - .11f * fy), s = light ? (t * .47f + .53f) * 1.04f : t * 1.03f;
                 if (!ok && light) out[k] = q * (1 - v) + s * v * .95f; else out[k] = q * (1 - g) + clamp(v * s, 0, 1) * g;
             }
         }

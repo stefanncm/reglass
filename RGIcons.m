@@ -133,7 +133,7 @@ static void Tone(UIView *v, BOOL badge) {
     float t[3], from[3], to[3]; Parts((int)(want >> 8), t);
     for (int k = 0; k < 3; k++) {
         if (look == RGIconClear) { from[k] = badge ? 1 : .07f; to[k] = badge ? .25f : .92f; }
-        else if (look == RGIconTintLight) { from[k] = badge ? t[k] * .35f + .65f : powf(t[k], 1.6f) * .27f; to[k] = badge ? t[k] * .22f : t[k] * .47f + .53f; }
+        else if (look == RGIconTintLight) { from[k] = badge ? t[k] * .35f + .65f : RGTintPlate(t, k); to[k] = badge ? t[k] * .22f : t[k] * .47f + .53f; }
         else { from[k] = badge ? t[k] : t[k] * .15f; to[k] = badge ? .08f : t[k]; }
     }
     RGMatrix m = {{0}};
@@ -171,7 +171,7 @@ void RGIconWidgetTone(UIView *v, NSString *app) {
     if (notes) { w[0] = 0; w[1] = .3f; w[2] = .7f; }
     RGMatrix m = {{0}};
     for (int k = 0; k < 3; k++) {
-        float base = look == RGIconTintLight ? powf(t[k], 1.6f) * .27f : 0, top = look == RGIconTintDark ? t[k] : 1;
+        float base = look == RGIconTintLight ? RGTintPlate(t, k) : 0, top = look == RGIconTintDark ? t[k] : 1;
         for (int j = 0; j < 3; j++) m.m[5 * k + j] = w[j] * 1.25f * (top - base);   // a colour as light as a grey, white stays white
         m.m[5 * k + 4] = base;
     }
@@ -187,8 +187,9 @@ void RGIconWidgetTone(UIView *v, NSString *app) {
 UIColor *RGIconWidgetColour(void) {
     int look = sLook; if (look < RGIconTintLight) return nil;
     float t[3]; Parts(sRGB, t);
-    for (int k = 0; k < 3; k++) t[k] = look == RGIconTintLight ? powf(t[k], 1.6f) * .27f : t[k] * .13f;
-    return [UIColor colorWithRed:t[0] green:t[1] blue:t[2] alpha:.96];
+    float p[3];
+    for (int k = 0; k < 3; k++) p[k] = look == RGIconTintLight ? RGTintPlate(t, k) : t[k] * .13f;
+    return [UIColor colorWithRed:p[0] green:p[1] blue:p[2] alpha:.96];
 }
 
 // What is on the layer already, put there by whatever way iOS takes.
