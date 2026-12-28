@@ -130,7 +130,8 @@ static RGPosterPage *sPage;
         for (UIGestureRecognizer *g in @[ _pan, _pinch, _tap ]) g.delegate = self;
         _grip = [UIView new]; _grip.userInteractionEnabled = NO; _grip.alpha = 0;
         _body = [CAShapeLayer layer]; _light = [CAShapeLayer layer];
-        _body.fillColor = [UIColor colorWithWhite:.03 alpha:.62].CGColor; _light.fillColor = nil; _light.strokeColor = [UIColor colorWithWhite:1 alpha:.28].CGColor; _light.lineWidth = .7;
+        _body.fillColor = UIColor.whiteColor.CGColor; _light.fillColor = nil; _light.strokeColor = [UIColor colorWithWhite:0 alpha:.12].CGColor; _light.lineWidth = .5;
+        _body.shadowColor = UIColor.blackColor.CGColor; _body.shadowOpacity = .3; _body.shadowRadius = 4; _body.shadowOffset = CGSizeZero;   // to be seen on a white wallpaper too
         [_grip.layer addSublayer:_body]; [_grip.layer addSublayer:_light];
     }
     for (UIGestureRecognizer *g in @[ _pan, _pinch, _tap ]) if (g.view != w) [w addGestureRecognizer:g];
