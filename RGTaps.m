@@ -8,7 +8,7 @@ static NSMapTable<UITouch *, CALayer *> *sDots;
 
 static BOOL Private(UITouch *t) {
     NSString *w = NSStringFromClass(t.window.class);
-    for (NSString *n in @[ @"Keyboard", @"TextEffects", @"SystemGesture", @"Secure" ]) if ([w containsString:n]) return YES;
+    for (NSString *n in @[ @"Keyboard", @"TextEffects", @"SystemGesture" ]) if ([w containsString:n]) return YES;
     int i = 0;
     for (UIResponder *r = t.view; r && i < 40; r = r.nextResponder, i++) {
         NSString *c = NSStringFromClass(r.class);
