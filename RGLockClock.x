@@ -165,7 +165,8 @@ static CGPathRef TallPath(UILabel *l, double s, CGFloat most, CGSize *size) CF_R
 }
 
 // The time in our own digits (RGDigits.c), as heavy as the font chosen in iOS. nil for anything but digits and a colon.
-static CGPathRef Drawn(UILabel *l, double s, CGFloat most, CGSize *size) CF_RETURNS_RETAINED {
+// `parts`: every character by itself too, at the same place.
+static CGPathRef Drawn(UILabel *l, double s, CGFloat most, CGSize *size, NSMutableArray *parts) CF_RETURNS_RETAINED {
     NSString *t = [l.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     for (NSString *c in @[ @"\u2236", @"\uFE55", @"\uFF1A", @"\uA789" ]) t = [t stringByReplacingOccurrencesOfString:c withString:@":"];   // other characters that look like a colon
     if (t.length < 3 || t.length > 5) return NULL;
@@ -192,8 +193,11 @@ static CGPathRef Drawn(UILabel *l, double s, CGFloat most, CGSize *size) CF_RETU
     CGMutablePathRef out = CGPathCreateMutable(); double x = 0, up = RGInset(h); BOOL ok = YES;
     for (NSUInteger i = 0; i < t.length && ok; i++) {
         unichar c = [t characterAtIndex:i];
+        CGMutablePathRef one = CGPathCreateMutable();
+        [parts addObject:(__bridge_transfer id)one];
         if (c == ':') {
-            for (int k = 0; k < 2; k++) { double y = k ? h - at : at; CGPathAddEllipseInRect(out, NULL, CGRectMake((x + colon / 2 - dot / 2) * u, (y - dot / 2 - up) * u, dot * u, dot * u)); }
+            for (int k = 0; k < 2; k++) { double y = k ? h - at : at; CGPathAddEllipseInRect(one, NULL, CGRectMake((x + colon / 2 - dot / 2) * u, (y - dot / 2 - up) * u, dot * u, dot * u)); }
+            CGPathAddPath(out, NULL, one);
             x += colon; continue;
         }
         double w = RGDraw(c - '0', h, weight, wide, &o);
@@ -203,9 +207,10 @@ static CGPathRef Drawn(UILabel *l, double s, CGFloat most, CGSize *size) CF_RETU
         for (int q = 0; q < o.count; q++) for (int j = o.start[q]; j < o.start[q + 1]; j++) {
             double X = (x + o.x[j]) * u, Y = (o.y[j] - up) * u;
             if (!isfinite(X) || !isfinite(Y)) { ok = NO; X = Y = 0; }
-            if (j == o.start[q]) CGPathMoveToPoint(out, NULL, X, Y); else CGPathAddLineToPoint(out, NULL, X, Y);
-            if (j == o.start[q + 1] - 1) CGPathCloseSubpath(out);
+            if (j == o.start[q]) CGPathMoveToPoint(one, NULL, X, Y); else CGPathAddLineToPoint(one, NULL, X, Y);
+            if (j == o.start[q + 1] - 1) CGPathCloseSubpath(one);
         }
+        CGPathAddPath(out, NULL, one);
         RGFree(&o);
         x += w + RGSpace(c - '0', h, 1);
     }
@@ -223,7 +228,10 @@ static CGPathRef Drawn(UILabel *l, double s, CGFloat most, CGSize *size) CF_RETU
 
 static void Clock(UIView *time);
 
-@implementation RGClock { UIView *_blur; CALayer *_shape; CAShapeLayer *_cut, *_body, *_inside, *_shade, *_glow, *_rim, *_line; CALayer *_light; UIImageView *_fill, *_edge; }
+@implementation RGClock { UIView *_blur; CALayer *_shape; CAShapeLayer *_cut, *_body, *_inside, *_shade, *_glow, *_rim, *_line; CALayer *_light; UIImageView *_fill, *_edge;
+    NSArray *_parts; NSString *_text, *_look; CGPathRef _whole; CGSize _size; CGFloat _labelWide;   // the digits as they are
+    NSArray *_was; NSString *_wasText; CGRect _wasInk; RGClock *_in, *_out; CADisplayLink *_flip; CFTimeInterval _start;   // and one of them changing
+    CAGradientLayer *_soft[3]; }
 
 - (instancetype)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) {
@@ -288,16 +296,121 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
     CGPathRelease(around); CGPathRelease(digits);
 }
 
+// MARK: a new minute, as on iOS 27 (measured there): the old digit goes from the bottom up in a few frames, the new
+// one comes the same way with a soft edge, fast and then slower, and the others slide to their new places.
+
+- (void)dealloc { CGPathRelease(_whole); }
+
+// Only what is below (or above) a soft edge that moves up is seen. front: 0 at the feet of the digits, 1 at their tops.
+- (void)wipe:(double)front coming:(BOOL)coming digits:(CGFloat)h {
+    const double soft = .3; CGRect b = self.bounds;
+    CGRect f = CGRectMake(0, -h, b.size.width, b.size.height + 2 * h);   // larger than the digits, so that the edge never leaves it
+    if (!_soft[0]) for (int i = 0; i < 3; i++) {
+        CAGradientLayer *g = _soft[i] = [CAGradientLayer layer];
+        id clear = (id)UIColor.clearColor.CGColor, full = (id)UIColor.blackColor.CGColor;
+        g.colors = coming ? @[ clear, full ] : @[ full, clear ];
+        if (i == 0) _fill.layer.mask = g; else if (i == 1) _edge.layer.mask = g; else if (_blur) { _blur.layer.mask = nil; g.mask = _cut; _blur.layer.mask = g; }
+    }
+    double top = (h + kRoom + h * (1 - front)) / f.size.height, end = top + soft * h / f.size.height;
+    NSArray *at = @[ @(MIN(MAX(top, 0), 1)), @(MIN(MAX(end, 0), 1)) ];
+    for (int i = 0; i < 3; i++) { _soft[i].frame = f; _soft[i].locations = at; }
+    if (_blur) _cut.frame = CGRectMake(0, h, b.size.width, b.size.height);
+}
+
+// The same glass as the clock it belongs to, for some of the characters.
+- (void)dress:(RGClock *)c path:(CGPathRef)p size:(CGSize)z {
+    self.frame = c.bounds;
+    [self showPath:p size:z strength:RG.clockGlass];
+    _body.fillColor = c->_body.fillColor;
+    _fill.alpha = c->_fill.alpha; _edge.alpha = c->_edge.alpha; _blur.alpha = c->_blur.alpha;
+    for (UIView *v in self.subviews) v.frame = self.bounds;
+    for (CALayer *k in @[ _cut, _body, _inside, _shade, _glow, _rim, _line, _light ]) k.frame = self.bounds;
+}
+
+// Characters are matched from the right: 9:59 -> 10:00.
+- (BOOL)same:(NSInteger)i old:(NSInteger *)j {
+    *j = i - (NSInteger)_parts.count + (NSInteger)_was.count;
+    return *j >= 0 && *j < (NSInteger)_was.count && [_text characterAtIndex:i] == [_wasText characterAtIndex:*j];
+}
+
+- (void)flipAt:(double)t {
+    CGMutablePathRef p = CGPathCreateMutable(); NSInteger j;
+    double left = exp(-t / .12);
+    CGFloat dx = _wasInk.origin.x - self.ink.origin.x;
+    for (NSInteger i = 0; i < (NSInteger)_parts.count; i++) if ([self same:i old:&j]) {
+        CGPathRef a = (__bridge CGPathRef)_parts[i], b = (__bridge CGPathRef)_was[j];
+        CGAffineTransform m = CGAffineTransformMakeTranslation((CGRectGetMidX(CGPathGetBoundingBox(b)) + dx - CGRectGetMidX(CGPathGetBoundingBox(a))) * left, 0);
+        CGPathAddPath(p, &m, a);
+    }
+    [self showPath:p size:[self roomSize] strength:RG.clockGlass];
+    CGPathRelease(p);
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    [_in wipe:1.3 * (1 - exp(-t / .16)) coming:YES digits:_size.height];
+    [_out wipe:1.3 * t / .075 coming:NO digits:_size.height];
+    _out.hidden = t > .075;
+    [CATransaction commit];
+}
+- (CGSize)roomSize { return CGSizeMake(ceil(self.ink.size.width + 2 * kRoom), ceil(self.ink.size.height + 2 * kRoom)); }
+
+- (void)flipTick:(CADisplayLink *)k {
+    double t = CACurrentMediaTime() - _start;
+    if (t > .95 || !self.window || self.hidden) { [self endFlip]; return; }
+    @try { [self flipAt:t]; } @catch (NSException *e) { [self endFlip]; }
+}
+- (void)endFlip {
+    if (!_flip) return;
+    [_flip invalidate]; _flip = nil;
+    [_in removeFromSuperview]; [_out removeFromSuperview]; _in = _out = nil; _was = nil;
+    if (_whole) [self showPath:_whole size:[self roomSize] strength:RG.clockGlass];
+}
+
+- (void)flipFrom:(NSArray *)was text:(NSString *)text ink:(CGRect)ink {
+    _was = was; _wasText = text; _wasInk = ink;
+    CGMutablePathRef in = CGPathCreateMutable(), out = CGPathCreateMutable(); NSInteger j;
+    NSMutableIndexSet *stay = [NSMutableIndexSet new];
+    for (NSInteger i = 0; i < (NSInteger)_parts.count; i++) if ([self same:i old:&j]) [stay addIndex:j]; else CGPathAddPath(in, NULL, (__bridge CGPathRef)_parts[i]);
+    CGAffineTransform m = CGAffineTransformMakeTranslation(ink.origin.x - self.ink.origin.x, 0);
+    for (NSInteger i = 0; i < (NSInteger)was.count; i++) if (![stay containsIndex:i]) CGPathAddPath(out, &m, (__bridge CGPathRef)was[i]);
+    _in = [[RGClock alloc] initWithFrame:self.bounds]; _out = [[RGClock alloc] initWithFrame:self.bounds];
+    [self addSubview:_out]; [self addSubview:_in];
+    [_in dress:self path:in size:[self roomSize]]; [_out dress:self path:out size:[self roomSize]];
+    CGPathRelease(in); CGPathRelease(out);
+    _start = CACurrentMediaTime();
+    _flip = [CADisplayLink displayLinkWithTarget:self selector:@selector(flipTick:)];
+    if (@available(iOS 15.0, *)) _flip.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
+    [_flip addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    [self flipAt:0];
+}
+
 - (void)showLabel:(UILabel *)l colour:(UIColor *)colour dim:(BOOL)dim {
     CGFloat most = MIN(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height) - 30;
     float s = RG.clockGlass;
     NSString *is = [NSString stringWithFormat:@"%@|%@|%@|%@|%.2f|%.2f|%.2f|%.2f|%.3f|%.3f", l.text, l.font, Which((__bridge CTFontRef)l.font), NSStringFromCGSize(l.bounds.size), s, RG.highlights, RG.clockTall, RG.clockWide, RG.clockBold, sNow];
+    NSArray *was = nil; NSString *wasText = nil; CGRect wasInk = CGRectNull;   // of a minute ago, if only the time is new
     if (![is isEqualToString:self.drawn]) {
+        // The label's own size can change with the time, or a moment after it: that alone is no new look.
+        NSString *look = [NSString stringWithFormat:@"%@|%.3f|%.2f|%.2f|%.2f|%.2f|%.3f", Which((__bridge CTFontRef)l.font), l.font.lineHeight, s, RG.clockWide, RG.clockBold, RG.highlights, sNow];
+        CGFloat grown = (l.bounds.size.width - _labelWide) / 2;
+        BOOL only = [look isEqualToString:_look];
+        _labelWide = l.bounds.size.width;
+        if (_flip && only && _parts && !dim && [_text isEqualToString:[l.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]]) {
+            CGFloat base = (l.bounds.size.height - l.font.lineHeight) / 2 + l.font.ascender;
+            self.drawn = is; _wasInk.origin.x += grown;
+            self.ink = CGRectMake((l.bounds.size.width - _size.width) / 2, base - _size.height / sNow, _size.width, _size.height);
+        } else {
+        [self endFlip];
+        if (_parts.count && only && !dim && !self.dim && !sPoster && !self.hidden && self.window && !UIAccessibilityIsReduceMotionEnabled()) { was = _parts; wasText = _text; wasInk = CGRectOffset(self.ink, grown, 0); }
+        _parts = nil; _look = look; CGPathRelease(_whole); _whole = NULL;
         self.drawn = is;
         CGPathRef path = NULL; CGSize tall = CGSizeZero;
         self.ink = CGRectNull;
         sWeight = -1;
-        if (Own()) path = Drawn(l, sNow, most, &tall) ?: TallPath(l, sNow, most, &tall);   // other scripts: the font's own digits, reshaped
+        NSMutableArray *parts = [NSMutableArray new];
+        if (Own() && (path = Drawn(l, sNow, most, &tall, parts))) {
+            _parts = parts; _size = tall; _whole = CGPathRetain(path);
+            _text = [l.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            if (_text.length != parts.count) _parts = nil;
+        } else if (Own()) path = TallPath(l, sNow, most, &tall);   // other scripts: the font's own digits, reshaped
         if (path) {   // the tops of the digits stay where they were
             CGFloat base = (l.bounds.size.height - l.font.lineHeight) / 2 + l.font.ascender;
             self.ink = CGRectMake((l.bounds.size.width - tall.width) / 2, base - tall.height / sNow, tall.width, tall.height);
@@ -354,6 +467,7 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
         _edge.image = edge;
         [CATransaction commit];
         }
+        }
     }
     if (![_fill.tintColor isEqual:colour]) _fill.tintColor = colour;
     if (!_body.hidden) { [CATransaction begin]; [CATransaction setDisableActions:YES]; _body.fillColor = colour.CGColor; [CATransaction commit]; }
@@ -372,6 +486,8 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
     for (UIView *v in self.subviews) if (!CGRectEqualToRect(v.frame, b)) v.frame = b;
     for (CALayer *k in @[ _shape ?: _cut, _cut, _body, _inside, _shade, _glow, _rim, _line, _light ]) if (!CGRectEqualToRect(k.frame, b)) k.frame = b;
     [CATransaction commit];
+    if (dim) [self endFlip];
+    else if (was && _parts) { if (!CGRectEqualToRect(self.bounds, b)) self.bounds = b; [self flipFrom:was text:wasText ink:wasInk]; }
 }
 @end
 
