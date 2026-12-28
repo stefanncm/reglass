@@ -51,14 +51,14 @@ static void NoOtherEdge(CALayer *l, CALayer *sheet, int depth) {
     for (CALayer *k in l.sublayers) {
         if ([k.name hasPrefix:@"GK27"]) {
             CGRect f = [k convertRect:k.bounds toLayer:sheet];
-            if (k.opacity > 0 && f.size.width > sheet.bounds.size.width - 3 && fabs(f.origin.y) < 4) k.opacity = 0;
+            if (k.opacity > 0 && f.size.width > sheet.bounds.size.width * .94 && fabs(f.origin.y) < 4) k.opacity = 0;
         } else if (depth > 0 && ![k.delegate isKindOfClass:UIScrollView.class]) NoOtherEdge(k, sheet, depth - 1);
     }
 }
 
 // Takes no touches, and isn't there at all while another app draws in the sheet: for iOS the window of
 // the app in front gets the finger, whatever the view in it says.
-static void Edge(UIView *drop, CGRect f) {
+static void Edge(UIView *drop, CGRect f, CGFloat round) {
     UIView *box = objc_getAssociatedObject(drop, &kEdgeKey);
     BOOL hosts = Hosts(drop, 12);
     if (hosts) { [box removeFromSuperview]; return; }
@@ -82,6 +82,7 @@ static void Edge(UIView *drop, CGRect f) {
         if (box.superview != drop) [drop addSubview:box];
         else if (drop.subviews.lastObject != box) [drop bringSubviewToFront:box];
         if (!CGRectEqualToRect(box.frame, f)) box.frame = f;
+        if (fabs(e.corner - round) > .1) e.corner = round;
         if (!CGRectEqualToRect(e.frame, g)) { e.frame = g; [e layoutIfNeeded]; }
         if (box.hidden) box.hidden = NO;
         e.layer.shadowOpacity = 0;
@@ -102,6 +103,103 @@ static BOOL IsShare(UIView *drop, UIView *content) {
     if (!share && tries < 20) objc_setAssociatedObject(drop, &kTryKey, @(tries + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // not in there yet?
     else objc_setAssociatedObject(drop, &kShareKey, @(share), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return share;
+}
+
+// A sheet that isn't pulled up all the way floats on iOS 27.0.1: 8 points from the sides and from the end of the screen, the
+// whole page a little smaller for that, on glass. Over the last 40 points of its way up it becomes an ordinary page.
+static const CGFloat kAir = 8;
+static char kBackKey, kClearedKey;
+
+static CGFloat Floats(UIView *drop, CGSize all) {   // 0 - 1
+    if (!AnySheet() || RGInHome || RGIsShareHelper() || Hosts(drop, 12)) return 0;
+    CGFloat full = all.height - MAX(drop.window.safeAreaInsets.top, 20) - 10;
+    return drop.window ? MIN(MAX((full - drop.bounds.size.height - 4) / 40, 0), 1) : 0;
+}
+
+static void Lift(UIView *drop, CGFloat f) {
+    CGSize z = drop.bounds.size;
+    CGFloat s = 1 - 2 * kAir * f / MAX(z.width, 1);
+    CATransform3D t = f > 0 ? CATransform3DMakeScale(s, s, 1) : CATransform3DIdentity;
+    if (f > 0) t.m42 = (1 - s) * z.height / 2 - kAir * f;   // 8 points above where it ended
+    CALayer *l = drop.layer;
+    if (CATransform3DEqualToTransform(l.sublayerTransform, t)) return;
+    CATransform3D from = (l.presentationLayer ?: l).sublayerTransform;
+    BOOL seen = objc_getAssociatedObject(drop, &kBackKey) != nil;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    l.sublayerTransform = t;
+    [l removeAnimationForKey:@"RGLift"];
+    if (seen && UIView.inheritedAnimationDuration > .05) {   // iOS lets it slide to another height
+        CASpringAnimation *a = [CASpringAnimation animationWithKeyPath:@"sublayerTransform"];
+        a.mass = 1; a.stiffness = 220; a.damping = 30; a.duration = a.settlingDuration;
+        a.fromValue = [NSValue valueWithCATransform3D:from]; a.toValue = [NSValue valueWithCATransform3D:t];
+        [l addAnimation:a forKey:@"RGLift"];
+    }
+    [CATransaction commit];
+}
+
+// The grey or white page behind a list, if it is iOS's own: clear while the sheet floats, so that the glass shows.
+static BOOL Backs(UIView *v) {   // nothing there, or iOS's own colour
+    UIColor *c = v.backgroundColor;
+    if (!c || CGColorGetAlpha([c resolvedColorWithTraitCollection:v.traitCollection].CGColor) < .01) return YES;
+    if (v.layer.contents) return NO;
+    c = [c resolvedColorWithTraitCollection:v.traitCollection];
+    for (UIColor *k in @[ UIColor.systemGroupedBackgroundColor, UIColor.systemBackgroundColor, UIColor.secondarySystemBackgroundColor ])
+        if ([[k resolvedColorWithTraitCollection:v.traitCollection] isEqual:c]) return YES;
+    return NO;
+}
+static void Lists(UIView *v, CGSize page, int depth, NSMutableArray<UIView *> *out) {
+    for (UIView *k in v.subviews) {
+        if (k.hidden || k.alpha < .01) continue;
+        if ([k isKindOfClass:UITableView.class] || [k isKindOfClass:UICollectionView.class]) {
+            UIView *own = [k isKindOfClass:UITableView.class] ? ((UITableView *)k).backgroundView : ((UICollectionView *)k).backgroundView;
+            if (!own && k.bounds.size.width > page.width - 2 && k.bounds.size.height > page.height * .7) [out addObject:k];
+        } else if (depth > 0 && ![k isKindOfClass:UIScrollView.class]) Lists(k, page, depth - 1, out);
+    }
+}
+static BOOL ClearBacks(UIView *drop, UIView *content, BOOL on) {   // YES: the glass can be seen
+    NSMapTable<UIView *, UIColor *> *was = objc_getAssociatedObject(drop, &kClearedKey);
+    if (!on) {
+        for (UIView *v in was) if (!v.backgroundColor || CGColorGetAlpha(v.backgroundColor.CGColor) < .01) v.backgroundColor = [was objectForKey:v];
+        objc_setAssociatedObject(drop, &kClearedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return NO;
+    }
+    if (!was) { was = [NSMapTable weakToStrongObjectsMapTable]; objc_setAssociatedObject(drop, &kClearedKey, was, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    NSMutableArray<UIView *> *lists = [NSMutableArray new];
+    Lists(content, content.bounds.size, 9, lists);
+    BOOL any = NO;
+    for (UIView *k in lists) {
+        BOOL ours = YES;
+        for (UIView *u = k; u && u != drop; u = u.superview) if (!Backs(u)) { ours = NO; break; }
+        if (!ours) continue;
+        any = YES;
+        for (UIView *u = k; u && u != drop; u = u.superview)
+            if (u.backgroundColor && CGColorGetAlpha(u.backgroundColor.CGColor) > .01) { [was setObject:u.backgroundColor forKey:u]; u.backgroundColor = UIColor.clearColor; }
+    }
+    return any;
+}
+
+static void Backing(UIView *drop, UIView *content, CGRect f, CGFloat round, BOOL on) {
+    RGGlassView *g = objc_getAssociatedObject(drop, &kBackKey);
+    if (!g && !on) return;
+    if (!g) {
+        g = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+        g.solid = YES; g.edgeless = YES;   // the line along the top is there already
+        objc_setAssociatedObject(drop, &kBackKey, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [UIView performWithoutAnimation:^{
+        BOOL seen = ClearBacks(drop, content, on);
+        if (g.superview != drop) [drop insertSubview:g atIndex:0]; else if (drop.subviews.firstObject != g) [drop sendSubviewToBack:g];
+        if (g.hidden != !seen) g.hidden = !seen;
+        if (fabs(g.corner - round) > .1) g.corner = round;
+        if (!CGRectEqualToRect(g.frame, f)) { g.frame = f; [g layoutIfNeeded]; }
+    }];
+}
+
+// Where a part of the sheet is in it, without the sheet's own scale.
+static CGRect Within(UIView *v, UIView *drop) {
+    CGRect f = v.frame;
+    for (UIView *u = v.superview; u && u != drop; u = u.superview) f = CGRectOffset(f, u.frame.origin.x - u.bounds.origin.x, u.frame.origin.y - u.bounds.origin.y);
+    return f;
 }
 
 static void RoundTop(UIView *drop) {
@@ -125,6 +223,7 @@ static void RoundTop(UIView *drop) {
             was.cornerRadius = [old[1] doubleValue]; was.maskedCorners = [old[2] unsignedIntegerValue]; was.masksToBounds = [old[3] boolValue]; was.cornerCurve = old[4];
             objc_setAssociatedObject(drop, &kOldKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             ((UIView *)objc_getAssociatedObject(drop, &kEdgeKey)).hidden = YES;
+            Lift(drop, 0); Backing(drop, content, CGRectZero, kTop, NO);
             [gSheets removeObject:drop];
             return;
         }
@@ -132,17 +231,27 @@ static void RoundTop(UIView *drop) {
         if (!gSheets) gSheets = [NSHashTable weakObjectsHashTable];
         [gSheets addObject:drop];
         if (!l.masksToBounds) l.masksToBounds = YES;
+        CGFloat air = Floats(drop, all), round = kTop + rint((drop.window.safeAreaInsets.bottom > 0 ? 8 : 0) * air);   // the lower corners follow those of the screen
         CACornerMask upper = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+        if (air > 0) upper |= kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
         if (l.maskedCorners != upper) l.maskedCorners = upper;
-        if (fabs(l.cornerRadius - kTop) > .1) l.cornerRadius = kTop;
+        if (fabs(l.cornerRadius - round) > .1) l.cornerRadius = round;
         if (![l.cornerCurve isEqual:kCACornerCurveCircular]) l.cornerCurve = kCACornerCurveCircular;   // the curve of the line
-        Edge(drop, [cut.superview convertRect:cut.frame toView:drop]);
+        CGRect at = Within(cut, drop);
+        Lift(drop, air);
+        Backing(drop, content, at, round, air > 0);
+        Edge(drop, at, round);
     } @finally { busy = NO; }
 }
 
 %group Sheet
 %hook UIDropShadowView
 - (void)layoutSubviews { %orig; Safe(^{ RoundTop((UIView *)self); }); }
+- (void)didMoveToWindow {   // closed: the app may show the same page somewhere else, with its own background
+    %orig;
+    UIView *me = (UIView *)self;
+    if (!me.window && objc_getAssociatedObject(me, &kClearedKey)) Safe(^{ ClearBacks(me, nil, NO); });
+}
 %end
 %end
 

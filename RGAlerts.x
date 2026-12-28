@@ -54,7 +54,7 @@ static void NoOtherEdge(CALayer *l, int depth) {
 static UIColor *Fill(BOOL pressed) {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
         BOOL dark = t.userInterfaceStyle == UIUserInterfaceStyleDark;
-        return [UIColor colorWithWhite:dark ? 1 : 0 alpha:dark ? (pressed ? .26 : .13) : (pressed ? .16 : .07)];
+        return [UIColor colorWithWhite:dark ? 1 : 0 alpha:dark ? (pressed ? .26 : .13) : (pressed ? .2 : .12)];
     }];
 }
 
@@ -153,7 +153,7 @@ static void DressRow(UIView *row, UIView *group) {
 static UIColor *FieldFill(void) {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
         BOOL dark = t.userInterfaceStyle == UIUserInterfaceStyleDark;
-        return [UIColor colorWithWhite:dark ? 1 : 0 alpha:dark ? .08 : .05];
+        return [UIColor colorWithWhite:dark ? 1 : 0 alpha:dark ? .13 : .1];
     }];
 }
 
@@ -200,6 +200,7 @@ static void DressAlert(UIView *alert) {
         if (!glass) {
             glass = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
             glass.corner = kCorner;
+            glass.solid = YES;
             objc_setAssociatedObject(alert, &kGlassKey, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         if (glass.superview != panel) [panel insertSubview:glass atIndex:0]; else if (panel.subviews.firstObject != glass) [panel sendSubviewToBack:glass];

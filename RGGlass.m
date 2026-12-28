@@ -18,6 +18,14 @@ BOOL RGIsDark(UIView *v) {
     return s == UIUserInterfaceStyleDark;
 }
 
+// Pop-ups and low sheets. iOS 27.0.1 makes a large piece of glass much thicker than a small one; further left on the
+// slider than the middle it doesn't get clearer here, or the text on it can't be read.
+static RGMaterial Panel(BOOL dark) {
+    RGMaterial normal = dark ? (RGMaterial){ 31.f / 255, .11f, .35f, 14 } : (RGMaterial){ 225.f / 255, .09f, .30f, 9 };
+    RGMaterial tinted = dark ? (RGMaterial){ 34.f / 255, .02f, .10f, 14 } : (RGMaterial){ 246.f / 255, .02f, .08f, 12 };
+    return Mix(normal, tinted, MAX(RG.glass * 2 - 1, 0));
+}
+
 static RGMaterial MaterialFor(RGStyle style, BOOL dark) {
     if (style == RGStyleStrip) return dark ? (RGMaterial){ 12.8f / 255, .263f, .332f, 4 } : (RGMaterial){ 199.f / 255, .2f, 1, 4 };
     if (!dark) {
@@ -162,12 +170,12 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
 
 - (void)refresh {
     BOOL dark = RGIsDark(self);
-    RGMaterial k = MaterialFor(_style, dark);
+    RGMaterial k = _solid ? Panel(dark) : MaterialFor(_style, dark);
     BOOL backdrop = [_backdrop.layer isKindOfClass:NSClassFromString(@"CABackdropLayer")] && !UIAccessibilityIsReduceTransparencyEnabled();
-    NSArray *f = backdrop ? FiltersFor(k) : nil;
+    NSArray *f = backdrop && !_fill ? FiltersFor(k) : nil;
     _backdrop.layer.filters = f;
     // Without a backdrop (or with Reduce Transparency on) the glass is a plain fill.
-    _backdrop.backgroundColor = f ? nil : [UIColor colorWithWhite:dark ? (_style == RGStyleStrip ? .09 : .13) : .98 alpha:1];
+    _backdrop.backgroundColor = _fill ? _fill : f ? nil : [UIColor colorWithWhite:dark ? (_style == RGStyleStrip ? .09 : .13) : .98 alpha:1];
     self.layer.shadowOpacity = _style == RGStyleGlass && !dark ? .03 : 0;
     [self setNeedsLayout];
 }
@@ -220,6 +228,8 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
 }
 
 - (void)setCorner:(CGFloat)c { _corner = c; [self setNeedsLayout]; }
+- (void)setSolid:(BOOL)s { if (_solid != s) { _solid = s; [self refresh]; } }
+- (void)setFill:(UIColor *)c { if (_fill != c && ![_fill isEqual:c]) { _fill = c; [self refresh]; } }
 - (void)setEdgeless:(BOOL)e { _edgeless = e; _edgeView.hidden = e; }
 // Not the alpha of the whole: a blur can't look through a view that is half transparent itself.
 - (void)setStrength:(CGFloat)s { _strength = s; _backdrop.alpha = s; }

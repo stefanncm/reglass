@@ -282,6 +282,35 @@ static CGRect ThickLine(UISlider *s, CGRect r) {
 %end
 %end
 
+// ----------------------------------------------------------------- buttons ---
+
+// iOS 27 makes the ends of iOS's own kinds of buttons fully round. Only where the app left the corners to iOS.
+static UIButtonConfiguration *Capsule(UIButtonConfiguration *c) {
+    if (!c || !ControlsOn() || c.cornerStyle != UIButtonConfigurationCornerStyleDynamic) return c;
+    static CGFloat usual; static dispatch_once_t once;
+    dispatch_once(&once, ^{ usual = [UIButtonConfiguration grayButtonConfiguration].background.cornerRadius; });
+    if (fabs(c.background.cornerRadius - usual) > .1 || c.background.customView || c.background.image) return c;
+    if (c.subtitle.length || c.attributedSubtitle.length || (c.image && (c.imagePlacement == NSDirectionalRectEdgeTop || c.imagePlacement == NSDirectionalRectEdgeBottom))) return c;   // more of a tile
+    UIButtonConfiguration *n = [c copy];
+    n.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    return n;
+}
+
+%group Buttons
+%hook UIButton
+- (void)setConfiguration:(UIButtonConfiguration *)c {
+    UIButtonConfiguration *n = c;
+    @try { n = Capsule(c); } @catch (NSException *e) { n = c; }
+    %orig(n);
+}
++ (instancetype)buttonWithConfiguration:(UIButtonConfiguration *)c primaryAction:(UIAction *)a {
+    UIButtonConfiguration *n = c;
+    @try { n = Capsule(c); } @catch (NSException *e) { n = c; }
+    return %orig(n, a);
+}
+%end
+%end
+
 // A finger changes the switch deep inside iOS, without any of the calls above: looked at whenever
 // something happened, just before the screen is drawn.
 static void WatchSwitches(void) {
@@ -302,6 +331,7 @@ void RGStartControls(void) {
     %init(Switches);
     %init(SwitchRows);
     %init(Sliders);
+    %init(Buttons);
     if (NSClassFromString(@"PSSegmentableSlider")) %init(SettingsSliders);
     WatchSwitches();
 }

@@ -743,7 +743,7 @@ static void LayoutPivot(UIView *b) {
 
 // -------------------------------------------------------------- bar buttons ---
 
-static const CGFloat kGlassButton = 40, kBarMargin = 16, kTextPad = 14, kIconPad = 11.5, kTogether = 54, kRowHeight = 50;   // iOS 27 has 44, 16, 13, 58, 56: a little smaller was wished for
+static const CGFloat kGlassButton = 40, kBarMargin = 16, kTextPad = 14, kIconPad = 11.5, kTogether = 54, kRowHeight = 50, kToolCircle = 44;   // iOS 27 has 44, 16, 13, 58, 56: a little smaller was wished for
 
 static BOOL NavOn(UINavigationBar *b) {
     // Photos draws the share sheet itself, and that one stays iOS's own (see RGShare.x).
@@ -845,6 +845,25 @@ static BOOL Named(UIView *v, BOOL *text, BOOL *cross) {   // what the button its
     return any;
 }
 
+// "Done", in iOS's own word and bold: a white check mark on the app's colour on iOS 27.
+static BOOL IsDone(UIView *v) {
+    static NSString *word; static dispatch_once_t once;
+    dispatch_once(&once, ^{ word = [[NSBundle bundleForClass:UIView.class] localizedStringForKey:@"Done" value:@"Done" table:nil] ?: @"Done"; });
+    UILabel *l = FindLabel(v);
+    if (!l || !([l.text isEqualToString:word] || [l.text isEqualToString:@"Done"])) return NO;
+    NSDictionary *t = [l.font.fontDescriptor objectForKey:UIFontDescriptorTraitsAttribute];
+    return [t[UIFontWeightTrait] doubleValue] > .2 || (l.font.fontDescriptor.symbolicTraits & UIFontDescriptorTraitBold);
+}
+static BOOL ShowsCheck(UIView *v) {
+    UIImageView *i = objc_getAssociatedObject(v, &kArrowKey);
+    return i && !i.hidden && i.superview == v && [i.accessibilityIdentifier isEqualToString:@"checkmark"];
+}
+static BOOL Usable(UIView *v) {
+    if ([v isKindOfClass:UIControl.class] && !((UIControl *)v).enabled) return NO;
+    for (UIView *s in v.subviews) if ([s isKindOfClass:UIControl.class] && !((UIControl *)s).enabled) return NO;
+    return YES;
+}
+
 static void Platter(UIView *v, BOOL on, BOOL back) {
     if (!IsClass(v, @"_UIButtonBarButton")) return;
     static BOOL apple; static dispatch_once_t once;
@@ -861,19 +880,39 @@ static void Platter(UIView *v, BOOL on, BOOL back) {
     BOOL ours = [grey.layer.mask.name isEqualToString:@"RGHide"], want = on && grey && (apple || cross) && (any || back);
     if (want && !ours && !grey.layer.mask) { CALayer *m = [CALayer layer]; m.name = @"RGHide"; grey.layer.mask = m; }
     else if (!want && ours) grey.layer.mask = nil;
-    BOOL mine = want && !any;
+    BOOL done = on && !back && text && IsDone(v);
+    NSString *mine = done ? @"checkmark" : want && !any ? @"chevron.backward" : want && cross && !text ? @"xmark" : nil;
+    // What iOS shows in its place: the word, or its small cross.
+    UIView *inside = nil;
+    for (UIView *s in v.subviews) {
+        if (s == arrow || [s isKindOfClass:RGGlassView.class] || [s isKindOfClass:UIImageView.class]) continue;
+        BOOL off = [s.layer.mask.name isEqualToString:@"RGHide"], away = mine && any;
+        if (away && !inside && s.bounds.size.width > 1) inside = s;
+        if (away && !off && !s.layer.mask) { CALayer *m = [CALayer layer]; m.name = @"RGHide"; s.layer.mask = m; }
+        else if (!away && off) s.layer.mask = nil;
+    }
     if (!mine) { if (arrow && !arrow.hidden) arrow.hidden = YES; return; }
     if (!arrow) {
-        UIImageSymbolConfiguration *k = [UIImageSymbolConfiguration configurationWithTextStyle:UIFontTextStyleBody scale:UIImageSymbolScaleLarge];
-        arrow = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.backward" withConfiguration:[k configurationByApplyingConfiguration:[UIImageSymbolConfiguration configurationWithWeight:UIImageSymbolWeightMedium]]]];
-        arrow.tintColor = UIColor.labelColor;
+        arrow = [UIImageView new];
         arrow.userInteractionEnabled = NO;
         arrow.isAccessibilityElement = NO;
         objc_setAssociatedObject(v, &kArrowKey, arrow, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    if (![arrow.accessibilityIdentifier isEqualToString:mine]) {
+        arrow.accessibilityIdentifier = mine;
+        UIImageSymbolConfiguration *k = [UIImageSymbolConfiguration configurationWithTextStyle:UIFontTextStyleBody scale:UIImageSymbolScaleLarge];
+        arrow.image = [UIImage systemImageNamed:mine withConfiguration:[k configurationByApplyingConfiguration:[UIImageSymbolConfiguration configurationWithWeight:UIImageSymbolWeightMedium]]];
+        [arrow sizeToFit];
+    }
+    UIColor *paint = !done || !Usable(v) || Grey(ButtonBar(v, 9).tintColor, v.traitCollection) ? UIColor.labelColor
+        : v.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark && UIAccessibilityDarkerSystemColorsEnabled() ? UIColor.blackColor : UIColor.whiteColor;
+    if (![arrow.tintColor isEqual:paint]) arrow.tintColor = paint;
+    CGFloat there = done && !Usable(v) ? .35 : 1;
+    if (fabs(arrow.alpha - there) > .01) arrow.alpha = there;
     if (arrow.superview != v) [v addSubview:arrow];
     if (arrow.hidden) arrow.hidden = NO;
-    if (!CGPointEqualToPoint(arrow.center, grey.center)) arrow.center = grey.center;
+    CGPoint at = done ? (inside ? inside.center : CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds))) : grey.center;
+    if (!CGPointEqualToPoint(arrow.center, at)) arrow.center = at;
 }
 
 // Where a button's symbols and text are, in the button.
@@ -1217,7 +1256,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 button = !CGRectIsNull(q) && q.size.width < bar.bounds.size.width * .6 && (!HasOwnLook(v) || TakePill(v) || ([bar isKindOfClass:UIToolbar.class] && GreyMark(v)));
                 if (button && text) words = YES;
                 if (!button) all = NO;
-            } else if (button) { Glyphs(v, v, &text); if (text) words = YES; }
+            } else if (button) { Glyphs(v, v, &text); if (text) words = YES; else text = ShowsCheck(v); }   // a check mark stands alone, like a word
             CGFloat left = v.center.x - v.bounds.size.width / 2;
             if (button || v.subviews.count) { if (!firstShown) firstShown = v; lastShown = v; }
             if (!button) { if (v.subviews.count || v.bounds.size.width > 24) run = nil; else if (CGRectGetMaxX(v.frame) > last) last = MAX(last, MIN(CGRectGetMaxX(v.frame), last + 24)); continue; }   // a wide gap ends the group
@@ -1227,14 +1266,19 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             lastText = text;
             last = left + v.bounds.size.width;
         }
-        // Four or more symbols spread evenly over the whole bar (Filza) are one bar, not a circle each.
+        // Four or more symbols spread evenly over the whole bar: a circle each, as on iOS 27, if there is room for that. When
+        // the page goes down they become one small button (see "shrink on scrolling").
+        BOOL spread = NO;
         BOOL tool = [bar isKindOfClass:UIToolbar.class];
         if (tool && all && !words && runs.count > 3 && runs.count < 8) {
             NSMutableArray *one = [NSMutableArray new]; BOOL even = YES;
             for (NSArray *g in runs) { if (g.count != 1) even = NO; [one addObjectsFromArray:g]; }
             CGFloat a = ((UIView *)one.firstObject).center.x, b = ((UIView *)one.lastObject).center.x, step = (b - a) / (one.count - 1);
             for (NSUInteger i = 1; even && i < one.count; i++) if (fabs(((UIView *)one[i]).center.x - ((UIView *)one[i - 1]).center.x - step) > step * .3) even = NO;
-            if (even && b - a > bar.bounds.size.width * .5) runs = [NSMutableArray arrayWithObject:one];
+            if (even && b - a > bar.bounds.size.width * .5) {
+                spread = (bar.bounds.size.width - 2 * kBarMargin - kToolCircle) / (one.count - 1) >= kToolCircle + 8 && !objc_getAssociatedObject(bar, &kMiniKey);
+                if (!spread) runs = [NSMutableArray arrayWithObject:one];
+            }
         }
         // Symbols with a word under each (Filza, while files are picked) are one bar too, like tabs: a piece of glass for
         // each doesn't fit next to each other.
@@ -1249,8 +1293,8 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             if (tabs) runs = [NSMutableArray arrayWithObject:one];
         }
         BOOL alone = tool && runs.count == 1 && runs[0].count > 3 && !words;
-        objc_setAssociatedObject(bar, &kRowKey, alone ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        if (!alone) objc_setAssociatedObject(bar, &kMiniKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(bar, &kRowKey, alone || spread ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!alone && !spread) objc_setAssociatedObject(bar, &kMiniKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         BOOL mini = alone && objc_getAssociatedObject(bar, &kMiniKey) != nil;
         CGFloat barWidth = bar.bounds.size.width, h = [bar isKindOfClass:UIToolbar.class] ? kGlassButton : MIN(kGlassButton, MAX(32, MIN(bar.bounds.size.height, host.bounds.size.height > 20 ? host.bounds.size.height : kGlassButton)));
         BOOL title = [bar isKindOfClass:UINavigationBar.class], leading = [host convertPoint:CGPointMake(CGRectGetMidX(host.bounds), 0) toView:bar].x < barWidth / 2;
@@ -1258,7 +1302,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
         for (NSArray<UIView *> *group in title && !leading ? (NSArray *)runs.reverseObjectEnumerator.allObjects : runs) {
             CGRect u = CGRectNull; BOOL text = NO; CGFloat mid = 0;
             for (UIView *v in group) {
-                CGRect q = RowGlyphs(v, host, tool && group.count > 3, &text);
+                CGRect q = RowGlyphs(v, host, (spread || (tool && group.count > 3)), &text);
                 if (CGRectIsNull(q)) continue;   // not laid out yet: the button's own layout brings us back
                 u = CGRectUnion(u, CGRectOffset(q, v.center.x - v.bounds.size.width / 2, v.center.y - v.bounds.size.height / 2));
                 mid = v.center.y;
@@ -1274,7 +1318,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             // Two lines of text ("Show Selected", the photo picker) need a taller piece, around their middle.
             BOOL lines = !title && text && u.size.height > h - 10 && u.size.height < 60;
             if (lines) mid = CGRectGetMidY(u);
-            CGFloat tall = lines ? u.size.height + 14 : row ? kRowHeight : h, drop = row && lift < 1 ? RowDrop(bar) : 0;
+            CGFloat tall = lines ? u.size.height + 14 : row ? kRowHeight : spread ? kToolCircle : h, drop = (row || spread) && lift < 1 ? RowDrop(bar) : 0;
             CGFloat slot = 0;
             if (tabs) {
                 CGFloat widest = 0, middle = [bar convertPoint:CGPointMake(barWidth / 2, 0) toView:host].x;
@@ -1290,7 +1334,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 CGFloat at[count], half[count], widest = 0; BOOL known = YES;
                 for (NSUInteger i = 0; i < count; i++) {
                     UIView *v = group[i]; BOOL t = NO;
-                    CGRect q = RowGlyphs(v, host, tool && group.count > 3, &t);
+                    CGRect q = RowGlyphs(v, host, (spread || (tool && group.count > 3)), &t);
                     if (CGRectIsNull(q)) { known = NO; break; }
                     at[i] = v.center.x - v.bounds.size.width / 2 + CGRectGetMidX(q); half[i] = q.size.width / 2; widest = MAX(widest, q.size.width);
                 }
@@ -1304,7 +1348,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 }
             }
             // One symbol is a circle; words and groups are capsules.
-            CGFloat w = !text && group.count == 1 && u.size.width <= 34 ? h : MAX(tall, u.size.width + 2 * (text ? kTextPad : row ? kIconPad + 6 : kIconPad));
+            CGFloat w = !text && group.count == 1 && u.size.width <= 34 ? (spread ? kToolCircle : h) : MAX(tall, u.size.width + 2 * (text ? kTextPad : row ? kIconPad + 6 : kIconPad));
             if (tabs) w = u.size.width + 12;
             CGRect r = CGRectMake(CGRectGetMidX(u) - w / 2, mid - tall / 2, w, tall);
             CGRect inBar = [host convertRect:r toView:bar];
@@ -1320,6 +1364,10 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 if (leading && CGRectGetMinX(inBar) + dx < edge + 10) dx = edge + 10 - CGRectGetMinX(inBar);
                 if (!leading && CGRectGetMaxX(inBar) + dx > edge - 10) dx = edge - 10 - CGRectGetMaxX(inBar);
             }
+            if (spread) {   // at equal distances, the outer ones as far from the sides as a small tab bar
+                CGFloat side = MIN(kMiniMargin, MAX(kBarMargin, (barWidth - runs.count * (kToolCircle + 8)) / 2)) + kToolCircle / 2;
+                dx = side + (barWidth - 2 * side) * [runs indexOfObjectIdenticalTo:(id)group] / (runs.count - 1) - CGRectGetMidX(inBar);
+            }
             if (fabs(dx) > (isnan(edge) || !title ? 40 : 80)) { all = NO; continue; }   // mid-transition
             if (title) edge = leading ? CGRectGetMaxX(inBar) + dx : CGRectGetMinX(inBar) + dx;
             else edge = CGRectGetMaxX(inBar) + dx;
@@ -1328,7 +1376,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 if (mini) {
                     r = CGRectMake(x - kMiniSize / 2, CGRectGetMidY(r) - kMiniSize / 2, kMiniSize, kMiniSize); dx = 0;   // where the small tab bar stands
                     for (NSUInteger i = 0; i < count; i++) {
-                        UIView *v = group[i]; BOOL t = NO; CGRect q = RowGlyphs(v, host, tool && group.count > 3, &t);
+                        UIView *v = group[i]; BOOL t = NO; CGRect q = RowGlyphs(v, host, (spread || (tool && group.count > 3)), &t);
                         closer[i] = x - (v.center.x - v.bounds.size.width / 2 + (CGRectIsNull(q) ? v.bounds.size.width / 2 : CGRectGetMidX(q)));
                     }
                 }
@@ -1337,7 +1385,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             }
             for (NSUInteger i = 0; i < count; i++) {
                 UIView *v = group[i]; BOOL t = NO;
-                CGRect q = RowGlyphs(v, host, tool && group.count > 3, &t);
+                CGRect q = RowGlyphs(v, host, (spread || (tool && group.count > 3)), &t);
                 CGFloat dy = t || CGRectIsNull(q) ? 0 : CGRectGetMidY(v.bounds) - CGRectGetMidY(q);
                 if (fabs(dy) < 2.5 || fabs(dy) > 14) dy = 0;
                 Move(v, dx + closer[i], dy - lift + drop);
@@ -1347,6 +1395,8 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             if (fresh) { g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; [pool addObject:g]; }
             if (g.superview != host) [host insertSubview:g atIndex:0];
             Hide(g, NO);
+            UIView *only = group.count == 1 && ShowsCheck(group[0]) && Usable(group[0]) && !Grey(bar.tintColor, bar.traitCollection) ? group[0] : nil;
+            g.fill = only ? [bar.tintColor resolvedColorWithTraitCollection:bar.traitCollection] : nil;
             CGRect to = CGRectOffset(r, dx, drop - lift);
             if (fresh) [UIView performWithoutAnimation:^{ g.frame = to; [g layoutIfNeeded]; }]; else Place(g, to);
             used++;
@@ -1393,6 +1443,12 @@ static void ShiftTitle(UIView *content, UINavigationBar *bar) {
         if (on && moved && (v.alpha < .01 || !end) && (end || fading)) continue;   // on its way out: stays where it is
         if (moved) SetTitleShift(v, 0);   // measured where iOS put it; put back before anything is drawn
         CGRect g = Glyphs(v, v, &text);
+        // Under a large title the small one is there already, only invisible, and iOS shows it on scrolling without laying
+        // the bar out again: it ran into the buttons.
+        if (CGRectIsNull(g) && IsClass(v, @"_UINavigationBarTitleControl")) {
+            UILabel *l = FindLabel(v);
+            if (l && !l.hidden && !Blank(l.text) && l.bounds.size.width > 1) { g = [l convertRect:l.bounds toView:v]; text = YES; }
+        }
         CGFloat dx = 0;
         if (on && text && v.alpha > .99 && !CGRectIsNull(g) && (end > 0 || limit < width - kBarMargin)) {
             // Too long for the room between the buttons: made as narrow as that, the text gets its dots.
@@ -2585,7 +2641,7 @@ static void LayoutSearchField(UITextField *f) {
     for (UIView *s in f.subviews) if (IsClass(s, @"_UISearchBarSearchFieldBackgroundView")) theirs = s;
     BOOL on = bar && theirs && RG.enabled && RG.appOn && RG.searchBars && f.bounds.size.height >= 28;
     if (!on && bar) LayoutCancel((UISearchBar *)bar, f, NO);
-    if (!on) { if (mine && !mine.hidden) { Hide(mine, YES); Hide(theirs, NO); SetTint(f.leftView, NO); Move(IsClass(f.superview, @"_UISearchBarSearchContainerView") ? f.superview : f, 0, 0); } return; }
+    if (!on) { if (mine && (!mine.hidden || objc_getAssociatedObject(f, &kGlassKey))) { RGGlassView *g = objc_getAssociatedObject(f, &kGlassKey); if (g) Hide(g, YES); Hide(mine, YES); Hide(theirs, NO); SetTint(f.leftView, NO); Move(IsClass(f.superview, @"_UISearchBarSearchContainerView") ? f.superview : f, 0, 0); } return; }
     if (!mine) {
         mine = [UIView new];
         mine.userInteractionEnabled = NO;
@@ -2615,6 +2671,19 @@ static void LayoutSearchField(UITextField *f) {
     Place(mine, wide);
     mine.layer.cornerRadius = mine.bounds.size.height / 2;
     Hide(theirs, YES);
+    // While searching, with the round cross next to it, the field is glass on iOS 27, not grey.
+    UIView *cancel = nil;
+    @try { cancel = [bar valueForKey:@"cancelButton"]; } @catch (NSException *e) {}
+    RGGlassView *ring = cancel ? objc_getAssociatedObject(cancel, &kGlassKey) : nil, *glass = objc_getAssociatedObject(f, &kGlassKey);
+    BOOL open = ring && !ring.hidden && cancel.alpha > .01;
+    if (open && !glass) { glass = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; objc_setAssociatedObject(f, &kGlassKey, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    if (open) {
+        [UIView performWithoutAnimation:^{
+            if (glass.superview != f) [f insertSubview:glass atIndex:0];
+            Hide(glass, NO); Hide(mine, YES);
+            Place(glass, wide); [glass layoutIfNeeded];
+        }];
+    } else if (glass) Hide(glass, YES);
     if (f.leftView && !objc_getAssociatedObject(f.leftView, &kTintKey)) SetTint(f.leftView, YES);
 }
 

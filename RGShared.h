@@ -156,5 +156,7 @@ typedef NS_ENUM(int, RGStyle) { RGStyleGlass, RGStyleStrip };
 @property (nonatomic) CGFloat strength; // 0 - 1, to fade it in and out
 @property (nonatomic) CGFloat edgeStrength;
 @property (nonatomic) BOOL keepsEdge;   // the same edge at every height
+@property (nonatomic) BOOL solid;       // a panel with text of its own: what is behind must not get in the way
+@property (nonatomic, strong) UIColor *fill;   // a colour instead of glass: the button that finishes something
 - (void)refresh;             // after a settings change
 @end
