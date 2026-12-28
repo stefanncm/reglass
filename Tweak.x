@@ -2827,8 +2827,7 @@ static NSArray<UIWindow *> *Windows(void) {
     return a;
 }
 
-static void CopyDiagnostics(void) {
-    if (!RG.diagnostics) return;
+NSString *RGAppText(void) {
     NSMutableString *out = [NSMutableString stringWithFormat:@"Reglass %s, iOS %@, %@, screen %@ @%.0fx, dark %d\nglass %.2f highlights %.2f shrink %d\n",
         RG_VERSION, UIDevice.currentDevice.systemVersion, NSBundle.mainBundle.bundleIdentifier, NSStringFromCGSize(UIScreen.mainScreen.bounds.size), UIScreen.mainScreen.scale,
         UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, RG.glass, RG.highlights, RG.shrink];
@@ -2864,7 +2863,12 @@ static void CopyDiagnostics(void) {
     if (RGTextMenuNote()) [out appendFormat:@"\n-- text menu\n%@", RGTextMenuNote()];
     for (UIWindow *w in Windows()) for (UIViewController *c = w.rootViewController; c; c = c.presentedViewController) if (RGHelperOf(c, 4)) [out appendFormat:@"\n-- drawn by %@\n", RGHelperOf(c, 4)];
     if (RGKeyboardNote()) [out appendFormat:@"\n-- keyboard\n%@", RGKeyboardNote()];
-    UIPasteboard.generalPasteboard.string = out;
+    return out;
+}
+
+static void CopyDiagnostics(void) {
+    if (!RG.diagnostics) return;
+    UIPasteboard.generalPasteboard.string = RGAppText();
     RGAskKeyboard();
     if (!RGIsPhotoPicker()) RGAskPicker();
     for (UIWindow *w in Windows()) for (UIViewController *c = w.rootViewController; c; c = c.presentedViewController)
@@ -2942,6 +2946,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
             RGOwnKeys = YES;
             if (RG.keyboard) RGStartKeyboard();
             RGStartSpotlight();
+            RGStartAppRecorder();
             return;
         }
         if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.PosterBoard"]) { RGStartPosterHost(); return; }
@@ -2990,6 +2995,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         }
 
         if (RGIsPhotoPicker()) RGStartPicker();
+        RGStartAppRecorder();
         int token;
         notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) {
             RGLoadSettings();

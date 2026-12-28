@@ -37,8 +37,14 @@ BOOL RGGuardCounts(void);                      // it was written down, so a cras
 void RGGuardTurn(void);      // every turn of the run loop: the app isn't stuck
 void RGGuardWorking(void);   // called just before Reglass changes something on screen
 
-extern BOOL RGRecording;     // RGHome.m: the details for the developer are being written down
+extern BOOL RGRecording;     // RGRecord.m: what moves is being written down for the developer
 void RGRec(NSString *line);
+void RGRecordBegin(void);    // SpringBoard: also asks the open app
+void RGRecordFront(void);
+void RGRecordStop(void);     // then, a moment later, the text of all
+NSString *RGRecordEnd(void);
+void RGStartAppRecorder(void);
+NSString *RGAppText(void);   // Tweak.x: how the bars of the app are built
 void RGStartTaps(void);      // RGTaps.m: circles under the fingers, if switched on
 
 // RGHome.m

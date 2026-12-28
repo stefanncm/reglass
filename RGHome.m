@@ -79,13 +79,6 @@ static NSString *Text(void) {
 // The recorder, switched on in Settings: a pill that floats over everything. A touch writes down for twelve seconds what
 // moves and then what is on the screen, all of it to paste; a second touch ends it sooner. It can be pushed aside, and a
 // long press opens these settings.
-BOOL RGRecording;
-static NSMutableArray<NSString *> *sLines; static CFTimeInterval sBegan;
-void RGRec(NSString *line) {
-    if (!RGRecording || !NSThread.isMainThread || sLines.count >= 3000) return;
-    [sLines addObject:[NSString stringWithFormat:@"%.0f %@", (CACurrentMediaTime() - sBegan) * 1000, line]];
-}
-
 #define kRecord 12
 @interface RGPillWindow : UIWindow   // only as large as the pill: nothing beside it loses its touches
 @end
@@ -96,7 +89,7 @@ void RGRec(NSString *line) {
 
 @interface RGRecorder : NSObject
 @end
-@implementation RGRecorder { RGPillWindow *_window; UIView *_pill, *_dot; UILabel *_text; CADisplayLink *_link; UINotificationFeedbackGenerator *_done; UIImpactFeedbackGenerator *_go; int _turn; CGPoint _from; }
+@implementation RGRecorder { RGPillWindow *_window; UIView *_pill, *_dot; UILabel *_text; UINotificationFeedbackGenerator *_done; UIImpactFeedbackGenerator *_go; int _turn; CGPoint _from; }
 
 - (void)say:(NSString *)t dot:(UIColor *)c {
     _text.text = t; _dot.backgroundColor = c; _pill.accessibilityLabel = t;
@@ -106,7 +99,7 @@ void RGRec(NSString *line) {
 
 - (void)show:(BOOL)on {
     if (!on) {
-        _turn++; [self quiet];
+        _turn++; if (RGRecording) { RGRecordStop(); RGRecordEnd(); }
         UIWindow *w = _window; _window = nil;
         [UIView animateWithDuration:.25 animations:^{ w.alpha = 0; } completion:^(BOOL f) { w.hidden = YES; }];
         return;
@@ -150,37 +143,34 @@ void RGRec(NSString *line) {
     });
 }
 
-- (void)frame:(CADisplayLink *)l {
-    static NSString *was;
-    @try { NSString *s = RGIconSizeNow(); if (s && ![s isEqualToString:was]) { was = s; RGRec(s); } } @catch (NSException *e) {}
-}
-- (void)quiet { [_link invalidate]; _link = nil; RGRecording = NO; }
-
-- (void)tapped { if (RGRecording) [self finish]; else [self start]; }
+- (void)tapped { if ([_text.text isEqualToString:@"Saving"]) return; if (RGRecording) [self finish]; else [self start]; }
 - (void)start {
     int mine = ++_turn;
-    sLines = [NSMutableArray new]; sBegan = CACurrentMediaTime(); RGRecording = YES; RGStartTaps();
+    RGRecordBegin();
     [_go impactOccurred]; [_done prepare];
-    _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)]; [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     for (int i = 0; i <= kRecord; i++) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, i * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         if (mine != self->_turn || !RGRecording) return;
+        RGRecordFront();
         if (i == kRecord) [self finish]; else [self say:[NSString stringWithFormat:@"Stop  %d", kRecord - i] dot:UIColor.systemRedColor];
     });
 }
 - (void)finish {
     int mine = ++_turn;
-    [self quiet];
-    BOOL good = NO;
-    @try { UIPasteboard.generalPasteboard.string = [NSString stringWithFormat:@"%@\n-- recorded %d lines\n%@\n", Text(), (int)sLines.count, [sLines componentsJoinedByString:@"\n"]]; good = YES; } @catch (NSException *e) {}
-    sLines = nil;
-    [_done notificationOccurred:good ? UINotificationFeedbackTypeSuccess : UINotificationFeedbackTypeError];
-    [self say:good ? @"Copied" : @"Failed" dot:good ? UIColor.systemGreenColor : UIColor.systemOrangeColor];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (mine == self->_turn) [self rest]; });
+    RGRecordStop();
+    [self say:@"Saving" dot:UIColor.systemYellowColor];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC / 10), dispatch_get_main_queue(), ^{
+        if (mine != self->_turn) return;
+        BOOL good = NO;
+        @try { NSString *moved = RGRecordEnd(); UIPasteboard.generalPasteboard.string = [NSString stringWithFormat:@"%@\n%@\n", Text(), moved]; good = YES; } @catch (NSException *e) {}
+        [self->_done notificationOccurred:good ? UINotificationFeedbackTypeSuccess : UINotificationFeedbackTypeError];
+        [self say:good ? @"Copied" : @"Failed" dot:good ? UIColor.systemGreenColor : UIColor.systemOrangeColor];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (mine == self->_turn) [self rest]; });
+    });
 }
 @end
 
 static void Recorder(void) {
-    static RGRecorder *one; if (!one) one = [RGRecorder new];
+    static RGRecorder *one; if (!one) { one = [RGRecorder new]; RGRecordStop(); }   // it may have been on when SpringBoard was closed
     CFPreferencesSynchronize((__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     id v = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("recorder"), (__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
     @try { [one show:[v respondsToSelector:@selector(boolValue)] && [v boolValue]]; } @catch (NSException *e) {}

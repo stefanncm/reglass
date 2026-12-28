@@ -672,7 +672,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>A small button floats over the screen. Tap it to record for 12 seconds, tap again to stop sooner. It then copies what moved. Drag it out of the way; hold it to come back here. Paste the text to the developer. It contains sizes and class names, no text from the screen.</string>
+			<string>A small button floats over the screen. Tap it to record for 12 seconds, tap again to stop sooner. It then copies everything that moved, on the system screens and in the open app: bars, buttons, menus, banners, widgets, the clock and your swipes. Drag it out of the way; hold it to come back here. Paste the text to the developer. It contains sizes and class names, no text from the screen.</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
