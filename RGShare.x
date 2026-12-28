@@ -356,6 +356,8 @@ void RGStartShare(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { StartOpening(); }];
 }
 
+void RGStartSheets(void) { StartSheet(); }
+
 // The helper apps of iOS that draw the share sheet, Look Up and Translate. Nothing else of Reglass runs in them.
 BOOL RGIsShareHelper(void) {
     NSString *me = NSBundle.mainBundle.bundleIdentifier.lowercaseString;

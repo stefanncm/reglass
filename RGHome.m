@@ -50,7 +50,7 @@ static NSString *Text(void) {
     NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s Home Screen, iOS %@, screen %@ @%.0fx, dark %d, allowed %d\nglass %.2f notes %.2f highlights %.2f\n%@\n", RG_VERSION, UIDevice.currentDevice.systemVersion,
         NSStringFromCGSize(UIScreen.mainScreen.bounds.size), UIScreen.mainScreen.scale, UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, sAllowed, RG.glass, RG.noteGlass, RG.highlights, RGHomeGlassNote()];
     NSArray *windows = AllWindows();
-    NSArray *over = @[ @"ControlCenter", @"CCUI", @"CoverSheet", @"Banner", @"Notif", @"BN" ], *home = @[ @"HomeScreen", @"Library", @"Folder", @"ContextMenu", @"Switcher", @"Transient" ];
+    NSArray *over = @[ @"ControlCenter", @"CCUI", @"CoverSheet", @"Banner", @"Notif", @"BN" ], *home = @[ @"HomeScreen", @"Library", @"Folder", @"ContextMenu", @"Switcher", @"Transient", @"Alert", @"Modal" ];
     BOOL (^has)(UIWindow *, NSArray *) = ^BOOL(UIWindow *w, NSArray *names) {
         NSString *all = [NSStringFromClass(w.class) stringByAppendingString:NSStringFromClass(w.rootViewController.class) ?: @""];
         for (NSString *n in names) if ([all containsString:n]) return YES;
@@ -67,6 +67,7 @@ static NSString *Text(void) {
         [s appendString:d.length > 90000 ? [d substringToIndex:90000] : d];
     }
     [s appendFormat:@"\n%@\n", RGLockClockNote()];
+    [s appendFormat:@"%@\n", RGHomePopsNote()];
     [s appendFormat:@"customise page seen %llx clock %llx\n", RGGetState(kRGSeen), RGGetState(kRGClock)];
     [s appendString:Widgets(windows)];
     if (RG.keyboard && RGKeyboardNote()) [s appendFormat:@"\n-- keyboard\n%@", RGKeyboardNote()];
@@ -96,6 +97,7 @@ void RGStartHome(void) {
     notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); if (sAllowed) { RGRefreshHomeGlass(); RGRefreshLockClock(); } });
     if (sAllowed) RGStartHomeGlass();
     if (sAllowed) RGStartLockClock();
+    if (sAllowed) RGStartHomePops();
     if (sAllowed && RG.iconMenu) RGStartMenus();
     if (sAllowed && RG.searchBars) RGStartHomePages();
     if (sAllowed && RG.keyboard) RGStartKeyboard();   // App Library search: SpringBoard draws that keyboard itself

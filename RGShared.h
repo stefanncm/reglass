@@ -64,6 +64,8 @@ void RGSetState(const char *name, uint64_t state);
 void RGSendClock(BOOL save, CGFloat lower);     // lower: how far the widgets went down
 CGFloat RGSentLower(uint64_t state);
 void RGPosterGuard(BOOL begin);                 // RGGuard.m
+void RGStartHomePops(void);  // in SpringBoard, RGHomePops.x
+NSString *RGHomePopsNote(void);
 void RGStartHomePages(void); // in SpringBoard, in Tweak.x
 BOOL RGHomeAllows(void);
 extern BOOL RGInHome;        // this process is SpringBoard
@@ -93,6 +95,7 @@ NSString *RGAlertNote(UIView *alert);   // for the diagnostics
 
 // RGShare.x
 void RGStartShare(void);
+void RGStartSheets(void);    // only the pages that slide up
 void RGRefreshSheets(UIView *v);
 NSString *RGHelperOf(UIViewController *c, int depth);
 NSString *RGSheetNote(UIView *drop);   // for the diagnostics
