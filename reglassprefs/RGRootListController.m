@@ -32,15 +32,6 @@ static UISlider *FindSlider(UIView *v) {
     [self presentViewController:a animated:YES completion:nil];
 }
 
-// SpringBoard counts down on the screen, then records for a while.
-- (void)describeHome {
-    notify_post("com.stefanncm.reglass.home");
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Started" message:@"A countdown is at the top of the screen. Go to the right place now, and do what goes wrong while the dot is red." preferredStyle:UIAlertControllerStyleAlert];
-    [self presentViewController:a animated:YES completion:^{
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [a dismissViewControllerAnimated:YES completion:nil]; });
-    }];
-}
-
 // ------------------------------- a live value at the right end of slider titles (from GlassKit 27) ---
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {

@@ -4,7 +4,6 @@
 #define kRGDomain  @"com.stefanncm.reglass.prefs"
 #define kRGChanged "com.stefanncm.reglass.changed"   // settings page -> SpringBoard
 #define kRGUpdated "com.stefanncm.reglass.updated"   // SpringBoard -> apps, once the new values are readable
-#define kRGHome    "com.stefanncm.reglass.home"      // settings page -> SpringBoard: describe the screen
 #define kRGState   "com.stefanncm.reglass.state"
 
 typedef struct {

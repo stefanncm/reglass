@@ -2,6 +2,7 @@
 // Only when RGHomeAllows() is anything hooked here (RGHomeGlass.x).
 #import "RGShared.h"
 #import <notify.h>
+#import <objc/message.h>
 
 BOOL RGInHome;
 static BOOL sAllowed;
@@ -75,8 +76,9 @@ static NSString *Text(void) {
     return s;
 }
 
-// The button in Settings: a countdown to go to the right place, then a while in which everything that moves is written
-// down, and what is on the screen at the end. The pill says how far it is; no touch ever reaches it.
+// The recorder, switched on in Settings: a pill that floats over everything. A touch writes down for twelve seconds what
+// moves and then what is on the screen, all of it to paste; a second touch ends it sooner. It can be pushed aside, and a
+// long press opens these settings.
 BOOL RGRecording;
 static NSMutableArray<NSString *> *sLines; static CFTimeInterval sBegan;
 void RGRec(NSString *line) {
@@ -84,68 +86,104 @@ void RGRec(NSString *line) {
     [sLines addObject:[NSString stringWithFormat:@"%.0f %@", (CACurrentMediaTime() - sBegan) * 1000, line]];
 }
 
-@interface RGPillWindow : UIWindow
+#define kRecord 12
+@interface RGPillWindow : UIWindow   // only as large as the pill: nothing beside it loses its touches
 @end
 @implementation RGPillWindow
 - (BOOL)_shouldCreateContextAsSecure { return YES; }   // or the Lock Screen would hide it
 - (BOOL)canBecomeKeyWindow { return NO; }
-- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { return nil; }
 @end
-static RGPillWindow *sPill; static UILabel *sPillText; static UIView *sPillDot;
-static void Pill(NSString *text, UIColor *dot) {
-    if (!text) { UIWindow *w = sPill; sPill = nil; [UIView animateWithDuration:.3 animations:^{ w.alpha = 0; } completion:^(BOOL f) { w.hidden = YES; }]; return; }
-    if (!sPill) {
-        UIWindowScene *scene = nil;
-        for (UIWindow *w in AllWindows()) if (w.windowScene && [NSStringFromClass(w.class) isEqualToString:@"SBHomeScreenWindow"]) scene = w.windowScene;
-        if (!scene) for (UIScene *s in UIApplication.sharedApplication.connectedScenes) if ([s isKindOfClass:UIWindowScene.class] && ((UIWindowScene *)s).screen == UIScreen.mainScreen) { scene = (UIWindowScene *)s; break; }
-        if (!scene) return;
-        sPill = [[RGPillWindow alloc] initWithWindowScene:scene];
-        sPill.frame = UIScreen.mainScreen.bounds; sPill.windowLevel = 1100; sPill.backgroundColor = UIColor.clearColor; sPill.userInteractionEnabled = NO;
-        CGFloat top = 0; for (UIWindow *w in AllWindows()) top = MAX(top, w.safeAreaInsets.top);
-        UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(sPill.bounds.size.width / 2 - 95, MAX(top, 20) + 4, 190, 36)];
-        pill.backgroundColor = [UIColor colorWithWhite:0 alpha:.82]; pill.layer.cornerRadius = 18; pill.layer.borderWidth = .7; pill.layer.borderColor = [UIColor colorWithWhite:1 alpha:.3].CGColor;
-        sPillDot = [[UIView alloc] initWithFrame:CGRectMake(15, 13, 10, 10)]; sPillDot.layer.cornerRadius = 5;
-        sPillText = [[UILabel alloc] initWithFrame:CGRectMake(32, 0, 150, 36)]; sPillText.textColor = UIColor.whiteColor; sPillText.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightSemibold];
-        [pill addSubview:sPillDot]; [pill addSubview:sPillText]; [sPill addSubview:pill];
-        sPill.hidden = NO;
+
+@interface RGRecorder : NSObject
+@end
+@implementation RGRecorder { RGPillWindow *_window; UIView *_pill, *_dot; UILabel *_text; CADisplayLink *_link; UINotificationFeedbackGenerator *_done; UIImpactFeedbackGenerator *_go; int _turn; CGPoint _from; }
+
+- (void)say:(NSString *)t dot:(UIColor *)c {
+    _text.text = t; _dot.backgroundColor = c; _pill.accessibilityLabel = t;
+    _pill.layer.borderColor = (RGRecording ? UIColor.systemRedColor : [UIColor colorWithWhite:1 alpha:.3]).CGColor; _pill.layer.borderWidth = RGRecording ? 1.5 : .7;
+}
+- (void)rest { [self say:@"Record" dot:UIColor.systemRedColor]; }
+
+- (void)show:(BOOL)on {
+    if (!on) {
+        _turn++; [self quiet];
+        UIWindow *w = _window; _window = nil;
+        [UIView animateWithDuration:.25 animations:^{ w.alpha = 0; } completion:^(BOOL f) { w.hidden = YES; }];
+        return;
     }
-    sPillText.text = text; sPillDot.backgroundColor = dot;
+    if (_window) return;
+    UIWindowScene *scene = nil; CGFloat top = 0;
+    for (UIWindow *w in AllWindows()) { top = MAX(top, w.safeAreaInsets.top); if (w.windowScene && [NSStringFromClass(w.class) isEqualToString:@"SBHomeScreenWindow"]) scene = w.windowScene; }
+    if (!scene) for (UIScene *s in UIApplication.sharedApplication.connectedScenes) if ([s isKindOfClass:UIWindowScene.class] && ((UIWindowScene *)s).screen == UIScreen.mainScreen) { scene = (UIWindowScene *)s; break; }
+    if (!scene) return;
+    _window = [[RGPillWindow alloc] initWithWindowScene:scene];
+    CGSize z = UIScreen.mainScreen.bounds.size;
+    _window.frame = CGRectMake(z.width / 2 - 56, MAX(top, 20) + 4, 112, 38); _window.windowLevel = 1100; _window.backgroundColor = UIColor.clearColor;
+    _pill = [[UIView alloc] initWithFrame:_window.bounds]; _pill.backgroundColor = [UIColor colorWithWhite:0 alpha:.82]; _pill.layer.cornerRadius = 19;
+    _dot = [[UIView alloc] initWithFrame:CGRectMake(15, 13.5, 11, 11)]; _dot.layer.cornerRadius = 5.5;
+    _text = [[UILabel alloc] initWithFrame:CGRectMake(33, 0, 76, 38)]; _text.textColor = UIColor.whiteColor; _text.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightSemibold];
+    [_pill addSubview:_dot]; [_pill addSubview:_text]; [_window addSubview:_pill];
+    _pill.isAccessibilityElement = YES; _pill.accessibilityTraits = UIAccessibilityTraitButton;
+    UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(pressed:)];
+    [_pill addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)]];
+    [_pill addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moved:)]]; [_pill addGestureRecognizer:press];
+    _go = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy]; _done = [UINotificationFeedbackGenerator new];
+    [self rest];
+    _window.hidden = NO;
 }
 
-@interface RGRecordTick : NSObject
-@end
-@implementation RGRecordTick
-+ (void)tick:(CADisplayLink *)l {   // every frame
+- (void)moved:(UIPanGestureRecognizer *)g {   // the finger stays at the same spot of the pill
+    CGPoint p = [g locationInView:nil], c = _window.center; CGSize z = UIScreen.mainScreen.bounds.size;
+    if (g.state == UIGestureRecognizerStateBegan) { _from = p; return; }
+    if (g.state != UIGestureRecognizerStateChanged) return;
+    _window.center = CGPointMake(MIN(MAX(c.x + p.x - _from.x, 60), z.width - 60), MIN(MAX(c.y + p.y - _from.y, 45), z.height - 45));
+}
+
+- (void)pressed:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+    NSURL *u = [NSURL URLWithString:@"prefs:root=Reglass"];
+    Class c = NSClassFromString(@"LSApplicationWorkspace"); SEL one = NSSelectorFromString(@"defaultWorkspace"), open = NSSelectorFromString(@"openSensitiveURL:withOptions:");
+    id w = [c respondsToSelector:one] ? ((id (*)(id, SEL))objc_msgSend)(c, one) : nil;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{   // asked from the main thread it could wait for itself
+        @try { if ([w respondsToSelector:open]) ((BOOL (*)(id, SEL, id, id))objc_msgSend)(w, open, u, nil); } @catch (NSException *e) {}
+    });
+}
+
+- (void)frame:(CADisplayLink *)l {
     static NSString *was;
     @try { NSString *s = RGIconSizeNow(); if (s && ![s isEqualToString:was]) { was = s; RGRec(s); } } @catch (NSException *e) {}
 }
+- (void)quiet { [_link invalidate]; _link = nil; RGRecording = NO; }
+
+- (void)tapped { if (RGRecording) [self finish]; else [self start]; }
+- (void)start {
+    int mine = ++_turn;
+    sLines = [NSMutableArray new]; sBegan = CACurrentMediaTime(); RGRecording = YES; RGStartTaps();
+    [_go impactOccurred]; [_done prepare];
+    _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)]; [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    for (int i = 0; i <= kRecord; i++) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, i * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (mine != self->_turn || !RGRecording) return;
+        if (i == kRecord) [self finish]; else [self say:[NSString stringWithFormat:@"Stop  %d", kRecord - i] dot:UIColor.systemRedColor];
+    });
+}
+- (void)finish {
+    int mine = ++_turn;
+    [self quiet];
+    BOOL good = NO;
+    @try { UIPasteboard.generalPasteboard.string = [NSString stringWithFormat:@"%@\n-- recorded %d lines\n%@\n", Text(), (int)sLines.count, [sLines componentsJoinedByString:@"\n"]]; good = YES; } @catch (NSException *e) {}
+    sLines = nil;
+    [_done notificationOccurred:good ? UINotificationFeedbackTypeSuccess : UINotificationFeedbackTypeError];
+    [self say:good ? @"Copied" : @"Failed" dot:good ? UIColor.systemGreenColor : UIColor.systemOrangeColor];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (mine == self->_turn) [self rest]; });
+}
 @end
 
-#define kReady 8
-#define kRecord 12
-static void Later(void) {
-    static int turn; int mine = ++turn; static CADisplayLink *link;
-    [link invalidate]; link = nil; RGRecording = NO;
-    UINotificationFeedbackGenerator *tap = [UINotificationFeedbackGenerator new];
-    [tap prepare];
-    void (^at)(int, void (^)(void)) = ^(int s, void (^b)(void)) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, s * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (mine == turn) @try { b(); } @catch (NSException *e) {} }); };
-    for (int i = 0; i < kReady; i++) at(i, ^{ Pill([NSString stringWithFormat:@"Recording in %d", kReady - i], UIColor.systemYellowColor); });
-    for (int i = 0; i < kRecord; i++) at(kReady + i, ^{
-        if (!i) {
-            sLines = [NSMutableArray new]; sBegan = CACurrentMediaTime(); RGRecording = YES; RGStartTaps();
-            link = [CADisplayLink displayLinkWithTarget:RGRecordTick.class selector:@selector(tick:)]; [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
-        }
-        Pill([NSString stringWithFormat:@"Recording  %d", kRecord - i], UIColor.systemRedColor);
-    });
-    at(kReady + kRecord, ^{
-        [link invalidate]; link = nil; RGRecording = NO;
-        BOOL good = NO;
-        @try { UIPasteboard.generalPasteboard.string = [NSString stringWithFormat:@"%@\n-- recorded %d lines\n%@\n", Text(), (int)sLines.count, [sLines componentsJoinedByString:@"\n"]]; good = YES; } @catch (NSException *e) {}
-        [tap notificationOccurred:good ? UINotificationFeedbackTypeSuccess : UINotificationFeedbackTypeError];
-        Pill(good ? @"Copied" : @"Didn't work", good ? UIColor.systemGreenColor : UIColor.systemRedColor); sLines = nil;
-    });
-    at(kReady + kRecord + 2, ^{ Pill(nil, nil); });
+static void Recorder(void) {
+    static RGRecorder *one; if (!one) one = [RGRecorder new];
+    CFPreferencesSynchronize((__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    id v = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("recorder"), (__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    @try { [one show:[v respondsToSelector:@selector(boolValue)] && [v boolValue]]; } @catch (NSException *e) {}
 }
 
 // ------------------------------------------------------------------- start ---
@@ -154,9 +192,9 @@ void RGStartHome(void) {
     RGInHome = YES;
     sAllowed = RG.enabled && RGGuardHome();
     int token;
-    notify_register_dispatch(kRGHome, &token, dispatch_get_main_queue(), ^(int t) { Later(); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ Recorder(); });   // the screen has to be there first
     // The settings as they are now, also for what is described.
-    notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); if (sAllowed) { RGStartTaps(); RGRefreshHomeGlass(); RGRefreshLockClock(); RGRefreshIcons(); } });
+    notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); Recorder(); if (sAllowed) { RGStartTaps(); RGRefreshHomeGlass(); RGRefreshLockClock(); RGRefreshIcons(); } });
     if (sAllowed) RGStartTaps();
     if (sAllowed) RGStartHomeGlass();
     if (sAllowed) RGStartLockClock();

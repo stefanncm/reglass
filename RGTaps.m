@@ -77,7 +77,7 @@ static void Write(UIEvent *e) {
     static CFTimeInterval last; CFTimeInterval now = CACurrentMediaTime(); BOOL moved = NO;
     for (UITouch *t in e.allTouches) {
         NSString *what = t.phase == UITouchPhaseBegan ? @"down" : t.phase == UITouchPhaseMoved ? @"at" : t.phase == UITouchPhaseEnded ? @"up" : t.phase == UITouchPhaseCancelled ? @"taken by iOS" : nil;
-        if (!what || !t.window || Private(t)) continue;
+        if (!what || !t.window || Private(t) || [NSStringFromClass(t.window.class) isEqualToString:@"RGPillWindow"]) continue;
         if (t.phase == UITouchPhaseMoved) { if (now - last < .03) continue; moved = YES; }
         CGPoint p = [t locationInView:t.window];
         RGRec([NSString stringWithFormat:@"finger %@ %.0f %.0f%@", what, p.x, p.y, t.phase == UITouchPhaseBegan ? [@" " stringByAppendingString:NSStringFromClass(t.window.class)] : @""]);
