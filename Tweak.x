@@ -2740,6 +2740,8 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
             RGStartSpotlight();
             return;
         }
+        if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.PosterBoard"]) { RGStartPosterHost(); return; }
+        if (RGIsPoster()) { RGLoadSettings(); RGStartPoster(); return; }
         if (!WantedHere()) return;
         RGLoadSettings();
         if (!RG.enabled || !RG.appOn || !RGGuardAllows()) return;

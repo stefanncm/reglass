@@ -25,6 +25,7 @@ static void Follow(void);
 static BOOL sEditing;                   // the clock is being changed on the Lock Screen (see the end)
 static void EndEdit(void);
 static void Beat(void);
+static BOOL sPoster;                    // this is the Customise page (RGPoster.x), not the Lock Screen
 static int sBeats;                      // changes that only the slow look has seen
 
 static id Of(id o, NSString *key) { @try { return [o valueForKey:key]; } @catch (NSException *e) { return nil; } }
@@ -53,10 +54,17 @@ static double Taller(void) { return 1 + 2.93 * RG.clockTall; }
 - (void)dealloc { RGFree(&o); }
 @end
 
+// Two weights of one font can have the same name and hash: told apart by the size of two digits.
+static NSString *Which(CTFontRef font) {
+    UniChar c[2] = { '1', '0' }; CGGlyph g[2] = { 0, 0 }; CGRect r[2] = { CGRectZero, CGRectZero };
+    if (CTFontGetGlyphsForCharacters(font, c, g, 2)) CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationDefault, g, r, 2);
+    return [NSString stringWithFormat:@"%lx %.2f %.3f %.3f %.3f", (unsigned long)CFHash(font), CTFontGetSize(font), r[0].size.width, r[1].size.width, r[1].size.height];
+}
+
 static RGDigit *Digit(CTFontRef font, CGGlyph g) {
     static NSMutableDictionary<NSString *, RGDigit *> *all;
     if (!all || all.count > 60) all = [NSMutableDictionary new];
-    NSString *key = [NSString stringWithFormat:@"%lx %d %.2f", (unsigned long)CFHash(font), g, CTFontGetSize(font)];
+    NSString *key = [NSString stringWithFormat:@"%@ %d", Which(font), g];
     RGDigit *hit = all[key];
     if (hit) return hit;
     CGPathRef path = CTFontCreatePathForGlyph(font, g, NULL);
@@ -283,7 +291,7 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
 - (void)showLabel:(UILabel *)l colour:(UIColor *)colour dim:(BOOL)dim {
     CGFloat most = MIN(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height) - 30;
     float s = RG.clockGlass;
-    NSString *is = [NSString stringWithFormat:@"%@|%@|%@|%.2f|%.2f|%.2f|%.2f|%.3f|%.3f", l.text, l.font, NSStringFromCGSize(l.bounds.size), s, RG.highlights, RG.clockTall, RG.clockWide, RG.clockBold, sNow];
+    NSString *is = [NSString stringWithFormat:@"%@|%@|%@|%@|%.2f|%.2f|%.2f|%.2f|%.3f|%.3f", l.text, l.font, Which((__bridge CTFontRef)l.font), NSStringFromCGSize(l.bounds.size), s, RG.highlights, RG.clockTall, RG.clockWide, RG.clockBold, sNow];
     if (![is isEqualToString:self.drawn]) {
         self.drawn = is;
         CGPathRef path = NULL; CGSize tall = CGSizeZero;
@@ -350,14 +358,15 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
     if (![_fill.tintColor isEqual:colour]) _fill.tintColor = colour;
     if (!_body.hidden) { [CATransaction begin]; [CATransaction setDisableActions:YES]; _body.fillColor = colour.CGColor; [CATransaction commit]; }
     CGFloat a = (_blur && !UIAccessibilityIsReduceTransparencyEnabled() ? .10 : .30) + (_blur ? .88 : .68) * s;
-    a = dim ? .55 : MIN(a, 1);
-    void (^show)(void) = ^{ self->_fill.alpha = a; self->_blur.alpha = dim ? 0 : 1; self->_edge.alpha = dim ? 0 : 1; };
+    a = dim ? .55 : RG.clockSolid ? 1 : MIN(a, 1);
+    CGFloat glass = dim || RG.clockSolid ? 0 : 1;   // solid: just the colour
+    void (^show)(void) = ^{ self->_fill.alpha = a; self->_blur.alpha = glass; self->_edge.alpha = glass; };
     if (dim != self.dim && !self.hidden) {   // together with the light of the screen
         self.dim = dim;
         [UIView setAnimationsEnabled:YES];
         [UIView animateWithDuration:.35 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionOverrideInheritedDuration animations:show completion:nil];
         [UIView setAnimationsEnabled:NO];   // as performWithoutAnimation: around this had it
-    } else if (fabs(_fill.alpha - a) > .005) show();
+    } else if (fabs(_fill.alpha - a) > .005 || fabs(_edge.alpha - glass) > .5) show();
     CGRect b = { CGPointZero, [self room:l].size };
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     for (UIView *v in self.subviews) if (!CGRectEqualToRect(v.frame, b)) v.frame = b;
@@ -394,7 +403,7 @@ static void Clock(UIView *time) {
         }
         BOOL dim = Dim(screen);
         if (!g) {
-            RGGuardHomePart();
+            if (RGInHome) RGGuardHomePart();
             g = [[RGClock alloc] initWithFrame:CGRectZero];
             g.time = time;
             objc_setAssociatedObject(time, &kClock, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -591,6 +600,7 @@ static void Beat(void) {
 }
 
 static void Follow(void) {
+    if (sPoster) return;
     if (!RG.lockClock || !RG.enabled || (RG.clockTall <= .02 && sNow <= 1)) return;
     sUntil = CACurrentMediaTime() + .8;
     if (sLink) return;
@@ -622,7 +632,7 @@ static NSString *sEditNote = @"-";
 
 static void SaveClock(void) {
     CFStringRef dom = (__bridge CFStringRef)kRGDomain;
-    NSDictionary *d = @{ @"clockTall": @(lroundf(RG.clockTall * 100)), @"clockWide": @(lroundf(RG.clockWide * 100)), @"clockGlass": @(lroundf(RG.clockGlass * 100)), @"clockBold": @(lroundf(RG.clockBold * 100)) };
+    NSDictionary *d = @{ @"clockTall": @(lroundf(RG.clockTall * 100)), @"clockWide": @(lroundf(RG.clockWide * 100)), @"clockGlass": @(lroundf(RG.clockGlass * 100)), @"clockBold": @(lroundf(RG.clockBold * 100)), @"clockSolid": @(RG.clockSolid) };
     for (NSString *k in d) CFPreferencesSetValue((__bridge CFStringRef)k, (__bridge CFNumberRef)d[k], dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR(kRGChanged), NULL, NULL, YES);
@@ -835,6 +845,51 @@ void RGRefreshLockClock(void) {
     }
 }
 
+// A new minute, font or colour doesn't always bring a layout with it.
+static void Changes(void) {
+    for (NSString *m in @[ @"setDate:", @"setOverrideString:", @"setPrimaryFont:", @"setPrimaryTextColor:" ])
+        if (AfterSet(@"CSProminentTimeView", m, ^(UIView *t) { Clock(t); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
+    void (^label)(id) = ^(UIView *l) { UIView *t = l.superview; if (t && [sTimes containsObject:t]) Clock(t); };
+    for (NSString *m in @[ @"setText:", @"setAttributedText:", @"setFont:" ])
+        if (AfterSet(@"_UIAnimatingLabel", m, label)) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
+}
+
+// The same clock on iOS's Customise page, always at its full height. See RGPoster.x.
+void RGStartPosterClock(void) {
+    sPoster = YES;
+    sTimes = [NSHashTable weakObjectsHashTable];
+    sNow = Taller();
+    for (NSString *m in @[ @"layoutSubviews", @"didMoveToWindow", @"_updateTimeString" ])
+        if (After(@"CSProminentTimeView", m, ^(UIView *t) { [sTimes addObject:t]; Clock(t); })) sHooks = [sHooks stringByAppendingFormat:@"%@ ", m];
+    if (After(@"CSProminentDisplayView", @"layoutSubviews", ^(UIView *d) { for (UIView *t in sTimes.allObjects) if ([t isDescendantOfView:d]) Clock(t); })) sHooks = [sHooks stringByAppendingString:@"display"];
+    Changes();
+}
+void RGShowPosterClock(void) {
+    sNow = Taller();
+    for (UIView *t in sTimes.allObjects) if (t.window) Clock(t);
+}
+// Where the digits are in `v`, and how tall they would be at iOS's own height. There is one clock for each page of filters: the one in the middle.
+BOOL RGPosterClockBox(UIView *v, CGRect *box, CGFloat *one) {
+    CGFloat middle = CGRectGetMidX(v.bounds), best = v.bounds.size.width / 2;
+    BOOL found = NO;
+    for (UIView *t in sTimes.allObjects) {
+        RGClock *g = objc_getAssociatedObject(t, &kClock);
+        if (!g || g.hidden || !g.superview || t.window != v.window) continue;
+        CGRect r = [g.superview convertRect:CGRectInset(g.frame, kRoom, kRoom) toView:v];
+        if (CGRectIsNull(g.ink)) {   // iOS's own digits: their box has air above and below
+            UILabel *l = Of(t, @"textLabel"); CGFloat cap = [l isKindOfClass:UILabel.class] ? l.font.capHeight : r.size.height * .6;
+            r = CGRectMake(r.origin.x, CGRectGetMidY(r) - cap / 2, r.size.width, cap);
+        }
+        CGFloat off = fabs(CGRectGetMidX(r) - middle);
+        if (off >= best) continue;
+        best = off; found = YES;
+        *box = r; *one = CGRectIsNull(g.ink) ? r.size.height : r.size.height / MAX(sNow, 1);
+    }
+    return found;
+}
+BOOL RGOwnDigits(void) { return Own(); }
+BOOL RGAfter(NSString *c, NSString *m, void (^after)(id)) { return After(c, m, after); }
+
 void RGStartLockClock(void) {
     if (!RG.lockClock) return;   // a respring brings it in
     if (!NSClassFromString(@"CSProminentTimeView")) dlopen("/System/Library/PrivateFrameworks/CoverSheetKit.framework/CoverSheetKit", RTLD_LAZY);
@@ -851,12 +906,7 @@ void RGStartLockClock(void) {
     for (NSString *c in @[ @"NCNotificationListView", @"CSCoverSheetView" ]) if (After(c, @"layoutSubviews", ^(UIView *v) { if ([c hasPrefix:@"CS"]) { Holdable(v); if (sEdit.superview == v && v.subviews.lastObject != sEdit) [v bringSubviewToFront:sEdit]; } Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", c];
     [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { if ([NSStringFromClass([n.object class]) isEqualToString:@"SBCoverSheetWindow"]) Follow(); }];
     if (Insets()) sHooks = [sHooks stringByAppendingString:@" insets"];
-    // A new minute, font or colour doesn't always bring a layout with it.
-    for (NSString *m in @[ @"setDate:", @"setOverrideString:", @"setPrimaryFont:", @"setPrimaryTextColor:" ])
-        if (AfterSet(time, m, ^(UIView *t) { Clock(t); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
-    void (^label)(id) = ^(UIView *l) { UIView *t = l.superview; if (t && [sTimes containsObject:t]) Clock(t); };
-    for (NSString *m in @[ @"setText:", @"setAttributedText:", @"setFont:" ])
-        if (AfterSet(@"_UIAnimatingLabel", m, label)) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
+    Changes();
 }
 
 static NSString *RGClockText(void) {   // its characters by number: digits only would say the time, that's all it is

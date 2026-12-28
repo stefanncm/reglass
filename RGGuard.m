@@ -81,6 +81,15 @@ void RGGuardHomePart(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ sPartWorked = YES; HomeEnd(); });
 }
 
+// The Customise page of the Lock Screen: counted from when it opens until it has been up for five seconds or was
+// closed. Not from the start of its process, which iOS may end at any time.
+void RGPosterGuard(BOOL begin) {
+    static int turn; int mine = ++turn;
+    if (!begin) { SetCount(0); return; }
+    SetCount(Count() + 1);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (mine == turn) SetCount(0); });
+}
+
 BOOL RGGuardHome(void) {
     sBefore = Count();
     if (sBefore >= kMaxCrashes) return NO;

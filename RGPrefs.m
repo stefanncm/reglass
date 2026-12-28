@@ -66,6 +66,7 @@ static uint64_t PackApp(NSDictionary *p, NSString *bundleID) {
     s |= (uint64_t)Pct(p, @"clockTall", 0) << 15;   // to bit 21
     s |= (uint64_t)Pct(p, @"clockWide", Pct(p, @"clockTall", 0) > 2 ? 70 : 0) << 22;   // to bit 28; a taller clock is wider too until told otherwise
     s |= (uint64_t)Pct(p, @"clockBold", 50) << 29;   // to bit 35
+    if (B(p, @"clockSolid", NO)) s |= 1ULL << 36;
     if (B(p, @"clearWidgets", YES)) s |= 4;   // for the Home Screen; the state for all apps is full
     return s;
 }
@@ -102,9 +103,40 @@ static void Publish(void) {
     notify_post(kRGUpdated);
 }
 
+// ------------------------------------------------- from the Customise page ---
+
+// That page runs in a process of its own that can't write settings: it hands the clock over the same way.
+uint64_t RGGetState(const char *name) {
+    int token; uint64_t s = 0;
+    if (notify_register_check(name, &token) != NOTIFY_STATUS_OK) return 0;
+    notify_get_state(token, &s);
+    notify_cancel(token);
+    return s;
+}
+void RGSetState(const char *name, uint64_t state) { SetState(@(name), state); }
+
+static uint64_t Part(float v) { return (uint64_t)MIN(MAX(lroundf(v * 100), 0), 100); }
+void RGSendClock(BOOL save, CGFloat lower) {
+    uint64_t s = VALID | Part(RG.clockGlass) | Part(RG.clockTall) << 7 | Part(RG.clockWide) << 14 | Part(RG.clockBold) << 21 | (uint64_t)RG.clockSolid << 28 | (uint64_t)save << 29 | (uint64_t)MIN(MAX(lround(lower), 0), 1000) << 32;
+    RGSetState(kRGClock, s);
+    notify_post(kRGClock);
+}
+CGFloat RGSentLower(uint64_t s) { return s & VALID ? s >> 32 & 0x3FF : 0; }
+
+static void Keep(uint64_t s) {
+    if (!(s & VALID) || !(s >> 29 & 1)) return;
+    NSDictionary *d = @{ @"clockGlass": @(MIN((int)(s & 0x7F), 100)), @"clockTall": @(MIN((int)(s >> 7 & 0x7F), 100)), @"clockWide": @(MIN((int)(s >> 14 & 0x7F), 100)), @"clockBold": @(MIN((int)(s >> 21 & 0x7F), 100)), @"clockSolid": @((BOOL)(s >> 28 & 1)) };
+    CFStringRef dom = (__bridge CFStringRef)kRGDomain;
+    for (NSString *k in d) CFPreferencesSetValue((__bridge CFStringRef)k, (__bridge CFNumberRef)d[k], dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    Publish();
+}
+
 void RGStartRelay(void) {
     Publish();
     int token;
+    notify_register_dispatch(kRGClock, &token, dispatch_get_main_queue(), ^(int t) { uint64_t s = 0; notify_get_state(t, &s); Keep(s); });
+    static int seen; notify_register_check(kRGSeen, &seen);   // so that it is remembered
     notify_register_dispatch(kRGChanged, &token, dispatch_get_main_queue(), ^(int t) { Publish(); });
 }
 
@@ -121,7 +153,7 @@ static uint64_t GetState(NSString *name) {
 BOOL RGIsFilePicker(void) { return [NSBundle.mainBundle.bundlePath containsString:@"/DocumentManagerUICore.framework/PlugIns/com.apple.DocumentManager"]; }
 
 void RGLoadSettings(void) {
-    NSString *app = RGIsFilePicker() ? @"com.apple.DocumentsApp" : RGIsPhotoPicker() ? @"com.apple.mobileslideshow" : NSBundle.mainBundle.bundleIdentifier ?: @"";   // follow the switches of Files and Photos
+    NSString *app = RGIsFilePicker() ? @"com.apple.DocumentsApp" : RGIsPhotoPicker() ? @"com.apple.mobileslideshow" : RGIsPoster() ? @"com.apple.springboard" : NSBundle.mainBundle.bundleIdentifier ?: @"";   // follow the switches of Files and Photos
     uint64_t g = GetState(@kRGState), a = GetState(AppStateName(app));
     if (!(g & VALID)) g = PackGlobal(@{});
     if (!(a & VALID)) a = PackApp(@{}, app);
@@ -161,4 +193,5 @@ void RGLoadSettings(void) {
     RG.clockTall    = (a >> 15 & 0x7F) / 100.f;
     RG.clockWide    = (a >> 22 & 0x7F) / 100.f;
     RG.clockBold    = (a >> 29 & 0x7F) / 100.f;
+    RG.clockSolid   = a >> 36 & 1;
 }

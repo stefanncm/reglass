@@ -8,7 +8,7 @@
 #define kRGState   "com.stefanncm.reglass.state"
 
 typedef struct {
-    BOOL  enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, lockClock, diagnostics;
+    BOOL  clockSolid, enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, lockClock, diagnostics;
     float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
     float noteGlass, clockGlass, clockTall, clockWide, clockBold;    // notifications: 1 = as `glass` says, 0 = much clearer than that
     float highlights;   // 0 - 1; 0.7 is what iOS 27 shows
@@ -41,6 +41,23 @@ void RGStartHome(void);      // in SpringBoard
 void RGStartLockClock(void); // in SpringBoard, RGLockClock.x
 void RGRefreshLockClock(void);
 NSString *RGLockClockNote(void);
+
+// The Customise page of the Lock Screen: RGPoster.x, with the clock from RGLockClock.x
+BOOL RGIsPoster(void);
+void RGStartPoster(void);
+void RGStartPosterHost(void);                   // in PosterBoard, which shows that page
+void RGStartPosterClock(void);
+void RGShowPosterClock(void);
+BOOL RGPosterClockBox(UIView *v, CGRect *box, CGFloat *one);
+BOOL RGOwnDigits(void);
+BOOL RGAfter(NSString *c, NSString *m, void (^after)(id));
+#define kRGClock  "com.stefanncm.reglass.clock"        // Customise page -> SpringBoard and PosterBoard: the clock as it is being changed
+#define kRGSeen   "com.stefanncm.reglass.poster.seen"  // what of Reglass was reached there
+uint64_t RGGetState(const char *name);
+void RGSetState(const char *name, uint64_t state);
+void RGSendClock(BOOL save, CGFloat lower);     // lower: how far the widgets went down
+CGFloat RGSentLower(uint64_t state);
+void RGPosterGuard(BOOL begin);                 // RGGuard.m
 void RGStartHomePages(void); // in SpringBoard, in Tweak.x
 BOOL RGHomeAllows(void);
 extern BOOL RGInHome;        // this process is SpringBoard
