@@ -2688,7 +2688,7 @@ static void RoundCell(UITableViewCell *c) {
 
 // ------------------------------------------------------------- diagnostics ---
 
-// With Troubleshooting on, taking a screenshot in an app copies how its bars are built. Class
+// For the recorder (RGRecord.m): how the bars of the app are built. Class
 // names, sizes and positions only: never any text from the screen.
 static void Describe(UIView *v, int depth, NSMutableString *out) {
     if (depth > 24 || out.length > 60000) return;
@@ -2866,14 +2866,6 @@ NSString *RGAppText(void) {
     return out;
 }
 
-static void CopyDiagnostics(void) {
-    if (!RG.diagnostics) return;
-    UIPasteboard.generalPasteboard.string = RGAppText();
-    RGAskKeyboard();
-    if (!RGIsPhotoPicker()) RGAskPicker();
-    for (UIWindow *w in Windows()) for (UIViewController *c = w.rootViewController; c; c = c.presentedViewController)
-        if ([c isKindOfClass:NSClassFromString(@"UIActivityViewController")] || RGHelperOf(c, 4)) { RGAskShareHelper(); return; }
-}
 
 // ------------------------------------------------------------------- start ---
 
@@ -2946,7 +2938,6 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
             RGOwnKeys = YES;
             if (RG.keyboard) RGStartKeyboard();
             RGStartSpotlight();
-            RGStartAppRecorder();
             return;
         }
         if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.PosterBoard"]) { RGStartPosterHost(); return; }
@@ -2995,14 +2986,12 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         }
 
         if (RGIsPhotoPicker()) RGStartPicker();
-        RGStartAppRecorder();
+        RGStartAppRecorder(^{ return RGAppText(); });   // unless the photo picker has its own
         int token;
         notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) {
             RGLoadSettings();
             RGStartTaps();
             for (UIWindow *w in Windows()) Refresh(w);
         });
-        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationUserDidTakeScreenshotNotification object:nil queue:NSOperationQueue.mainQueue
-                                                    usingBlock:^(NSNotification *n) { CopyDiagnostics(); }];
     }
 }

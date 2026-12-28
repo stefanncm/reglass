@@ -1,7 +1,8 @@
 // The recorder: for twelve seconds everything that moves, comes, goes or fades is written down, with the fingers and
 // what Reglass itself does. It runs in SpringBoard (Home and Lock Screen, banners, Control Center, folders, the
 // frames of widgets) and in the app that is open (bars, buttons, menus, sheets); SpringBoard puts both together.
-// Class names, places and sizes only: never a text, and nothing of keyboards or the passcode.
+// Places, sizes, colours, glass and class names. Of texts only what is written on buttons, tabs, menus and badges, never
+// what is in a field, a message or a notification, and nothing of keyboards or the passcode.
 #import "RGShared.h"
 #import <notify.h>
 #import <objc/message.h>
@@ -20,7 +21,7 @@ void RGRec(NSString *line) {
 
 // ------------------------------------------------------------ what moves ---
 
-@interface RGSeen : NSObject { @public int number, scan; CGRect frame; CGPoint origin; float alpha, round, push; BOOL hidden, closed, live, named; NSString *kind; }
+@interface RGSeen : NSObject { @public int number, scan; CGRect frame; CGPoint origin; float alpha, round, push; BOOL hidden, closed, live, named; NSString *kind, *text; uint32_t back, line, ink; float edge, shade, weight; const void *picture; NSString *way; }
 @property (nonatomic, weak) RGSeen *parent;
 @end
 @implementation RGSeen
@@ -30,7 +31,7 @@ static NSMapTable<UIView *, RGSeen *> *sKnown; static NSMutableSet<RGSeen *> *sL
 static int sNumber, sScan, sLeft;
 
 static BOOL Secret(NSString *k) {
-    for (NSString *n in @[ @"Keyboard", @"UIKB", @"Passcode", @"NumberPad", @"TextEffects", @"RGPillWindow" ]) if ([k containsString:n]) return YES;
+    for (NSString *n in @[ @"Keyboard", @"UIKB", @"Passcode", @"NumberPad", @"Prediction", @"Candidate", @"Autocorrect", @"RGPillWindow" ]) if ([k containsString:n]) return YES;
     return NO;
 }
 static NSString *N(CGFloat x) { return [NSString stringWithFormat:fabs(x - round(x)) < .05 ? @"%.0f" : @"%.1f", x]; }
@@ -42,7 +43,69 @@ static NSString *Name(RGSeen *s) {   // the first time with its class and what i
     return n;
 }
 
-static void Look(UIView *v, RGSeen *parent, BOOL first, BOOL fresh, int deep, NSMutableArray *out) {
+// How it looks.
+static uint32_t Pack(CGColorRef c) {   // as rrggbbaa, 0: none
+    if (!c) return 0;
+    size_t n = CGColorGetNumberOfComponents(c); const CGFloat *k = CGColorGetComponents(c); if (!k || n < 2) return 1;
+    CGFloat q[4] = { k[0], n >= 4 ? k[1] : k[0], n >= 4 ? k[2] : k[0], k[n - 1] }; uint32_t v = 0;
+    for (int i = 0; i < 4; i++) v = v << 8 | (uint32_t)lround(MIN(MAX(q[i], 0), 1) * 255);
+    return q[3] < .004 ? 0 : v;
+}
+static BOOL Far(uint32_t a, uint32_t b) { for (int i = 0; i < 32; i += 8) if (abs((int)(a >> i & 255) - (int)(b >> i & 255)) > 5) return YES; return NO; }
+static NSString *Hex(uint32_t c) { return c ? [NSString stringWithFormat:@"#%08x", c] : @"none"; }
+static BOOL IsButton(UIView *v, NSString *k) {
+    if ([v isKindOfClass:UITextField.class] || [v isKindOfClass:UITextView.class]) return NO;
+    if ([v isKindOfClass:UIControl.class]) return YES;
+    for (NSString *n in @[ @"Button", @"TabBar", @"Segment", @"ContextMenu", @"EditMenu", @"AlertControllerAction", @"Badge", @"RGWord" ]) if ([k containsString:n]) return YES;
+    return NO;
+}
+static NSString *Symbol(UIImage *i) { if (i.isSymbolImage) @try { return [i.imageAsset valueForKey:@"assetName"]; } @catch (NSException *e) {} return nil; }
+static NSString *Written(UIView *v) {
+    NSString *t = [v isKindOfClass:UILabel.class] ? ((UILabel *)v).text : nil;
+    if (!t.length) return nil;
+    t = [t stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+    return t.length > 40 ? [[t substringToIndex:40] stringByAppendingString:@"..."] : t;
+}
+static void Looks(UIView *v, CALayer *l, CALayer *p, RGSeen *s, BOOL is, BOOL button, NSMutableString *c) {
+    uint32_t back = Pack(p.backgroundColor), line = p.borderWidth > 0 ? Pack(p.borderColor) : 0, ink = 0;
+    if ([v isKindOfClass:UILabel.class]) ink = Pack(((UILabel *)v).textColor.CGColor);
+    else if ([v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image.renderingMode != UIImageRenderingModeAlwaysOriginal) ink = Pack(v.tintColor.CGColor);
+    float edge = p.borderWidth, shade = p.shadowOpacity, weight = 0;
+    static Class glass; if (!glass) glass = NSClassFromString(@"MTMaterialView");
+    if (glass && [v isKindOfClass:glass]) @try { weight = [[v valueForKey:@"weighting"] floatValue]; } @catch (NSException *e) {}
+    id in = l.contents; const void *picture = in && CFGetTypeID((__bridge CFTypeRef)in) == CGImageGetTypeID() ? (__bridge const void *)in : NULL;
+    NSMutableString *way = nil;   // what is laid over it
+    if (l.compositingFilter || l.filters.count || l.mask) {
+        way = [NSMutableString new];
+        if (l.compositingFilter) [way appendFormat:@" %@", l.compositingFilter];
+        for (id o in l.filters) { [way appendFormat:@" %@", [o respondsToSelector:@selector(name)] ? [o name] : @"?"]; @try { NSNumber *r = [o valueForKey:@"inputRadius"]; if ([r isKindOfClass:NSNumber.class]) [way appendFormat:@" %.1f", r.floatValue]; } @catch (NSException *e) {} }
+        if (l.filters.count) @try { id m = [l.filters[0] valueForKey:@"inputColorMatrix"]; if ([m isKindOfClass:NSValue.class]) [way appendFormat:@" matrix %lx", (unsigned long)[m hash] & 0xFFFF]; } @catch (NSException *e) {}
+        if (l.mask) [way appendString:@" masked"];
+    }
+    if ([v isKindOfClass:UIVisualEffectView.class] && ((UIVisualEffectView *)v).effect) { if (!way) way = [NSMutableString new]; [way appendFormat:@" %@", NSStringFromClass(((UIVisualEffectView *)v).effect.class)]; }
+    NSString *text = button ? Written(v) : nil;
+    if (!is) {
+        if (Far(back, s->back)) [c appendFormat:@" back %@", Hex(back)]; else back = s->back;
+        if (Far(ink, s->ink)) [c appendFormat:@" colour %@", Hex(ink)]; else ink = s->ink;
+        if (Far(line, s->line)) [c appendFormat:@" border %@", Hex(line)]; else line = s->line;
+        if (fabsf(edge - s->edge) > .2) [c appendFormat:@" border width %.1f", edge]; else edge = s->edge;
+        if (fabsf(shade - s->shade) > .03) [c appendFormat:@" shadow %.2f", shade]; else shade = s->shade;
+        if (fabsf(weight - s->weight) > .03) [c appendFormat:@" glass %.2f", weight]; else weight = s->weight;
+        if (way != s->way && ![way isEqualToString:s->way]) [c appendFormat:@" effects%@", way ?: @" none"];
+        if (picture != s->picture) [c appendFormat:@" picture %@", !picture ? @"gone" : ([v isKindOfClass:UIImageView.class] ? Symbol(((UIImageView *)v).image) : nil) ?: @"new"];
+        if (text != s->text && ![text isEqualToString:s->text]) [c appendFormat:@" \"%@\"", text ?: @""];
+    } else {
+        if (back) [c appendFormat:@" back %@", Hex(back)];
+        if (ink) [c appendFormat:@" colour %@", Hex(ink)];
+        if (weight) [c appendFormat:@" glass %.2f", weight];
+        if (way) [c appendFormat:@" effects%@", way];
+        if ([v isKindOfClass:UIImageView.class] && Symbol(((UIImageView *)v).image)) [c appendFormat:@" symbol %@", Symbol(((UIImageView *)v).image)];
+        if (text) [c appendFormat:@" \"%@\"", text];
+    }
+    s->back = back; s->ink = ink; s->line = line; s->edge = edge; s->shade = shade; s->weight = weight; s->way = way; s->picture = picture; s->text = text;
+}
+
+static void Look(UIView *v, RGSeen *parent, BOOL first, BOOL fresh, BOOL button, int deep, NSMutableArray *out) {
     if (deep > 45 || sLeft-- <= 0) return;
     CALayer *l = v.layer, *p = l.animationKeys.count ? l.presentationLayer ?: l : l;
     CGRect f = p.frame; CGPoint o = p.bounds.origin; float a = p.opacity, r = p.cornerRadius, push = p.sublayerTransform.m42; BOOL h = p.hidden;
@@ -54,8 +117,11 @@ static void Look(UIView *v, RGSeen *parent, BOOL first, BOOL fresh, int deep, NS
         [sKnown setObject:s forKey:v]; [sLive addObject:s];
     } else if (!s->live) { s->live = is = YES; [sLive addObject:s]; }
     s.parent = parent;
+    button = IsButton(v, s->kind) || (button && ![v isKindOfClass:UITextField.class] && ![v isKindOfClass:UITextView.class]);
+    NSMutableString *looks = [NSMutableString new]; Looks(v, l, p, s, is, button, looks);
     if (is) {
-        if (!first && !fresh) [out addObject:[NSString stringWithFormat:@"+%@ at %@ %@ %@x%@%@", Name(s), N(f.origin.x), N(f.origin.y), N(f.size.width), N(f.size.height), h || a < .01 ? @" unseen" : @""]];
+        // All that is new, but of what comes in one piece only the first and what is written on it. At the start the buttons.
+        if ((!first && !fresh) || (s->text && !h)) [out addObject:[NSString stringWithFormat:@"%@%@ at %@ %@ %@x%@%@%@", first ? @"" : @"+", Name(s), N(f.origin.x), N(f.origin.y), N(f.size.width), N(f.size.height), h || a < .01 ? @" unseen" : @"", looks]];
         fresh = YES;
     } else {
         NSMutableString *c = [NSMutableString new];
@@ -68,12 +134,13 @@ static void Look(UIView *v, RGSeen *parent, BOOL first, BOOL fresh, int deep, NS
         if (fabsf(a - s->alpha) >= .03 || (a < .01) != (s->alpha < .01)) [c appendFormat:@" a%.2f", a]; else a = s->alpha;
         if (fabsf(r - s->round) >= .5) [c appendFormat:@" r%@", N(r)]; else r = s->round;
         if (h != s->hidden) [c appendString:h ? @" hidden" : @" shown"];
+        [c appendString:looks];
         if (c.length) [out addObject:[Name(s) stringByAppendingString:c]];
     }
     s->frame = f; s->origin = o; s->alpha = a; s->round = r; s->push = push; s->hidden = h; s->scan = sScan;
     s->closed = h || a < .01;
     if (s->closed) return;
-    for (UIView *k in v.subviews) Look(k, s, first, fresh, deep + 1, out);
+    for (UIView *k in v.subviews) Look(k, s, first, fresh, button, deep + 1, out);
 }
 
 static NSArray<UIWindow *> *Windows(void) {
@@ -90,7 +157,7 @@ static CADisplayLink *sLink;
     CFTimeInterval t = CACurrentMediaTime(); BOOL first = !sScan++; sLeft = 4000;
     @autoreleasepool { @try {
         NSMutableArray *out = [NSMutableArray new];
-        for (UIWindow *w in Windows()) Look(w, nil, first, NO, 0, out);
+        for (UIWindow *w in Windows()) Look(w, nil, first, NO, NO, 0, out);
         // What was there and isn't, unless what it was in is gone or out of sight itself.
         if (sLeft > 0) for (RGSeen *s in sLive.allObjects) if (s->scan != sScan) {
             RGSeen *p = s.parent;
@@ -124,20 +191,22 @@ static NSString *End(void) {
 
 // ---------------------------------------------------------------- the app ---
 
+static NSString *(^sNote)(void);   // how things are built here, put before what moved
 static int sToken; static uint64_t State(void) { uint64_t s = 0; notify_get_state(sToken, &s); return s; }
 static void Hand(void) {
-    NSString *s = End(); if (!s) return;
-    @try { s = [NSString stringWithFormat:@"%@\n%@", RGAppText(), s]; } @catch (NSException *e) {}
+    NSString *s = End(); if (!s || (!sLines && ![NSBundle.mainBundle.bundlePath hasSuffix:@".app"])) return;   // a helper that waits, unseen
+    @try { s = [NSString stringWithFormat:@"%@\n%@", sNote ? sNote() : @"", s]; } @catch (NSException *e) { s = [NSString stringWithFormat:@"%@ %@\n%@", e.name, e.reason, s]; }
     [s writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:kFile] atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 static void Ask(void) {
     if (State() != 1) { Hand(); return; }
-    if (RGRecording || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    if (RGRecording || UIApplication.sharedApplication.applicationState != UIApplicationStateActive || !Windows().count) return;
     Begin();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 14 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ Hand(); });   // never longer, whatever happened to SpringBoard
 }
-void RGStartAppRecorder(void) {
-    if (![NSBundle.mainBundle.bundlePath hasSuffix:@".app"]) return;
+void RGStartAppRecorder(NSString *(^note)(void)) {   // also for iOS's helpers: share sheet, search, the Customise page, the keyboard's own process
+    if (sNote) return;
+    sNote = [note copy];
     notify_register_dispatch(kRecordState, &sToken, dispatch_get_main_queue(), ^(int t) { @try { Ask(); } @catch (NSException *e) {} });
     // Opened while it runs, or left.
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { if (State() == 1 && !RGRecording) @try { Ask(); } @catch (NSException *e) {} }];
@@ -162,21 +231,21 @@ void RGRecordBegin(void) { sApps = [NSMutableOrderedSet new]; sSince = [NSDate d
 void RGRecordStop(void) { RGRecordFront(); Tell(0); }   // the apps need a moment to write
 NSString *RGRecordEnd(void) {
     NSMutableString *all = [NSMutableString stringWithString:End() ?: @""];
-    Class c = NSClassFromString(@"LSApplicationProxy"); SEL of = NSSelectorFromString(@"applicationProxyForIdentifier:");
-    for (NSString *b in sApps) @try {
-        id p = [c respondsToSelector:of] ? ((id (*)(id, SEL, id))objc_msgSend)(c, of, b) : nil; NSURL *home = [p valueForKey:@"dataContainerURL"];
-        NSMutableArray *at = [NSMutableArray new];
-        if ([home isKindOfClass:NSURL.class]) [at addObject:[home.path stringByAppendingPathComponent:@"tmp"]];
-        [at addObjectsFromArray:@[ @"/var/mobile/tmp", @"/var/tmp", @"/tmp", NSTemporaryDirectory() ]];   // apps of iOS without a container
-        BOOL found = NO;
-        for (NSString *d in at) {
-            NSString *f = [d stringByAppendingPathComponent:kFile]; NSDate *made = [NSFileManager.defaultManager attributesOfItemAtPath:f error:nil].fileModificationDate;
-            if (!made || [made compare:sSince] == NSOrderedAscending) continue;
-            NSString *s = [NSString stringWithContentsOfFile:f encoding:NSUTF8StringEncoding error:nil];
-            if (!s) continue;
-            [all appendFormat:@"\n==== in the app %@\n%@", b, s]; found = YES; [NSFileManager.defaultManager removeItemAtPath:f error:nil]; break;
-        }
-        if (!found) [all appendFormat:@"\n==== in the app %@: nothing (Reglass is off there, or it was closed)\n", b];
+    // Each left its part in its own folder.
+    NSFileManager *m = NSFileManager.defaultManager; NSMutableArray<NSString *> *at = [@[ @"/var/mobile/tmp", @"/var/tmp", @"/tmp", NSTemporaryDirectory() ] mutableCopy];   // those of iOS without one
+    for (NSString *k in @[ @"Application", @"PluginKitPlugin", @"InternalDaemon" ]) {
+        NSString *d = [@"/var/mobile/Containers/Data/" stringByAppendingString:k];
+        for (NSString *n in [m contentsOfDirectoryAtPath:d error:nil]) [at addObject:[NSString stringWithFormat:@"%@/%@/tmp", d, n]];
+    }
+    NSMutableString *found = [NSMutableString new];
+    for (NSString *d in at) @try {
+        NSString *f = [d stringByAppendingPathComponent:kFile]; NSDate *made = [m attributesOfItemAtPath:f error:nil].fileModificationDate;
+        if (!made) continue;
+        NSString *s = [made compare:sSince] == NSOrderedAscending ? nil : [NSString stringWithContentsOfFile:f encoding:NSUTF8StringEncoding error:nil];
+        [m removeItemAtPath:f error:nil];
+        if (s) [found appendFormat:@"\n==== in an app\n%@", s];
     } @catch (NSException *e) {}
+    for (NSString *b in sApps) if (![found containsString:[@"recorded by " stringByAppendingString:b]]) [all appendFormat:@"\n==== %@: nothing from it (Reglass is off there, or it was closed)\n", b];
+    [all appendString:found];
     return all;
 }

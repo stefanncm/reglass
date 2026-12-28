@@ -5,7 +5,6 @@
 #import <sys/utsname.h>
 #import <objc/runtime.h>
 
-#define kAskPicker "com.stefanncm.reglass.describepicker"
 #define TRY(x) @try { x; } @catch (NSException *e) {}
 
 BOOL RGOwnKeys;   // this process draws its keyboard itself
@@ -81,24 +80,14 @@ static NSArray<UIWindow *> *Windows(void) {
     if (![UIWindow respondsToSelector:s]) return @[];
     return ((NSArray *(*)(id, SEL, BOOL, BOOL))[UIWindow methodForSelector:s])(UIWindow.class, s, YES, YES);
 }
-static void Copy(void) {
-    if (!RG.diagnostics) return;
+static NSString *Report(void) {
     NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s in %@, iOS %@\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, UIDevice.currentDevice.systemVersion];
     for (UIWindow *w in Windows()) [s appendFormat:@"\n-- window %@ level %.0f\n%@", NSStringFromClass(w.class), w.windowLevel, RGDescribeView(w)];
     if (RG.keyboard && RGKeyboardNote()) [s appendFormat:@"\n-- keyboard\n%@", RGKeyboardNote()];
-    UIPasteboard.generalPasteboard.string = s;
+    return s;
 }
 
-void RGAskPicker(void) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ notify_post(kAskPicker); }); }
-void RGStartPicker(void) {   // the app it is in asks after a screenshot
-    int t;
-    notify_register_dispatch(kAskPicker, &t, dispatch_get_main_queue(), ^(int x) {
-        RGLoadSettings();
-        BOOL shown = NO;
-        for (UIScene *c in UIApplication.sharedApplication.connectedScenes) if (c.activationState == UISceneActivationStateForegroundActive || c.activationState == UISceneActivationStateForegroundInactive) shown = YES;
-        if (shown) TRY(Copy());
-    });
-}
+void RGStartPicker(void) { RGStartAppRecorder(^{ return Report(); }); }
 
 void RGStartSpotlight(void) {
     if (RG.searchBars) %init(Search);
@@ -113,5 +102,5 @@ void RGStartSpotlight(void) {
             [all addObjectsFromArray:v.subviews];
         }
     });
-    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationUserDidTakeScreenshotNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { TRY(Copy()); }];
+    RGStartAppRecorder(^{ return Report(); });
 }

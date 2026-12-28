@@ -25,7 +25,6 @@ BOOL RGIsPhotoPicker(void);   // RGSearch.x
 BOOL RGIsSpotlight(void);
 void RGStartSpotlight(void);
 void RGStartPicker(void);
-void RGAskPicker(void);
 extern BOOL RGOwnKeys;       // Spotlight: this process draws its keyboard itself
 
 // RGGuard.m
@@ -43,7 +42,7 @@ void RGRecordBegin(void);    // SpringBoard: also asks the open app
 void RGRecordFront(void);
 void RGRecordStop(void);     // then, a moment later, the text of all
 NSString *RGRecordEnd(void);
-void RGStartAppRecorder(void);
+void RGStartAppRecorder(NSString *(^note)(void));
 NSString *RGAppText(void);   // Tweak.x: how the bars of the app are built
 void RGStartTaps(void);      // RGTaps.m: circles under the fingers, if switched on
 
@@ -127,7 +126,6 @@ NSString *RGHelperOf(UIViewController *c, int depth);
 NSString *RGSheetNote(UIView *drop);   // for the diagnostics
 BOOL RGIsShareHelper(void);
 void RGStartShareHelper(void);
-void RGAskShareHelper(void);     // for the diagnostics
 NSString *RGDescribeView(UIView *v);   // in Tweak.x
 
 // RGTextMenu.x
@@ -141,7 +139,6 @@ void RGStartKeyboardHelper(void);
 void RGStartWebBar(void);
 void RGStartSafari(void);
 void RGKeyboardRelay(int retry); // in SpringBoard
-void RGAskKeyboard(void);        // for the diagnostics
 NSString *RGKeyboardNote(void);  // for the diagnostics
 
 // RGText.x

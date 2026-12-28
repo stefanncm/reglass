@@ -30,7 +30,7 @@ static uint64_t PackGlobal(NSDictionary *p) {
     if (B(p, @"navBars", YES))     s |= 1 << 2;
     if (B(p, @"toolbars", YES))    s |= 1 << 3;
     if (B(p, @"searchBars", YES))  s |= 1 << 4;
-    if (B(p, @"diagnostics", NO))  s |= 1 << 5;
+    if (B(p, @"recorder", NO))  s |= 1 << 5;
     if (B(p, @"lists", YES))       s |= 1 << 6;
     if (B(p, @"controls", YES))    s |= 1 << 7;
     s |= (uint64_t)Pct(p, @"glass", 50) << 8;

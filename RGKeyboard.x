@@ -9,7 +9,6 @@
 #import <objc/runtime.h>
 
 #define kKeys   "com.stefanncm.reglass.keyboard"   // crash counter; SpringBoard keeps it alive
-#define kAskKeys "com.stefanncm.reglass.describekeys"
 #define TRY(...) @try { __VA_ARGS__; } @catch (NSException *e) { Failed(e); }
 
 @interface NSObject (RGKeys)
@@ -825,14 +824,9 @@ static NSString *Text(void) {
 
 NSString *RGKeyboardNote(void) { return sShown ? Text() : nil; }
 
-// Only when this app doesn't draw its keyboard itself.
-void RGAskKeyboard(void) {
-    if (sShown && !sSeen.count) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ notify_post(kAskKeys); });
-}
-
 void RGStartKeyboardHelper(void) {
     RGStartKeyboard();
-    int a, b;
+    int a;
     notify_register_dispatch(kRGUpdated, &a, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); if (Counter(NO, 0) == 0 && !sError) sPaused = NO; Hook(); });
-    notify_register_dispatch(kAskKeys, &b, dispatch_get_main_queue(), ^(int t) { if (RG.diagnostics) TRY(UIPasteboard.generalPasteboard.string = Text()); });
+    RGStartAppRecorder(^{ return Text(); });
 }

@@ -364,14 +364,12 @@ BOOL RGIsShareHelper(void) {
     return [@[ @"com.apple.sharinguiservice", @"com.apple.datadetectors.ddactionsservice", @"com.apple.translationuiservices.translationuiservice" ] containsObject:me ?: @""];
 }
 
-#define kDescribe "com.stefanncm.reglass.describe"
 
 void RGStartShareHelper(void) {
     StartSheet();
     StartSections();
     StartInside();
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { StartInside(); }];
-    // With Troubleshooting on: the app that shares asks for this after a screenshot. It takes the place of what the app copied.
     // iOS keeps its helpers in memory over a respring, with the old Reglass in them. SpringBoard posts this when it
     // starts and when a switch changes: a helper that shows nothing then ends, and iOS starts it anew when needed.
     int fresh;
@@ -379,27 +377,15 @@ void RGStartShareHelper(void) {
         for (UIView *d in gSheets.allObjects) if (d.window) return;
         exit(0);
     });
-    int token;
-    notify_register_dispatch(kDescribe, &token, dispatch_get_main_queue(), ^(int t) {
-        RGLoadSettings();
-        if (!RG.diagnostics) return;
-        BOOL open = NO;   // several helpers may be waiting: only the one that shows something answers
-        for (UIScene *c in UIApplication.sharedApplication.connectedScenes) if (c.activationState == UISceneActivationStateForegroundActive || c.activationState == UISceneActivationStateForegroundInactive) open = YES;
-        for (UIView *d in gSheets.allObjects) if (d.window) open = YES;
-        if (!open) return;
+    RGStartAppRecorder(^{
         NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s helper, in %@, sheets %d\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, (int)gSheets.count];
         for (UIScene *c in UIApplication.sharedApplication.connectedScenes) if ([c isKindOfClass:UIWindowScene.class])
             for (UIWindow *w in ((UIWindowScene *)c).windows) if (!w.hidden) [s appendString:RGDescribeView(w)];
         // The windows of Look Up aren't among those: the page itself, too.
         for (UIView *d in gSheets.allObjects) if (d.window) [s appendFormat:@"\n%@%@%@", [NSString stringWithFormat:@"%@ ", NSStringFromClass(d.window.class)], RGSheetNote(d), RGDescribeView(d)];
         if (gSheets.count == 0) for (UIWindow *w in [UIApplication.sharedApplication valueForKey:@"windows"]) if (!w.hidden) [s appendFormat:@"\nno page of ours\n%@", RGDescribeView(w)];
-        UIPasteboard.generalPasteboard.string = s;
+        return (NSString *)s;
     });
-}
-
-// For the diagnostics: asks the helper for its part, if the share sheet is open.
-void RGAskShareHelper(void) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ notify_post(kDescribe); });
 }
 
 void RGRefreshSheets(UIView *v) {

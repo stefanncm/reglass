@@ -103,7 +103,7 @@ static RGPosterPage *sPage;
 
 @implementation RGPosterPage {
     UIPanGestureRecognizer *_pan; UIPinchGestureRecognizer *_pinch; UITapGestureRecognizer *_tap;
-    UIView *_grip, *_details; CAShapeLayer *_body, *_light;
+    UIView *_grip; CAShapeLayer *_body, *_light;
     NSTimer *_beat; double _from; CGFloat _one, _lower; CGRect _frame; BOOL _open;
     __weak UIButton *_done; CADisplayLink *_link; CGFloat _told;
 }
@@ -202,7 +202,6 @@ static RGPosterPage *sPage;
             [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
         }
     } else if (fabs(_lower - _told) > 1 && _pan.state != UIGestureRecognizerStateChanged) { _told = _lower; RGSendClock(NO, _lower); }   // the widgets lie elsewhere now
-    if (RG.diagnostics) [self details:v]; else [_details removeFromSuperview];
 }
 
 - (void)changed {   // tried, kept only with Done
@@ -218,8 +217,6 @@ static RGPosterPage *sPage;
     if (!_open || !v.window || !RG.enabled || !RG.lockClock) return NO;
     CGPoint p = [t locationInView:v];
     if (g == _pinch) return RGClockResizes() && CGRectContainsPoint(CGRectInset(_frame, -8, -8), p) && !Yes(self.root, @"presentingModalViewController");
-    BOOL details = _details.superview && CGRectContainsPoint(CGRectInset(_details.frame, -6, -6), p);
-    if (details) return g == _tap;
     if ([self covered] || _grip.alpha < .5) return NO;
     if (g == _pan) return CGRectContainsPoint([self corner], p);
     // Where the clock is now but wasn't for iOS.
@@ -261,24 +258,13 @@ static RGPosterPage *sPage;
 }
 - (void)tapped:(UITapGestureRecognizer *)t {
     TRY({
-        if (_details.superview && CGRectContainsPoint(CGRectInset(_details.frame, -6, -6), [t locationInView:self.root.view])) { [self copyDetails]; return; }
         SEL s = NSSelectorFromString(@"titleViewTapped:");
         if ([self.root respondsToSelector:s]) ((void (*)(id, SEL, id))objc_msgSend)(self.root, s, t);
     });
 }
 
-// With Troubleshooting on: a small button that copies what this page is made of. No text, no pictures.
-- (void)details:(UIView *)v {
-    if (!_details) {
-        UILabel *l = [UILabel new];
-        l.text = @"Copy details"; l.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold]; l.textAlignment = NSTextAlignmentCenter;
-        l.textColor = UIColor.whiteColor; l.backgroundColor = [UIColor colorWithWhite:0 alpha:.55]; l.layer.cornerRadius = 17; l.clipsToBounds = YES;
-        _details = l;
-    }
-    if (_details.superview != v) [v addSubview:_details];
-    _details.frame = CGRectMake(v.bounds.size.width / 2 - 60, v.bounds.size.height - 230, 120, 34);
-}
-- (void)copyDetails {
+// For the recorder: what this page is made of.
+- (NSString *)report {
     NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s Customise page in %@, iOS %@\nframe %@ lower %.1f one %.1f done %@ active %d modal %d hidden %d %d error %@\nseen %llx host", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, UIDevice.currentDevice.systemVersion, NSStringFromCGRect(_frame), _lower, _one, _done.class, Yes(self.root, @"titleReticleActive"), Yes(self.root, @"presentingModalViewController"), Yes(self.root, @"controlsHidden"), Yes(self.root, @"topButtonsHidden"), sError, RGGetState(kRGSeen)];
     for (int i = 0; i < 4; i++) { uint64_t h = RGGetState([NSString stringWithFormat:@"%s.%d", kRGSeen, i].UTF8String); [s appendFormat:@" {%d %d %d %d}", (int)(h & 0xFFFF), (int)(h >> 16 & 0xFFFF), (int)(h >> 32 & 0xFFFF), (int)(h >> 48 & 0xFFFF)]; }
     [s appendFormat:@"\n%@\n", RGLockClockNote()];
@@ -287,9 +273,7 @@ static RGPosterPage *sPage;
     }
     UIViewController *host = Of(self.root, @"complicationHostViewController");
     [s appendFormat:@"widgets %@ %@\n\n-- page\n%@\n-- sheet\n%@", host.class, [host isKindOfClass:UIViewController.class] ? NSStringFromCGRect([host.viewIfLoaded convertRect:host.viewIfLoaded.bounds toView:nil]) : @"-", RGDescribeView(self.root.view.window), sSheetNote];
-    UIPasteboard.generalPasteboard.string = s;
-    ((UILabel *)_details).text = @"Copied";
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ ((UILabel *)self->_details).text = @"Copy details"; });
+    return s;
 }
 @end
 
@@ -674,6 +658,7 @@ void RGStartPoster(void) {
     }];
     static int token;
     notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) { if (!sPage.root.viewIfLoaded.window) RGLoadSettings(); });
+    RGStartAppRecorder(^{ return sPage.root ? [sPage report] : @"no Customise page"; });
 }
 
 // MARK: PosterBoard
@@ -698,6 +683,7 @@ static void HostPlaces(void) {
 void RGStartPosterHost(void) {
     Seen(1);
     RGLoadSettings();
+    RGStartAppRecorder(^{ return @"wallpapers"; });
     if (RG.enabled && RG.appOn && RG.lockClock) {
         if (RGGuardAllows()) RGStartHostClock(); else Seen(7);
         static int fresh;
