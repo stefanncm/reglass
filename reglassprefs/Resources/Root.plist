@@ -422,7 +422,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>The clock in glass. To change it: hold the clock on the Lock Screen. Pull the corner of the clock for the height, pinch it for the width, tap it for the rest. Left is clear, right is solid. The switch needs a respring, the slider doesn't. On the Always-On display it is solid, as bright as the date.</string>
+			<string>The clock in glass. To change it: hold the Lock Screen, tap Customise. Pull the corner of the clock for the height, pinch it for the width, tap it for the rest. Left is clear, right is solid. The switch needs a respring, the slider doesn't. On the Always-On display it is solid, as bright as the date.</string>
 			<key>label</key>
 			<string>Lock Screen Clock</string>
 		</dict>

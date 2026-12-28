@@ -801,31 +801,6 @@ static BOOL Insets(void) {
     return YES;
 }
 
-// MARK: holding the clock
-
-// iOS opens its wallpaper pages when the Lock Screen is held. Held on the clock, the way goes on by itself to
-// Customise and Font & Color: only the time is noted here, PosterBoard and the page do the rest (RGPoster.x).
-static NSString *sHeld = @"-";
-static void Held(UIGestureRecognizer *g) {
-    if (![g isKindOfClass:UIGestureRecognizer.class] || g.state != UIGestureRecognizerStateBegan || !RG.enabled || !RG.lockClock) return;
-    BOOL on = NO;
-    for (UIView *t in sTimes.allObjects) {
-        RGClock *c = objc_getAssociatedObject(t, &kClock);
-        if (c && !c.hidden && c.window && c.window == g.view.window && CGRectContainsPoint(CGRectInset(c.bounds, 4, 4), [g locationInView:c])) on = YES;
-    }
-    RGSetState(kRGHeld, on ? (uint64_t)time(NULL) : 0);
-    sHeld = on ? @"clock" : @"wallpaper";
-}
-static BOOL Holdable(void) {
-    Class c = NSClassFromString(@"CSCoverSheetViewController"); SEL s = NSSelectorFromString(@"_handlePosterSwitcherActivation:");
-    Method m = c ? class_getInstanceMethod(c, s) : NULL;
-    if (!m || method_getNumberOfArguments(m) != 3) return NO;
-    void (*before)(id, SEL, id) = (void *)method_getImplementation(m);
-    method_setImplementation(m, imp_implementationWithBlock(^(id me, id g) { @try { Held(g); } @catch (NSException *e) {} before(me, s, g); }));
-    sHeld = @"ready";
-    return YES;
-}
-
 static BOOL After(NSString *name, NSString *method, void (^after)(id)) {   // see RGHomeGlass.x
     Class c = NSClassFromString(name); SEL s = NSSelectorFromString(method);
     Method m = c ? class_getInstanceMethod(c, s) : NULL;
@@ -920,7 +895,6 @@ void RGStartLockClock(void) {
     // Each layout of a list or of the whole sheet, and the Lock Screen coming back.
     for (NSString *c in @[ @"NCNotificationListView", @"CSCoverSheetView" ]) if (After(c, @"layoutSubviews", ^(UIView *v) { Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", c];
     [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { if ([NSStringFromClass([n.object class]) isEqualToString:@"SBCoverSheetWindow"]) Follow(); }];
-    if (Holdable()) sHooks = [sHooks stringByAppendingString:@" held"];
     if (Insets()) sHooks = [sHooks stringByAppendingString:@" insets"];
     Changes();
 }
@@ -931,4 +905,4 @@ static NSString *RGClockText(void) {   // its characters by number: digits only 
     return s;
 }
 
-NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"first font %@ %d clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d edit %@ hooks %@ times %d %@ error %@", sFirstName, sFirst, RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHeld, sHooks, (int)sTimes.count, sLast, sFailed]; }
+NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"first font %@ %d clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d hooks %@ times %d %@ error %@", sFirstName, sFirst, RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHooks, (int)sTimes.count, sLast, sFailed]; }

@@ -67,7 +67,7 @@ static NSString *Text(void) {
         [s appendString:d.length > 90000 ? [d substringToIndex:90000] : d];
     }
     [s appendFormat:@"\n%@\n", RGLockClockNote()];
-    [s appendFormat:@"customise page seen %llx clock %llx way %llx\n", RGGetState(kRGSeen), RGGetState(kRGClock), RGGetState("com.stefanncm.reglass.way")];
+    [s appendFormat:@"customise page seen %llx clock %llx\n", RGGetState(kRGSeen), RGGetState(kRGClock)];
     [s appendString:Widgets(windows)];
     if (RG.keyboard && RGKeyboardNote()) [s appendFormat:@"\n-- keyboard\n%@", RGKeyboardNote()];
     return s;

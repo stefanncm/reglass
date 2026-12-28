@@ -17,9 +17,6 @@ static UIView *ViewIn(id o, NSString *key) { id v = Of(o, key); return [v isKind
 static BOOL Yes(id o, NSString *key) { id v = Of(o, key); return [v isKindOfClass:NSNumber.class] && [v boolValue]; }
 static void Seen(int bit) { uint64_t s = RGGetState(kRGSeen); if (!(s >> bit & 1)) RGSetState(kRGSeen, s | 1ULL << bit); }
 
-#define kRGWay "com.stefanncm.reglass.way"   // how far the way from the held clock came, for the details
-static BOOL JustHeld(int seconds) { int64_t t = (int64_t)RGGetState(kRGHeld), now = (int64_t)time(NULL); return t > 0 && now >= t && now - t <= seconds; }
-
 BOOL RGIsPoster(void) {
     static int is = -1;
     if (is < 0) {
@@ -125,17 +122,6 @@ static RGPosterPage *sPage;
         __weak RGPosterPage *me = self;
         _beat = [NSTimer timerWithTimeInterval:.1 repeats:YES block:^(NSTimer *t) { if (!me) { [t invalidate]; return; } TRY({ UIViewController *c = sSheet; if (c.viewIfLoaded.window) Tints(c); RGShowPosterClock(); [me place]; }); }];
         [NSRunLoop.mainRunLoop addTimer:_beat forMode:NSRunLoopCommonModes];
-        if (JustHeld(15)) {   // come here by holding the clock: on to Font & Color, once the page stands
-            RGSetState(kRGHeld, 0);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, .55 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                TRY({
-                    SEL s = NSSelectorFromString(@"titleViewTapped:");
-                    if (!me || !self->_open || [self covered] || ![self.root respondsToSelector:s]) return;
-                    RGSetState(kRGWay, 9);
-                    ((void (*)(id, SEL, id))objc_msgSend)(self.root, s, self->_tap);
-                });
-            });
-        }
     }
     if (!_pan) {
         _pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pulled:)]; _pan.maximumNumberOfTouches = 1;
@@ -280,7 +266,7 @@ static RGPosterPage *sPage;
     _details.frame = CGRectMake(v.bounds.size.width / 2 - 60, v.bounds.size.height - 230, 120, 34);
 }
 - (void)copyDetails {
-    NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s Customise page in %@, iOS %@\nframe %@ lower %.1f one %.1f done %@ active %d modal %d hidden %d %d error %@\nseen %llx way %llx host", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, UIDevice.currentDevice.systemVersion, NSStringFromCGRect(_frame), _lower, _one, _done.class, Yes(self.root, @"titleReticleActive"), Yes(self.root, @"presentingModalViewController"), Yes(self.root, @"controlsHidden"), Yes(self.root, @"topButtonsHidden"), sError, RGGetState(kRGSeen), RGGetState(kRGWay)];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s Customise page in %@, iOS %@\nframe %@ lower %.1f one %.1f done %@ active %d modal %d hidden %d %d error %@\nseen %llx host", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, UIDevice.currentDevice.systemVersion, NSStringFromCGRect(_frame), _lower, _one, _done.class, Yes(self.root, @"titleReticleActive"), Yes(self.root, @"presentingModalViewController"), Yes(self.root, @"controlsHidden"), Yes(self.root, @"topButtonsHidden"), sError, RGGetState(kRGSeen)];
     for (int i = 0; i < 4; i++) { uint64_t h = RGGetState([NSString stringWithFormat:@"%s.%d", kRGSeen, i].UTF8String); [s appendFormat:@" {%d %d %d %d}", (int)(h & 0xFFFF), (int)(h >> 16 & 0xFFFF), (int)(h >> 32 & 0xFFFF), (int)(h >> 48 & 0xFFFF)]; }
     [s appendFormat:@"\n%@\n", RGLockClockNote()];
     for (NSString *k in @[ @"titleReticleView", @"titleGestureView", @"complicationRowReticleView", @"complicationRowEmptyStateView", @"inlineComplicationReticleView", @"cancelButton", @"acceptButton", @"timeContainerView", @"complicationsContainerView", @"reticleVibrancyView" ]) {
@@ -666,63 +652,12 @@ static void HostPlaces(void) {
     }
 }
 
-// The way from the held clock: iOS's wallpaper pages have opened. Press "Customise" at the bottom, then choose the
-// Lock Screen of the two pictures, as a finger would. When something isn't as expected it stops, and iOS's page stays.
-static UIButton *Customise(UIView *v, UIView *all, int depth) {
-    for (UIView *k in v.subviews) {
-        if (k.hidden || k.alpha < .9) continue;
-        if ([k isKindOfClass:UIButton.class]) {
-            CGRect r = [k convertRect:k.bounds toView:all]; CGSize z = all.bounds.size;
-            if (r.size.width > 120 && r.size.width < z.width * .75 && r.size.height > 28 && r.size.height < 70 && fabs(CGRectGetMidX(r) - z.width / 2) < 24 && r.origin.y > z.height * .8 && CGRectGetMaxY(r) < z.height) return (UIButton *)k;
-        }
-        UIButton *f = depth > 0 ? Customise(k, all, depth - 1) : nil;
-        if (f) return f;
-    }
-    return nil;
-}
-static NSTimer *sWay;
-static void Go(UICollectionViewController *rack) {
-    if (sWay || !JustHeld(4) || !rack.viewIfLoaded.window) return;
-    __block int stage = 0; __block unsigned long long mode = 0; __block CFTimeInterval since = CACurrentMediaTime();
-    const CFTimeInterval start = since;
-    __weak UICollectionViewController *me = rack;
-    RGSetState(kRGWay, 1);
-    sWay = [NSTimer timerWithTimeInterval:.05 repeats:YES block:^(NSTimer *t) {
-        UICollectionViewController *c = me; CFTimeInterval now = CACurrentMediaTime();
-        void (^end)(int) = ^(int how) { RGSetState(kRGWay, how); [t invalidate]; sWay = nil; if (how != 4) RGSetState(kRGHeld, 0); };
-        @try {
-            if (!c.viewIfLoaded.window || now - start > 5) { end(6 + stage * 16); return; }
-            if (c.presentedViewController) { end(4); return; }
-            if (stage == 0) {
-                UICollectionView *all = c.collectionView;
-                UIButton *b = all.dragging || all.decelerating ? nil : Customise(c.view, c.view.window, 8);
-                if (!b.enabled || now - since < .3) return;
-                mode = [Of(c, @"layoutMode") unsignedLongLongValue];
-                UIControlEvents e = b.allControlEvents;
-                if (e & UIControlEventTouchUpInside) [b sendActionsForControlEvents:UIControlEventTouchUpInside];
-                else if (e & UIControlEventPrimaryActionTriggered) [b sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
-                else { end(5); return; }
-                stage = 1; since = now; RGSetState(kRGWay, 2);
-            } else if (stage == 1) {
-                id m = Of(c, @"layoutMode");
-                if (![m isKindOfClass:NSNumber.class] || [m unsignedLongLongValue] == mode || now - since < .45) return;
-                NSIndexPath *p = Of(c, @"centeredPosterIndexPath"); UICollectionView *all = c.collectionView;
-                if (![p isKindOfClass:NSIndexPath.class] || ![all cellForItemAtIndexPath:p] || ![c respondsToSelector:@selector(collectionView:didSelectItemAtIndexPath:)]) return;
-                stage = 2; since = now; RGSetState(kRGWay, 3);
-                [c collectionView:all didSelectItemAtIndexPath:p];
-            }
-        } @catch (NSException *e) { sError = [NSString stringWithFormat:@"%@ %@", e.name, e.reason]; end(7); }
-    }];
-    [NSRunLoop.mainRunLoop addTimer:sWay forMode:NSRunLoopCommonModes];
-}
-
 void RGStartPosterHost(void) {
     Seen(1);
     NSString *scene = @"PREditingSceneViewController";
     if (!NSClassFromString(scene)) return;
     sHosts = [NSHashTable weakObjectsHashTable];
     if (RGAfter(scene, @"viewDidLayoutSubviews", ^(id c) { [sHosts addObject:c]; HostPlaces(); })) Seen(6);
-    RGAfter(@"PBFPosterRackCollectionViewController", @"viewDidLayoutSubviews", ^(id c) { if ([c isKindOfClass:UICollectionViewController.class]) TRY(Go(c)); });
     static int token;
     notify_register_dispatch(kRGClock, &token, dispatch_get_main_queue(), ^(int t) { TRY(HostPlaces()); });
 }

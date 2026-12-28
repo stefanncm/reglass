@@ -139,7 +139,6 @@ void RGStartRelay(void) {
     Publish();
     int token;
     notify_register_dispatch(kRGClock, &token, dispatch_get_main_queue(), ^(int t) { uint64_t s = 0; notify_get_state(t, &s); Keep(s); });
-    static int held; notify_register_check(kRGHeld, &held);
     static int seen; notify_register_check(kRGSeen, &seen);   // so that it is remembered
     notify_register_dispatch(kRGChanged, &token, dispatch_get_main_queue(), ^(int t) { Publish(); });
 }
