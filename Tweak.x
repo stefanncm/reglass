@@ -736,8 +736,11 @@ static void LayoutPivot(UIView *b) {
 
 // ------------------------------------------------------- shrink on scrolling ---
 
-typedef struct { CGFloat turn, last; BOOL down; } RGScroll;   // where the finger last changed direction
-static char kScrollKey;
+// Small while the page moves, up or down, and back by itself once it has come to rest. A finger that holds the page
+// still is still scrolling.
+static const CFTimeInterval kRest = .3;
+static __weak UIScrollView *sMoving; static __weak UITabBar *sSmall;
+static CFTimeInterval sMovedAt; static CGFloat sFrom, sWas;
 
 static UITabBarController *TabController(UIViewController *c) {
     if ([c isKindOfClass:UITabBarController.class]) return (UITabBarController *)c;
@@ -745,29 +748,38 @@ static UITabBarController *TabController(UIViewController *c) {
     return nil;
 }
 
+static void WaitForRest(void) {
+    static BOOL waiting;
+    if (waiting) return;
+    waiting = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        waiting = NO;
+        UIScrollView *v = sMoving; UITabBar *b = sSmall;
+        if (!b) return;
+        if (v.window && (v.dragging || v.decelerating || CACurrentMediaTime() - sMovedAt < kRest)) { WaitForRest(); return; }
+        sSmall = nil; sMoving = nil;
+        TRY(SetMini(b, NO));
+    });
+}
+
 static void Scrolled(UIScrollView *v) {
     if (!RG.shrink || !v.window || !(v.dragging || v.decelerating)) return;
     CGFloat y = v.contentOffset.y, top = -v.adjustedContentInset.top, h = v.bounds.size.height;
     CGFloat end = v.contentSize.height + v.adjustedContentInset.bottom - h;
     if (h < 300 || end - top < 80) return;                     // small or sideways lists
-    NSMutableData *d = objc_getAssociatedObject(v, &kScrollKey);
-    if (!d) {
-        d = [NSMutableData dataWithLength:sizeof(RGScroll)];
-        *(RGScroll *)d.mutableBytes = (RGScroll){ y, y, NO };
-        objc_setAssociatedObject(v, &kScrollKey, d, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    RGScroll *s = d.mutableBytes;
-    if (y == s->last) return;
-    BOOL down = y > s->last;
-    if (down != s->down) { s->down = down; s->turn = s->last; }
-    s->last = y;
-    BOOL atTop = y <= top + 4, bounce = y > end - 4;           // springing back isn't scrolling up
-    if (!atTop && (bounce || fabs(y - s->turn) < 24)) return;
-    s->turn = y;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (v != sMoving && sMoving.window && now - sMovedAt < .1) return;   // one inside the other: the first counts
+    if (v != sMoving || (!sSmall && now - sMovedAt > kRest)) { sMoving = v; sFrom = sWas = y; sMovedAt = now; return; }   // a new scroll begins
+    if (y == sWas) return;
+    sWas = y; sMovedAt = now;
+    if (sSmall || y <= top + 4 || y > end - 4 || fabs(y - sFrom) < 24) return;   // pulling at the top or the end isn't scrolling
     UIResponder *r = v;
     while (r && ![r isKindOfClass:UITabBarController.class]) r = r.nextResponder;
     UITabBarController *t = (UITabBarController *)r ?: TabController(v.window.rootViewController);
-    if (t) SetMini(t.tabBar, down && !atTop);
+    if (!t) return;
+    SetMini(t.tabBar, YES);
+    sSmall = t.tabBar;
+    WaitForRest();
 }
 
 %group Shrink
