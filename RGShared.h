@@ -72,6 +72,10 @@ void RGRefreshIcons(void);                      // after a settings change
 void RGIconsMenu(UIButton *plus);               // + opens a menu
 UIColor *RGIconFolderColour(void);              // behind a closed folder's icons; nil: as usual
 NSString *RGIconsNote(void);
+// RGIconSize.m: large icons without names, in SpringBoard
+BOOL RGStartIconSize(void);                     // NO: not possible on this iOS
+void RGIconsLarge(BOOL on, BOOL moving);
+NSString *RGIconSizeNote(void);
 void RGStartHomePages(void); // in SpringBoard, in Tweak.x
 BOOL RGHomeAllows(void);
 extern BOOL RGInHome;        // this process is SpringBoard

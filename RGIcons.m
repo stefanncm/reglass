@@ -19,7 +19,7 @@ static void After(double t, void (^b)(void)) { dispatch_after(dispatch_time(DISP
 // MARK: what is chosen
 
 typedef NS_ENUM(int, RGChoice) { RGChoiceDefault, RGChoiceDark, RGChoiceClear, RGChoiceTinted };
-static struct { int style, dark, tint, source, colour; float hue, strength; BOOL dim; } sSet;   // dark: 0 always, 1 auto. tint: 0 light, 1 dark, 2 auto. source: 0 wallpaper, 1 the sliders
+static struct { int style, dark, tint, source, colour; float hue, strength; BOOL dim, large; } sSet;   // dark: 0 always, 1 auto. tint: 0 light, 1 dark, 2 auto. source: 0 wallpaper, 1 the sliders
 
 // What that means right now. Folder pictures are made in the background: they only read these.
 static _Atomic int sLook, sRGB;
@@ -42,11 +42,11 @@ static void Load(void) {
     sSet.style = Int(@"iconStyle", 0, 3); sSet.dark = Int(@"iconDark", 0, 1); sSet.tint = Int(@"iconTint", 0, 2);
     sSet.source = Int(@"iconSource", 1, 1); sSet.colour = Int(@"iconColour", 0x60E7D8, 0xFFFFFF);
     sSet.hue = Int(@"iconHue", 500, 1000) / 1000.f; sSet.strength = Int(@"iconStrength", 1000, 1000) / 1000.f;
-    sSet.dim = Int(@"iconDim", sSet.style != 0, 1);
+    sSet.dim = Int(@"iconDim", sSet.style != 0, 1); sSet.large = Int(@"iconLarge", 0, 1);
 }
 static void Save(void) {
     NSDictionary *d = @{ @"iconStyle": @(sSet.style), @"iconDark": @(sSet.dark), @"iconTint": @(sSet.tint), @"iconSource": @(sSet.source), @"iconColour": @(sSet.colour),
-                         @"iconHue": @((int)lroundf(sSet.hue * 1000)), @"iconStrength": @((int)lroundf(sSet.strength * 1000)), @"iconDim": @((int)sSet.dim) };
+                         @"iconHue": @((int)lroundf(sSet.hue * 1000)), @"iconStrength": @((int)lroundf(sSet.strength * 1000)), @"iconDim": @((int)sSet.dim), @"iconLarge": sSet.large ? @YES : @NO };
     for (NSString *k in d) CFPreferencesSetValue((__bridge CFStringRef)k, (__bridge CFNumberRef)d[k], (__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize((__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 }
@@ -380,9 +380,10 @@ static UIImage *Sample(int look, int rgb) {
 }
 
 static __weak RGIconLoupe *sLoupe;
+static BOOL sCanGrow;
 @interface RGIconSheet : UIView
 @end
-@implementation RGIconSheet { UIView *_panel, *_body, *_mark, *_choice; UIButton *_sun; NSMutableArray<UIButton *> *_names, *_rows; NSMutableArray<UIImageView *> *_samples; RGIconBar *_hue, *_strength; UIButton *_wall, *_pipette; NSArray<UIView *> *_tint; int _wallColour; }
+@implementation RGIconSheet { UIView *_panel, *_body, *_mark, *_choice; UIButton *_sun, *_size; NSMutableArray<UIButton *> *_names, *_rows; NSMutableArray<UIImageView *> *_samples; RGIconBar *_hue, *_strength; UIButton *_wall, *_pipette; NSArray<UIView *> *_tint; int _wallColour; }
 
 static __weak RGIconSheet *sSheet;
 
@@ -418,6 +419,15 @@ static CGFloat Height(void) { return sSet.style == RGChoiceDefault || sSet.style
     [_body addSubview:title];
     _sun = [UIButton buttonWithType:UIButtonTypeCustom]; _sun.frame = CGRectMake(15, 14, 44, 44); _sun.tintColor = [UIColor colorWithWhite:1 alpha:.75]; _sun.accessibilityLabel = @"Dim Wallpaper";
     [_sun addTarget:self action:@selector(sun) forControlEvents:UIControlEventTouchUpInside]; [_body addSubview:_sun];
+
+    if (sCanGrow) {   // two squares, the chosen size is filled
+        _size = [UIButton buttonWithType:UIButtonTypeCustom]; _size.frame = CGRectMake(W - 62, 14, 52, 44); _size.accessibilityLabel = @"Large Icons";
+        for (int i = 0; i < 2; i++) {
+            UIView *q = [[UIView alloc] initWithFrame:i ? CGRectMake(23, 12.7, 17.5, 17.5) : CGRectMake(11, 20.3, 10, 10)];
+            q.layer.cornerRadius = i ? 4.6 : 2.8; q.layer.cornerCurve = kCACornerCurveContinuous; q.layer.borderColor = [UIColor colorWithWhite:1 alpha:.75].CGColor; q.userInteractionEnabled = NO; [_size addSubview:q];
+        }
+        [_size addTarget:self action:@selector(size) forControlEvents:UIControlEventTouchUpInside]; [_body addSubview:_size];
+    }
 
     _mark = [UIView new]; _mark.backgroundColor = [UIColor colorWithWhite:1 alpha:.12]; _mark.layer.cornerRadius = 14; [_body addSubview:_mark];
     _choice = [UIView new]; _choice.backgroundColor = [UIColor colorWithWhite:1 alpha:.14]; _choice.layer.cornerRadius = 19; [_body addSubview:_choice];
@@ -457,6 +467,11 @@ static CGFloat Height(void) { return sSet.style == RGChoiceDefault || sSet.style
     int s = sSet.style; CGFloat W = _panel.bounds.size.width;
     UIImage *sun = sSet.dim ? Symbol(@[ @"sun.righthalf.filled", @"sun.max.fill" ], 20, UIImageSymbolWeightRegular) : Symbol(@[ @"sun.max" ], 20, UIImageSymbolWeightRegular);
     [_sun setImage:sun forState:UIControlStateNormal];
+    for (int i = 0; i < (_size ? 2 : 0); i++) {
+        BOOL full = i == (int)sSet.large; UIView *q = _size.subviews[i];
+        q.backgroundColor = full ? [UIColor colorWithWhite:1 alpha:.75] : nil; q.layer.borderWidth = full ? 0 : 1.6;
+    }
+    _size.accessibilityTraits = UIAccessibilityTraitButton | (sSet.large ? UIAccessibilityTraitSelected : 0);
     for (int i = 0; i < 4; i++) {
         [_names[i] setTitleColor:[UIColor colorWithWhite:1 alpha:i == s ? 1 : .62] forState:UIControlStateNormal];
         _names[i].titleLabel.font = [UIFont systemFontOfSize:14 weight:i == s ? UIFontWeightSemibold : UIFontWeightMedium];
@@ -494,6 +509,7 @@ static CGFloat Height(void) { return sSet.style == RGChoiceDefault || sSet.style
 - (void)style:(UIButton *)b { if (sSet.style == b.tag) return; sSet.style = (int)b.tag; sSet.dim = b.tag != RGChoiceDefault; [self change]; }   // as on the SE: Default without, the others with
 - (void)row:(UIButton *)b { if (sSet.style == RGChoiceDark) sSet.dark = (int)b.tag; else sSet.tint = (int)b.tag; [self change]; }
 - (void)sun { sSet.dim = !sSet.dim; [self show]; Shade(); Save(); }
+- (void)size { sSet.large = !sSet.large; [self show]; RGIconsLarge(sSet.large, YES); Save(); }
 - (void)slid { sSet.source = 1; sSet.hue = _hue.value; sSet.strength = _strength.value; sSet.colour = Between(0xFFFFFF, Rainbow(sSet.hue), sSet.strength); [self colours]; Changed(); }
 
 // Where a picked colour stands on the two sliders.
@@ -679,6 +695,7 @@ void RGRefreshIcons(void) {
     int was = sSet.style; Load();
     if (sSet.style != was) { sSet.dim = sSet.style != RGChoiceDefault; Save(); }   // chosen in Settings
     Refresh(YES); [sSheet show];
+    RGIconsLarge(RG.enabled && sSet.large, YES);
 }
 
 void RGStartIcons(void) {
@@ -693,6 +710,8 @@ void RGStartIcons(void) {
     if (Cells()) sHooks = [sHooks stringByAppendingString:@"cells "];
     for (NSString *m in @[ @"didMoveToWindow", @"layoutSubviews" ]) if (RGAfter(@"SBIconImageView", m, ^(UIView *v) { TRY(Seen(v)); })) sHooks = [sHooks stringByAppendingFormat:@"%@ ", m];
     if (RGAfter(@"SBIconBadgeView", @"layoutSubviews", ^(UIView *v) { TRY({ [sBadges addObject:v]; Tone(v, YES); }); })) sHooks = [sHooks stringByAppendingString:@"badge "];
+    sCanGrow = RGStartIconSize();
+    RGIconsLarge(RG.enabled && sSet.large, NO);
     int token; notify_register_dispatch("com.apple.springboard.lockcomplete", &token, dispatch_get_main_queue(), ^(int t) { [sLoupe done:-1]; [sSheet removeFromSuperview]; });
 }
 
