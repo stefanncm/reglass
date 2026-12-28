@@ -743,7 +743,13 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
     if (g && !g.hidden && !CGRectIsNull(g.ink) && top < 1e5) {
         CGFloat one = g.ink.size.height / sNow;
         // Measured from where the clock rests, not from where it has scrolled to: it comes back low and then grows.
-        if (one > 10) w = MIN(MAX((top - 14 - sBelow - sTop) / one, 1), w);
+        if (one > 10) {
+            double full = w, room = (top - 14 - sBelow - sTop) / one, soft = MIN(1.1, (full - 1) * .7), near = soft - fabs(room - full);
+            w = MIN(room, full);
+            // It gives way a little before the notifications touch it, slowly at first: waiting for the touch looked like a push.
+            if (soft > .05 && near > 0) w -= near * near / (4 * soft);
+            w = MAX(w, 1);
+        }
     }
     // iOS can put the clock back in its place while the list still slides down over it: then it's held above the list.
     sPush = 0;
