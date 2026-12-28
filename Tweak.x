@@ -1150,7 +1150,7 @@ static void Dots(UIView *host, UIView *bar, CGRect at, BOOL mini) {
     UIControl *c = objc_getAssociatedObject(host, &kDotsKey);
     if (!c && !mini) return;
     if (!c) {
-        c = [UIControl new];
+        c = [[UIControl alloc] initWithFrame:CGRectMake(0, 0, at.size.width, at.size.height)];   // its size first: the dots grow along with it
         c.accessibilityLabel = @"Show toolbar";
         UIImageView *i = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightMedium]]];
         i.tintColor = UIColor.labelColor; i.contentMode = UIViewContentModeCenter; i.frame = CGRectMake(0, 0, at.size.width, at.size.height);
@@ -1165,6 +1165,28 @@ static void Dots(UIView *host, UIView *bar, CGRect at, BOOL mini) {
     if (mini) Place(c, at);
     c.userInteractionEnabled = mini;
     if (!Same(c.alpha * 100, mini ? 100 : 0)) c.alpha = mini ? 1 : 0;
+}
+
+// A symbol in a row that isn't there yet (the first one in Filza) is taken to stand in the middle of its button, and the
+// row is laid out again a little later.
+static char kLaterKey;
+static void Later(UIView *host) {
+    int times = [objc_getAssociatedObject(host, &kLaterKey) intValue];
+    if (times < 0 || times > 5) return;   // negative: already waiting
+    objc_setAssociatedObject(host, &kLaterKey, @(-times - 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIView *h = host;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((.15 + .25 * times) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIView *v = h; if (!v) return;
+        objc_setAssociatedObject(v, &kLaterKey, @(times + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [v setNeedsLayout];
+    });
+}
+static CGRect RowGlyphs(UIView *v, UIView *host, BOOL row, BOOL *text) {
+    CGRect q = ButtonGlyphs(v, text);
+    CGSize z = v.bounds.size;
+    if (!row || !CGRectIsNull(q) || z.width < 14 || z.width > 120) return q;
+    Later(host);
+    return CGRectMake(z.width / 2 - 11, z.height / 2 - 11, 22, 22);
 }
 
 static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BOOL on, CGFloat lift) {
@@ -1217,7 +1239,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
         for (NSArray<UIView *> *group in title && !leading ? (NSArray *)runs.reverseObjectEnumerator.allObjects : runs) {
             CGRect u = CGRectNull; BOOL text = NO; CGFloat mid = 0;
             for (UIView *v in group) {
-                CGRect q = ButtonGlyphs(v, &text);
+                CGRect q = RowGlyphs(v, host, tool && group.count > 3, &text);
                 if (CGRectIsNull(q)) continue;   // not laid out yet: the button's own layout brings us back
                 u = CGRectUnion(u, CGRectOffset(q, v.center.x - v.bounds.size.width / 2, v.center.y - v.bounds.size.height / 2));
                 mid = v.center.y;
@@ -1238,7 +1260,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 CGFloat at[count], half[count], widest = 0; BOOL known = YES;
                 for (NSUInteger i = 0; i < count; i++) {
                     UIView *v = group[i]; BOOL t = NO;
-                    CGRect q = ButtonGlyphs(v, &t);
+                    CGRect q = RowGlyphs(v, host, tool && group.count > 3, &t);
                     if (CGRectIsNull(q)) { known = NO; break; }
                     at[i] = v.center.x - v.bounds.size.width / 2 + CGRectGetMidX(q); half[i] = q.size.width / 2; widest = MAX(widest, q.size.width);
                 }
@@ -1275,7 +1297,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 if (mini) {
                     r = CGRectMake(x - kMiniSize / 2, CGRectGetMidY(r) - kMiniSize / 2, kMiniSize, kMiniSize); dx = 0;   // where the small tab bar stands
                     for (NSUInteger i = 0; i < count; i++) {
-                        UIView *v = group[i]; BOOL t = NO; CGRect q = ButtonGlyphs(v, &t);
+                        UIView *v = group[i]; BOOL t = NO; CGRect q = RowGlyphs(v, host, tool && group.count > 3, &t);
                         closer[i] = x - (v.center.x - v.bounds.size.width / 2 + (CGRectIsNull(q) ? v.bounds.size.width / 2 : CGRectGetMidX(q)));
                     }
                 }
@@ -1284,7 +1306,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             }
             for (NSUInteger i = 0; i < count; i++) {
                 UIView *v = group[i]; BOOL t = NO;
-                CGRect q = ButtonGlyphs(v, &t);
+                CGRect q = RowGlyphs(v, host, tool && group.count > 3, &t);
                 CGFloat dy = t || CGRectIsNull(q) ? 0 : CGRectGetMidY(v.bounds) - CGRectGetMidY(q);
                 if (fabs(dy) < 2.5 || fabs(dy) > 14) dy = 0;
                 Move(v, dx + closer[i], dy - lift + drop);

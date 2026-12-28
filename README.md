@@ -33,7 +33,7 @@ It changes nothing on the Home Screen, so it can be installed next to GlassKit 2
 ## Safety
 - Never loads into daemons, extensions, iOS's hidden helper apps or Dopamine.
 - An app that crashes or freezes twice in a row is paused; Settings → Reglass → Try Paused Apps Again.
-- Each app has its own off switch: Settings → Reglass → Apps.
+- Each app has its own off switch: Settings → Reglass → Applications.
 - Glass never takes touches.
 
 ## Limits

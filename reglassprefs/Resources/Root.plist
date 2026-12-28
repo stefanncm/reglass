@@ -610,7 +610,7 @@
 			<key>isController</key>
 			<true/>
 			<key>label</key>
-			<string>Apps</string>
+			<string>Applications</string>
 		</dict>
 		<dict>
 			<key>cell</key>
