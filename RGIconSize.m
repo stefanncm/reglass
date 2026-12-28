@@ -38,7 +38,7 @@ static CGFloat Growth(UIView *v) {
 }
 static BOOL Grows(UIView *v) { return sLarge && !sPlain && Here(v); }
 
-static char kState, kName;
+static char kState, kName, kPlain, kOff;   // kPlain: how wide it was; kOff: how far iOS thinks the picture is from where it is
 
 static void Name(UIView *v, BOOL away) {
     for (NSString *n in @[ @"labelView", @"labelAccessoryView" ]) {
@@ -106,6 +106,8 @@ static void Fit(UIView *v, BOOL moving) {
     if (on && !CGRectIsNull(before)) {   // is it as large as it should be, and still in its place? What is missing is added here
         CGPoint home = Middle(before), mid = Middle(v.bounds); CGFloat want = before.size.width * Growth(v);
         CGRect now = Picture(v); sGot = now;
+        objc_setAssociatedObject(v, &kPlain, @(before.size.width), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!CGRectIsNull(now)) objc_setAssociatedObject(v, &kOff, [NSValue valueWithCGPoint:CGPointMake(Middle(now).x - home.x, Middle(now).y - home.y)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (!CGRectIsNull(now) && now.size.width > 20) {
             CGFloat s = want / now.size.width; CGPoint a = Middle(now);
             if (fabs(s - 1) > .01 || hypot(a.x - home.x, a.y - home.y) > .5) {
@@ -168,46 +170,70 @@ static IMP Swap(Class c, SEL s, char back, id block, void **before) {   // only 
 }
 
 // Opening a folder, iOS zooms its icon up to the size of the open folder, and takes the icon for a small one: a large
-// one went 1.2 times too far and jumped back at the end (0.2.79). The way it still has to go gets shorter by that.
-static int sZooms; static CGPoint sZoomWas, sZoomNow;
+// one went 1.2 times too far and jumped back at the end (0.2.79). Making only the zoom shorter left it off its place, the
+// more the farther the icon was from the middle (0.2.80), for iOS takes the way there from the size too. So iOS is told
+// of an open folder that much smaller, round the same middle, before it works out either.
+static int sZooms, sLate; static CGPoint sZoom, sZoomOff; static CGRect sZoomFull, sZoomTold;
 static char kWay;
-static CGFloat Ahead(id animator) {   // how large the icon is already
+static BOOL Grown(id v) { return [v isKindOfClass:UIView.class] && [objc_getAssociatedObject(v, &kState) boolValue]; }
+static UIView *Zoomed(id animator) {   // the large icon it opens from
     UIView *v = Ask(animator, @"targetIconView");
-    return [v isKindOfClass:UIView.class] && [objc_getAssociatedObject(v, &kState) boolValue] ? Growth(v) : 1;
+    if (Grown(v)) return v;
+    id icon = Ask(animator, @"targetIcon");
+    if (icon) for (UIView *o in sViews.allObjects) if (o.window && Grown(o) && Ask(o, @"icon") == icon) return o;
+    return nil;
 }
+static BOOL Gives(Method m, const char *back) { char *t = m ? method_copyReturnType(m) : NULL; BOOL b = t && !strncmp(t, back, strlen(back)); free(t); return b; }
 static void HookZoom(void) {
     Class c = NSClassFromString(@"SBFolderIconZoomAnimator");
-    SEL ready = NSSelectorFromString(@"_prepareAnimation"), at = NSSelectorFromString(@"_targetIconScaleForZoomFraction:");
-    Method m = c ? class_getInstanceMethod(c, at) : NULL; Ivar way = c ? class_getInstanceVariable(c, "_zoomScaleDimension") : NULL;
-    if (!m || method_getNumberOfArguments(m) != 3 || !way) return;
-    char *back = method_copyReturnType(m), *arg = method_copyArgumentType(m, 2); const char *kept = ivar_getTypeEncoding(way);
-    BOOL fits = back && arg && kept && !strncmp(back, "{CGPoint=", 9) && arg[0] == 'd' && !strncmp(kept, "{CGPoint=", 9);
-    free(back); free(arg);
-    if (!fits) return;
+    if (!c) return;
+    SEL end = NSSelectorFromString(@"_zoomedFrame"), at = NSSelectorFromString(@"_targetIconScaleForZoomFraction:");
+    Method e = class_getInstanceMethod(c, end), m = class_getInstanceMethod(c, at); Ivar way = class_getInstanceVariable(c, "_zoomScaleDimension");
+    const char *kept = way ? ivar_getTypeEncoding(way) : NULL;
+    char *arg = m && method_getNumberOfArguments(m) == 3 ? method_copyArgumentType(m, 2) : NULL; BOOL number = arg && arg[0] == 'd'; free(arg);
+    if (!Gives(e, "{CGRect=") || method_getNumberOfArguments(e) != 2 || !Gives(m, "{CGPoint=") || !number || !kept || strncmp(kept, "{CGPoint=", 9)) return;
     ptrdiff_t place = ivar_getOffset(way);
+
+    CGRect (*frame)(id, SEL) = (void *)method_getImplementation(e);
+    IMP told = imp_implementationWithBlock(^CGRect(id me) {
+        CGRect r = frame(me, end);
+        @try {
+            UIView *v = sLarge ? Zoomed(me) : nil; CGFloat plain = [objc_getAssociatedObject(v, &kPlain) doubleValue];
+            if (!v || plain < 20 || r.size.width < 100 || r.size.height < 100) return r;
+            CGFloat g = Growth(v), w = r.size.width / g, h = r.size.height / g, s = w / plain;
+            CGPoint off = [objc_getAssociatedObject(v, &kOff) CGPointValue], mid = Middle(r);
+            sZoomFull = r; sZoomOff = off;
+            return sZoomTold = CGRectMake(mid.x + off.x * s - w / 2, mid.y + off.y * s - h / 2, w, h);
+        } @catch (NSException *x) { return r; }
+    });
+    if (!class_addMethod(c, end, told, method_getTypeEncoding(e))) method_setImplementation(e, told);
+
+    // Should iOS not have taken the size from there, the zoom at least ends at the right size.
     CGPoint (*scale)(id, SEL, double) = (void *)method_getImplementation(m);
     IMP now = imp_implementationWithBlock(^CGPoint(id me, double f) {
         CGPoint p = scale(me, at, f);
         @try {
             NSValue *w = objc_getAssociatedObject(me, &kWay);
-            CGFloat g = w ? Ahead(me) : 1;
+            UIView *v = w ? Zoomed(me) : nil; CGFloat g = v ? Growth(v) : 1;
             if (g > 1.001 && fabs(scale(me, at, 1).x / w.CGPointValue.x - 1) < .02) {   // iOS works it out anew instead of taking what was kept
                 CGFloat d = 1 + (g - 1) * MIN(MAX(f, 0), 1);
                 p.x /= d; p.y /= d;
             }
-        } @catch (NSException *e) {}
+        } @catch (NSException *x) {}
         return p;
     });
     if (!class_addMethod(c, at, now, method_getTypeEncoding(m))) method_setImplementation(m, now);
-    if (!RGAfter(@"SBFolderIconZoomAnimator", NSStringFromSelector(ready), ^(id me) {
+    if (!RGAfter(@"SBFolderIconZoomAnimator", @"_prepareAnimation", ^(id me) {
         TRY({
-            CGPoint *p = (CGPoint *)((char *)(__bridge void *)me + place);
-            CGFloat g = Ahead(me);
             objc_setAssociatedObject(me, &kWay, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            if (g > 1.001 && p->x > 1.5 && p->y > 1.5) {
-                objc_setAssociatedObject(me, &kWay, [NSValue valueWithCGPoint:*p], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                sZoomWas = *p; p->x /= g; p->y /= g; sZooms++;
-                sZoomNow = scale(me, at, 1);
+            UIView *v = sLarge ? Zoomed(me) : nil; CGFloat plain = [objc_getAssociatedObject(v, &kPlain) doubleValue];
+            if (v && plain > 20) {
+                CGPoint *p = (CGPoint *)((char *)(__bridge void *)me + place); CGFloat g = Growth(v);
+                sZooms++; sZoom = *p;
+                if (g > 1.1 && p->x > 1.5 && p->y > 1.5 && p->x > .9 * frame(me, end).size.width / plain) {
+                    objc_setAssociatedObject(me, &kWay, [NSValue valueWithCGPoint:*p], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    p->x /= g; p->y /= g; sLate++;
+                }
             }
         });
     })) return;
@@ -238,7 +264,7 @@ NSString *RGIconSizeNote(void) {
         if ([objc_getAssociatedObject(v, &kState) boolValue]) large++;
         UIView *l = Ask(v, @"labelView"); if (l && !l.hidden && Here(v)) names++;
     }
-    NSMutableString *s = [NSMutableString stringWithFormat:@"icon size large %d hooks %@ enlarged %d names left %d corrected %d last %@ folder zooms %d %@ to %@ error %@", sLarge, sHooks, large, names, sFixed, NSStringFromCGRect(sGot), sZooms, NSStringFromCGPoint(sZoomWas), NSStringFromCGPoint(sZoomNow), sFailed];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"icon size large %d hooks %@ enlarged %d names left %d corrected %d last %@ folder zooms %d (late %d) %@ from %@ told %@ off %@ error %@", sLarge, sHooks, large, names, sFixed, NSStringFromCGRect(sGot), sZooms, sLate, NSStringFromCGPoint(sZoom), NSStringFromCGRect(sZoomFull), NSStringFromCGRect(sZoomTold), NSStringFromCGPoint(sZoomOff), sFailed];
     for (NSString *k in sPlaces) [s appendFormat:@"\n   %d in %@", (int)[sPlaces countForObject:k], k];
     return s;
 }
