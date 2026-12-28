@@ -97,6 +97,8 @@ static void Pill(UIView *b) {
 - (void)close;
 - (void)changed;
 @end
+static __weak UIViewController *sSheet;   // Font & Color, while it is open
+static void Tints(UIViewController *c);
 static RGPosterPage *sPage;
 
 @implementation RGPosterPage {
@@ -114,10 +116,11 @@ static RGPosterPage *sPage;
         Seen(3);
         RGPosterGuard(YES);
         RGLoadSettings();   // whatever was tried before and not kept is gone
+        RGClockSlid(-2);
         RGShowPosterClock();
         [_beat invalidate];
         __weak RGPosterPage *me = self;
-        _beat = [NSTimer timerWithTimeInterval:.1 repeats:YES block:^(NSTimer *t) { if (!me) { [t invalidate]; return; } TRY({ RGShowPosterClock(); [me place]; }); }];
+        _beat = [NSTimer timerWithTimeInterval:.1 repeats:YES block:^(NSTimer *t) { if (!me) { [t invalidate]; return; } TRY({ UIViewController *c = sSheet; if (c.viewIfLoaded.window) Tints(c); RGShowPosterClock(); [me place]; }); }];
         [NSRunLoop.mainRunLoop addTimer:_beat forMode:NSRunLoopCommonModes];
     }
     if (!_pan) {
@@ -346,13 +349,55 @@ static CGFloat RowsHeight(void) { return RG.clockSolid ? 62 : 110; }
 }
 @end
 
-static char kRows, kGlass, kWeight, kNoted;
+// The slider for the thickness, drawn anew over iOS's own, which stays and takes the touches: a wedge and a white knob.
+@interface RGWedge : UIView
+- (void)show:(UISlider *)s;
+@end
+@implementation RGWedge { CAShapeLayer *_wedge; UIImageView *_knob; }
+- (instancetype)initWithFrame:(CGRect)f {
+    if ((self = [super initWithFrame:f])) {
+        self.userInteractionEnabled = NO; self.isAccessibilityElement = NO;
+        _wedge = [CAShapeLayer layer]; _wedge.fillColor = [UIColor colorWithWhite:1 alpha:.24].CGColor;
+        [self.layer addSublayer:_wedge];
+        _knob = [[UIImageView alloc] initWithImage:Knob()];
+        [self addSubview:_knob];
+    }
+    return self;
+}
+- (void)show:(UISlider *)s {
+    CGRect b = s.bounds;
+    if (b.size.width < 60) return;
+    for (UIView *k in s.subviews) if (k != self) OutOfSight(k);
+    CGFloat y = CGRectGetMidY(b), w = b.size.width, x = CGRectGetMidX([s thumbRectForBounds:b trackRect:[s trackRectForBounds:b] value:s.value]);
+    [UIView performWithoutAnimation:^{
+        if (self.superview != s) [s addSubview:self]; else if (s.subviews.lastObject != self) [s bringSubviewToFront:self];
+        if (!CGRectEqualToRect(self.frame, b)) self.frame = b;
+        self->_knob.center = CGPointMake(MIN(MAX(x, 19), w - 19), y);
+    }];
+    if (!_wedge.path || fabs(_wedge.bounds.size.width - w) > .5) {
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        _wedge.frame = (CGRect){ CGPointZero, b.size };
+        CGMutablePathRef p = CGPathCreateMutable(); const CGFloat a = 2, z = 6.5;
+        CGPathAddArc(p, NULL, a, y, a, M_PI_2, 3 * M_PI_2, false);
+        CGPathAddArc(p, NULL, w - z, y, z, -M_PI_2, M_PI_2, false);
+        CGPathCloseSubpath(p);
+        _wedge.path = p; CGPathRelease(p);
+        [CATransaction commit];
+    }
+}
+@end
+
+static const CGFloat kDown = 10, kIn = 9;   // iOS 27 leaves more room around the title and its two buttons
+static const CGFloat kLess = 32;            // iOS leaves this much under its colours, where our rows follow
+static char kRows, kGlass, kNoted, kWedge, kColours;
+
 @interface RGWeight : NSObject
 @end
 @implementation RGWeight
 // iOS's own slider sets the weight of its font, and our digits follow it: our own setting stays out of it.
-+ (void)slid:(UISlider *)s { if (RG.clockBold != .5f) RG.clockBold = .5; TRY(RGShowPosterClock()); }
++ (void)slid:(UISlider *)s { if (RG.clockBold != .5f) RG.clockBold = .5; TRY([(RGWedge *)objc_getAssociatedObject(s, &kWedge) show:s]); TRY(RGShowPosterClock()); }
 + (void)end:(UISlider *)s { TRY([sPage changed]); }
++ (void)colour:(UIControl *)s { TRY({ if (sSheet) Tints(sSheet); RGShowPosterClock(); }); }
 @end
 
 static BOOL ForLock(UIViewController *c) {   // not for StandBy and calls
@@ -380,6 +425,7 @@ static void AddRows(UIViewController *c) {
     RGGlassRows *r = [[RGGlassRows alloc] initWithFrame:CGRectMake(0, 0, 390, RowsHeight())];
     objc_setAssociatedObject(c, &kRows, r, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     r.high = [r.heightAnchor constraintEqualToConstant:RowsHeight()]; r.high.active = YES;
+    [stack setCustomSpacing:-kLess afterView:stack.arrangedSubviews.lastObject];
     [stack addArrangedSubview:r];
     NSLayoutConstraint *w = [r.widthAnchor constraintEqualToAnchor:stack.widthAnchor]; w.priority = 900; w.active = YES;
     __weak UIViewController *me = c;
@@ -387,27 +433,103 @@ static void AddRows(UIViewController *c) {
     dispatch_async(dispatch_get_main_queue(), ^{ if (me) Grow(me); });
 }
 
+// The slider under iOS's colours; it isn't there for white and for the first one.
+static UIControl *ColourSlider(UIView *v, int depth) {
+    for (UIView *k in v.subviews) {
+        if (k.hidden) continue;
+        NSString *n = NSStringFromClass(k.class);
+        if ([k isKindOfClass:UIControl.class] && ([n isEqualToString:@"PREditingColorSlider"] || [n isEqualToString:@"PREditingVariationSlider"])) return (UIControl *)k;
+        UIControl *f = depth > 0 ? ColourSlider(k, depth - 1) : nil;
+        if (f) return f;
+    }
+    return nil;
+}
+static void Slider(UIViewController *c) {
+    UIControl *s = ColourSlider(c.view, 9);
+    double t = -1;
+    if (s && s.alpha > .1 && s.bounds.size.width > 60 && s.bounds.size.height > 4) {
+        UIView *k = ViewIn(s, @"thumbView") ?: ViewIn(s, @"thumbContainerView");
+        CGFloat w = s.bounds.size.width, d = k.bounds.size.width;
+        if (k.superview && d > 10 && d < 70) t = ([k.superview convertPoint:k.center toView:s].x - d / 2) / MAX(w - d, 1);
+        else { id v = Of(s, @"value"); if ([v isKindOfClass:NSNumber.class]) t = [v doubleValue]; }
+        t = MIN(MAX(t, 0), 1);
+        if (!objc_getAssociatedObject(s, &kColours)) {
+            objc_setAssociatedObject(s, &kColours, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [s addTarget:RGWeight.class action:@selector(colour:) forControlEvents:UIControlEventValueChanged];
+        }
+    }
+    RGClockSlid(t);
+}
+
+// What iOS marks as chosen in blue is white.
+static void White(CALayer *l, int depth) {
+    CGColorRef white = UIColor.whiteColor.CGColor;
+    if (l.borderWidth > 0) l.borderColor = white;
+    if ([l isKindOfClass:CAShapeLayer.class]) {
+        CAShapeLayer *k = (CAShapeLayer *)l;
+        if (k.strokeColor && CGColorGetAlpha(k.strokeColor) > 0 && k.lineWidth > 0) k.strokeColor = white;
+        else if (k.fillColor && CGColorGetAlpha(k.fillColor) > 0) k.fillColor = white;
+    }
+    if (depth > 0) for (CALayer *k in l.sublayers) White(k, depth - 1);
+}
+static void Chosen(UIView *v, int depth) {
+    static Class item, cell;
+    if (!item) { item = NSClassFromString(@"PRSelectableEditingItemView") ?: NSClassFromString(@"PREditingColorItemView"); cell = NSClassFromString(@"PREditingPickerCellView") ?: NSClassFromString(@"PREditingFontPickerCellView"); }
+    if (cell && [v isKindOfClass:cell]) { if (v.layer.borderWidth > 0) v.layer.borderColor = [UIColor colorWithWhite:1 alpha:.32].CGColor; return; }
+    if (item && [v isKindOfClass:item]) { UIView *k = ViewIn(v, @"selectionView"); if (k) White(k.layer, 2); return; }
+    if (depth > 0) for (UIView *k in v.subviews) Chosen(k, depth - 1);
+}
+static BOOL Marks(NSString *name) {   // as soon as something else is chosen
+    Class c = NSClassFromString(name); SEL s = NSSelectorFromString(@"setSelected:");
+    Method m = c ? class_getInstanceMethod(c, s) : NULL;
+    if (!m || m == class_getInstanceMethod(class_getSuperclass(c), s) || method_getNumberOfArguments(m) != 3) return NO;
+    void (*before)(id, SEL, BOOL) = (void *)method_getImplementation(m);
+    method_setImplementation(m, imp_implementationWithBlock(^(id me, BOOL on) { before(me, s, on); if (sSheet && RG.enabled) TRY(Chosen(me, 0)); }));
+    return YES;
+}
+
+// The title and its buttons a little lower, the buttons further in: the glass is narrower and rounder than iOS's sheet.
+static void Header(UIViewController *c) {
+    UINavigationBar *bar = c.navigationController.navigationBar;
+    if (!bar || bar.bounds.size.width > 500) return;
+    UINavigationItem *item = c.navigationItem;
+    if (item.standardAppearance.titlePositionAdjustment.vertical != kDown) {
+        UINavigationBarAppearance *a = [UINavigationBarAppearance new];
+        [a configureWithTransparentBackground];
+        a.titlePositionAdjustment = UIOffsetMake(0, kDown);
+        item.standardAppearance = item.scrollEdgeAppearance = item.compactAppearance = a;
+    }
+    NSMutableArray<UIView *> *all = [NSMutableArray arrayWithArray:bar.subviews];
+    for (NSUInteger i = 0; i < all.count && i < 60; i++) {
+        UIView *v = all[i];
+        if (![NSStringFromClass(v.class) isEqualToString:@"_UIButtonBarStackView"]) { [all addObjectsFromArray:v.subviews]; continue; }
+        CGPoint p = [v.superview convertPoint:v.center toView:bar];
+        CGAffineTransform t = CGAffineTransformMakeTranslation(p.x < bar.bounds.size.width / 2 ? kIn : -kIn, kDown);
+        if (!CGAffineTransformEqualToTransform(v.transform, t)) [UIView performWithoutAnimation:^{ v.transform = t; }];
+    }
+    UIView *stack = ViewIn(c, @"rootStackView");
+    if (stack && fabs(stack.transform.ty - kDown) > .1) stack.transform = CGAffineTransformMakeTranslation(0, kDown);
+}
+
 static void Tints(UIViewController *c) {
+    sSheet = c;
     UIColor *white = UIColor.whiteColor;
     if (![c.view.tintColor isEqual:white]) c.view.tintColor = white;
     UINavigationBar *bar = c.navigationController.navigationBar;
     if (bar && ![bar.tintColor isEqual:white]) bar.tintColor = white;
-    UIViewController *fonts = Of(c, @"fontPickerController");
-    if (![fonts isKindOfClass:UIViewController.class]) return;
-    NSArray *cells = Of(fonts, @"cellViews");
-    if ([cells isKindOfClass:NSArray.class]) for (UIView *k in cells) if ([k isKindOfClass:UIView.class] && k.layer.borderWidth > 0) k.layer.borderColor = [UIColor colorWithWhite:1 alpha:.32].CGColor;
-    UISlider *s = (UISlider *)ViewIn(fonts, @"fontWeightSlider");
+    Chosen(c.view, 9);
+    Slider(c);
+    Header(c);
+    UISlider *s = (UISlider *)ViewIn(Of(c, @"fontPickerController"), @"fontWeightSlider");
     if (![s isKindOfClass:UISlider.class]) return;
-    SetKnob(s);
-    if (!objc_getAssociatedObject(s, &kWeight)) {
-        objc_setAssociatedObject(s, &kWeight, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    RGWedge *w = objc_getAssociatedObject(s, &kWedge);
+    if (!w) {
+        w = [RGWedge new];
+        objc_setAssociatedObject(s, &kWedge, w, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [s addTarget:RGWeight.class action:@selector(slid:) forControlEvents:UIControlEventValueChanged];
         [s addTarget:RGWeight.class action:@selector(end:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
-        UIColor *grey = [UIColor colorWithWhite:1 alpha:.26];
-        UIImage *a = [s minimumTrackImageForState:UIControlStateNormal], *b = [s maximumTrackImageForState:UIControlStateNormal];
-        if (a) [s setMinimumTrackImage:[a imageWithTintColor:grey renderingMode:UIImageRenderingModeAlwaysOriginal] forState:UIControlStateNormal];
-        if (b) [s setMaximumTrackImage:[b imageWithTintColor:grey renderingMode:UIImageRenderingModeAlwaysOriginal] forState:UIControlStateNormal];
     }
+    [w show:s];
 }
 
 // A sheet of glass with a gap around it. iOS's sheet stays where it is; its own background goes, and what scrolls
@@ -427,7 +549,7 @@ static void Float(UIViewController *c) {
         g = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
         g.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
         g.corner = 46;
-        UIView *shade = [UIView new]; shade.tag = 27; shade.userInteractionEnabled = NO; shade.backgroundColor = [UIColor colorWithWhite:.1 alpha:.35]; shade.layer.cornerRadius = 46; shade.layer.cornerCurve = kCACornerCurveCircular;
+        UIView *shade = [UIView new]; shade.tag = 27; shade.userInteractionEnabled = NO; shade.backgroundColor = [UIColor colorWithWhite:1 alpha:.045]; shade.layer.cornerRadius = 46; shade.layer.cornerCurve = kCACornerCurveCircular;
         [g insertSubview:shade atIndex:1];
         objc_setAssociatedObject(c, &kGlass, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -477,7 +599,7 @@ static BOOL Detent(NSString *name) {   // the sheet grows by our rows
     Method m = c ? class_getInstanceMethod(c, s) : NULL;
     if (!m || m == class_getInstanceMethod(class_getSuperclass(c), s) || method_getNumberOfArguments(m) != 2 || method_getTypeEncoding(m)[0] != 'd') return NO;
     double (*before)(id, SEL) = (void *)method_getImplementation(m);
-    method_setImplementation(m, imp_implementationWithBlock(^double(id me) { return before(me, s) + (objc_getAssociatedObject(me, &kRows) ? RowsHeight() : 0); }));
+    method_setImplementation(m, imp_implementationWithBlock(^double(id me) { return before(me, s) + (objc_getAssociatedObject(me, &kRows) ? RowsHeight() + kDown - kLess : 0); }));
     return YES;
 }
 
@@ -496,6 +618,7 @@ void RGStartPoster(void) {
     RGAfter(root, @"viewDidLayoutSubviews", page);
     for (NSString *m in @[ @"updateReticleViewFrames", @"_updateButtonLayout" ]) RGAfter(root, m, ^(id c) { if (sPage.root == c) TRY([sPage place]); });
     RGAfter(root, @"invalidate", ^(id c) { if (sPage.root == c) TRY([sPage close]); });
+    for (NSString *n in @[ @"PREditingPickerCellView", @"PRSelectableEditingItemView" ]) Marks(n);
     for (NSString *n in @[ @"PREditingFontAndColorPickerViewController", @"PREditingFontAndContentStylePickerViewController" ]) {
         Detent(n);
         RGAfter(n, @"viewDidLayoutSubviews", ^(id c) { TRY(Sheet(c)); });

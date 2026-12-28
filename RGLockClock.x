@@ -537,6 +537,33 @@ static void Off(UIView *v, BOOL y) {   // out of sight, whatever iOS does with i
     else if (!y && [v.layer.mask.name isEqualToString:@"RGHide"]) v.layer.mask = nil;
 }
 
+// iOS's colours have a slider from light to full. It isn't in the colour itself, only its alpha tells: iOS's own
+// text mixes with the wallpaper by it. The Customise page sees the slider and keeps where it stood for this alpha.
+static CGFloat sAlpha = 1;   // of iOS's colour, as last seen
+static BOOL sLive;           // the slider is on the screen right now
+static double Slid(UIColor *plain, CGFloat alpha) {
+    if (RG.clockTint > -1.5 && (sLive || fabs(alpha - RG.clockAlpha) < .012)) return RG.clockTint;
+    @try {   // another wallpaper: iOS's own maths
+        id p = ((id (*)(id, SEL, id))objc_msgSend)([NSClassFromString(@"PRPosterColor") alloc], NSSelectorFromString(@"initWithColor:"), plain);
+        Class c = NSClassFromString(@"PREditorColorPickerVibrantColor"); SEL make = NSSelectorFromString(@"initWithColor:initialVariation:");
+        if (p && [c instancesRespondToSelector:make]) {
+            id v = ((id (*)(id, SEL, id, double))objc_msgSend)([c alloc], make, p, 0.0);
+            UIColor *l = Of(Of(v, @"leftSliderColor"), @"color"), *r = Of(Of(v, @"rightSliderColor"), @"color");
+            CGFloat a = [l isKindOfClass:UIColor.class] ? CGColorGetAlpha(l.CGColor) : 1, b = [r isKindOfClass:UIColor.class] ? CGColorGetAlpha(r.CGColor) : 1;
+            if (fabs(a - b) > .05) return MIN(MAX((alpha - a) / (b - a), 0), 1);
+        }
+    } @catch (NSException *e) {}
+    return alpha > .99 ? -1 : alpha;
+}
+static UIColor *Shade(UIColor *plain, CGFloat alpha) {
+    double t = Slid(plain, alpha); CGFloat r, g, b, a;
+    if (t < 0 || ![plain getRed:&r green:&g blue:&b alpha:&a]) return plain;
+    CGFloat c[3] = { r, g, b };
+    // Glass: from white to the colour, like the circle iOS shows for it. Solid: measured from the date, which iOS draws.
+    for (int i = 0; i < 3; i++) c[i] = RG.clockSolid ? MIN(c[i] + .11, 1) * (1 - t) + c[i] * .87 * t : 1 - t + c[i] * t;
+    return [UIColor colorWithRed:c[0] green:c[1] blue:c[2] alpha:1];
+}
+
 static void Clock(UIView *time) {
     TRY({
         UILabel *l = Of(time, @"textLabel");
@@ -564,7 +591,9 @@ static void Clock(UIView *time) {
         if (![colour isKindOfClass:UIColor.class]) colour = UIColor.whiteColor;
         CGFloat w = 0; CGFloat alpha = 1;
         if (![colour getWhite:&w alpha:&alpha] && ![colour getRed:&w green:&w blue:&w alpha:&alpha]) colour = UIColor.whiteColor;
+        sAlpha = alpha;
         if (alpha < .99) colour = [colour colorWithAlphaComponent:1];
+        colour = Shade(colour, alpha);
         [UIView performWithoutAnimation:^{
             if (g.superview != screen) [screen insertSubview:g aboveSubview:part];
             [g showLabel:l colour:colour dim:dim];
@@ -575,7 +604,7 @@ static void Clock(UIView *time) {
             Off(l, YES);
             sBottom = CGRectIsNull(g.ink) ? 0 : CGRectGetMaxY(r) - kRoom; sTop = CGRectGetMinY(r) + kRoom;
         }];
-        sLast = [NSString stringWithFormat:@"%@ %.1f in %@, colour %@ effect %@, dim %d light %lld/%lld", l.font.fontName, l.font.pointSize, NSStringFromCGRect(g.frame), colour, Of(Of(vibrant, @"configuration"), @"effectType"), dim, Backlight(screen.traitCollection), sAwake];
+        sLast = [NSString stringWithFormat:@"%@ %.1f in %@, alpha %.3f slider %.2f at %.2f colour %@ effect %@, dim %d light %lld/%lld", l.font.fontName, l.font.pointSize, NSStringFromCGRect(g.frame), alpha, RG.clockTint, RG.clockAlpha, colour, Of(Of(vibrant, @"configuration"), @"effectType"), dim, Backlight(screen.traitCollection), sAwake];
     });
 }
 
@@ -1041,6 +1070,7 @@ BOOL RGPosterClockBox(UIView *v, CGRect *box, CGFloat *one) {
 }
 BOOL RGOwnDigits(void) { return Own(); }
 BOOL RGClockResizes(void) { return sFirst; }
+void RGClockSlid(double t) { sLive = t > -1.5; if (!sLive) return; RG.clockTint = t; RG.clockAlpha = sAlpha; }
 BOOL RGAfter(NSString *c, NSString *m, void (^after)(id)) { return After(c, m, after); }
 
 void RGStartLockClock(void) {

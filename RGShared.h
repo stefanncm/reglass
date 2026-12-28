@@ -9,6 +9,7 @@
 
 typedef struct {
     BOOL  clockSolid, enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, lockClock, diagnostics;
+    float clockTint, clockAlpha;   // the slider under iOS's colours (0 light - 1 full, -1: this colour has none), and what iOS's colour looked like then
     float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
     float noteGlass, clockGlass, clockTall, clockWide, clockBold;    // notifications: 1 = as `glass` says, 0 = much clearer than that
     float highlights;   // 0 - 1; 0.7 is what iOS 27 shows
@@ -50,6 +51,7 @@ void RGStartPosterClock(void);
 void RGShowPosterClock(void);
 BOOL RGPosterClockBox(UIView *v, CGRect *box, CGFloat *one);
 BOOL RGOwnDigits(void);
+void RGClockSlid(double t);                      // where the slider under the colours stands
 BOOL RGClockResizes(void);                      // the first font only
 BOOL RGAfter(NSString *c, NSString *m, void (^after)(id));
 #define kRGClock  "com.stefanncm.reglass.clock"        // Customise page -> SpringBoard and PosterBoard: the clock as it is being changed
