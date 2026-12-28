@@ -14,6 +14,8 @@ static NSString *sHooks = @"", *sFailed = @"-";
 static id Of(id o, NSString *key) { @try { return [o valueForKey:key]; } @catch (NSException *e) { return nil; } }
 static void Counted(void) { static BOOL once; if (!once) { once = YES; RGGuardHomePart(); } }
 
+static void After(double t, void (^b)(void)) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(t * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ TRY(b()); }); }
+
 // MARK: what is chosen
 
 typedef NS_ENUM(int, RGChoice) { RGChoiceDefault, RGChoiceDark, RGChoiceClear, RGChoiceTinted };
@@ -175,6 +177,31 @@ static void Seen(UIView *v) {
 
 static BOOL OnScreen(UIView *v) { UIWindow *w = v.window; return w && CGRectIntersectsRect([v convertRect:v.bounds toView:nil], w.bounds); }
 
+// The pictures of closed folders. iOS 17 keeps them, and once more every small icon in them, and has no way to
+// throw all away: the small ones are emptied here, then iOS draws each folder anew and tells its views.
+static int sFoldersDrawn;
+static id Kept(id o, const char *name) { Ivar i = o ? class_getInstanceVariable([o class], name) : NULL; const char *t = i ? ivar_getTypeEncoding(i) : NULL; return t && t[0] == '@' ? object_getIvar(o, i) : nil; }
+static void Rebuild(NSHashTable *caches) {
+    SEL again = NSSelectorFromString(@"rebuildImagesForFolderIcon:"), wait = NSSelectorFromString(@"setMiniGridImageLoadingAsynchronous:"), tell = NSSelectorFromString(@"informObserversOfUpdateForAllFolderIcons");
+    NSHashTable *stores = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality], *icons = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    for (id c in caches.allObjects) [stores addObject:[c respondsToSelector:NSSelectorFromString(@"sharedCache")] ? Of(c, @"sharedCache") ?: c : c];
+    for (UIView *v in sFolders.allObjects) { id i = Of(v, @"icon"); if (i) [icons addObject:i]; }
+    sFoldersDrawn = 0;
+    for (id c in stores.allObjects) {
+        NSMapTable *small = Kept(c, "_cachedMiniGridImages"), *large = Kept(c, "_cachedFolderImages");
+        if ([small isKindOfClass:NSMapTable.class]) [small removeAllObjects];
+        NSHashTable *mine = [icons copy];
+        if ([large isKindOfClass:NSMapTable.class]) for (id k in large.keyEnumerator.allObjects) if ([k respondsToSelector:NSSelectorFromString(@"folder")]) [mine addObject:k];
+        if (![c respondsToSelector:again]) continue;
+        // At once, or grey squares would show until the small icons have been loaded.
+        BOOL late = [c respondsToSelector:wait] && [Of(c, @"miniGridImageLoadingAsynchronous") boolValue];
+        if (late) ((void (*)(id, SEL, BOOL))objc_msgSend)(c, wait, NO);
+        @try { for (id k in mine.allObjects) { ((void (*)(id, SEL, id))objc_msgSend)(c, again, k); sFoldersDrawn++; } }
+        @finally { if (late) ((void (*)(id, SEL, BOOL))objc_msgSend)(c, wait, YES); }
+    }
+    for (id c in caches.allObjects) if ([c respondsToSelector:tell]) ((void (*)(id, SEL))objc_msgSend)(c, tell);
+}
+
 // `all`: also the other pages and the small pictures in folders. While a slider moves, only what can be seen.
 static void Refresh(BOOL all) {
     TRY({
@@ -190,10 +217,7 @@ static void Refresh(BOOL all) {
             id c = [v respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(v, s) : Of(Of(v, @"iconView"), @"folderIconImageCache");
             if (c) [caches addObject:c];
         }
-        for (id c in caches.allObjects) for (NSString *n in @[ @"rebuildAllCachedFolderImages", @"purgeAllCachedFolderImages" ]) {
-            SEL s = NSSelectorFromString(n);
-            if ([c respondsToSelector:s]) { ((void (*)(id, SEL))objc_msgSend)(c, s); break; }
-        }
+        Rebuild(caches);
         RGRefreshHomeGlass();
     });
 }
@@ -466,10 +490,10 @@ static CGFloat Height(void) { return sSet.style == RGChoiceDefault || sSet.style
     if (sSet.style == RGChoiceTinted) _samples[3].image = Sample(sSet.tint == 1 || (sSet.tint == 2 && SystemDark()) ? RGIconTintDark : RGIconTintLight, sSet.colour);
 }
 
-- (void)change { Changed(); [UIView animateWithDuration:.4 delay:0 usingSpringWithDamping:.88 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{ [self show]; [self place]; [self->_panel layoutIfNeeded]; } completion:nil]; }
+- (void)change { Refresh(NO); After(.05, ^{ Refresh(YES); Save(); }); [UIView animateWithDuration:.4 delay:0 usingSpringWithDamping:.88 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{ [self show]; [self place]; [self->_panel layoutIfNeeded]; } completion:nil]; }
 - (void)style:(UIButton *)b { if (sSet.style == b.tag) return; sSet.style = (int)b.tag; sSet.dim = b.tag != RGChoiceDefault; [self change]; }   // as on the SE: Default without, the others with
 - (void)row:(UIButton *)b { if (sSet.style == RGChoiceDark) sSet.dark = (int)b.tag; else sSet.tint = (int)b.tag; [self change]; }
-- (void)sun { sSet.dim = !sSet.dim; [self show]; Changed(); }
+- (void)sun { sSet.dim = !sSet.dim; [self show]; Shade(); Save(); }
 - (void)slid { sSet.source = 1; sSet.hue = _hue.value; sSet.strength = _strength.value; sSet.colour = Between(0xFFFFFF, Rainbow(sSet.hue), sSet.strength); [self colours]; Changed(); }
 
 // Where a picked colour stands on the two sliders.
@@ -575,7 +599,6 @@ static UIButton *Find(UIView *v, NSString *name) {
     for (UIView *k in v.subviews) { UIButton *b = Find(k, name); if (b) return b; }
     return nil;
 }
-static void After(double t, void (^b)(void)) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(t * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ TRY(b()); }); }
 static void StopEditing(UIWindow *w) {
     UIButton *d = Find(w, @"SBHEditingDoneButton");
     if (![d isKindOfClass:UIButton.class]) return;
@@ -597,15 +620,6 @@ void RGIconsMenu(UIButton *b) {
         [rows addObject:[UIAction actionWithTitle:@"Customise" image:sym(@[ @"apps.iphone" ]) identifier:nil handler:^(UIAction *a) {
             UIWindow *w = weak.window;
             After(.15, ^{ StopEditing(w); }); After(.45, ^{ Customise(w); });
-        }]];
-        [rows addObject:[UIAction actionWithTitle:@"Edit Wallpaper" image:sym(@[ @"camera.macro", @"photo" ]) identifier:nil handler:^(UIAction *a) {
-            UIWindow *w = weak.window;
-            After(.15, ^{ StopEditing(w); });
-            After(.45, ^{
-                Class c = NSClassFromString(@"LSApplicationWorkspace"); SEL one = NSSelectorFromString(@"defaultWorkspace"), go = NSSelectorFromString(@"openSensitiveURL:withOptions:");
-                id o = [c respondsToSelector:one] ? ((id (*)(id, SEL))objc_msgSend)(c, one) : nil;
-                if ([o respondsToSelector:go]) ((BOOL (*)(id, SEL, id, id))objc_msgSend)(o, go, [NSURL URLWithString:@"prefs:root=Wallpaper"], nil);
-            });
         }]];
         if (Pages(b, pages)) [rows addObject:[UIAction actionWithTitle:@"Edit Pages" image:sym(@[ @"rectangle.portrait.on.rectangle.portrait", @"square.on.square" ]) identifier:nil handler:^(UIAction *a) {
             After(.25, ^{ UIResponder *r = weak ? Pages(weak, pages) : nil; if (r) ((void (*)(id, SEL, id))objc_msgSend)(r, pages, ^{}); });
@@ -688,7 +702,7 @@ NSString *RGIconsNote(void) {   // class names and numbers only
         window++; id c = v.layer.contents;
         [n addObject:[NSString stringWithFormat:@"%@ %@ %@", NSStringFromClass(v.class), !c ? @"nothing" : CFGetTypeID((__bridge CFTypeRef)c) != CGImageGetTypeID() ? NSStringFromClass([c class]) : objc_getAssociatedObject(c, &kOurs) ? @"styled" : @"own", NSStringFromCGSize(v.bounds.size)]];
     }
-    NSMutableString *s = [NSMutableString stringWithFormat:@"icons style %d look %d dark %d tint %d dim %d hooks %@ made %d without plate %d cells %d icons %d folders %d badges %d error %@", sSet.style, sLook, sSet.dark, sSet.tint, sSet.dim, sHooks, sMade, sNoPlate, sCells, window, (int)sFolders.count, (int)sBadges.count, sFailed];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"icons style %d look %d dark %d tint %d dim %d hooks %@ made %d without plate %d cells %d icons %d folders %d drawn %d badges %d error %@", sSet.style, sLook, sSet.dark, sSet.tint, sSet.dim, sHooks, sMade, sNoPlate, sCells, window, (int)sFolders.count, sFoldersDrawn, (int)sBadges.count, sFailed];
     for (NSString *k in n) [s appendFormat:@"\n   %d x %@", (int)[n countForObject:k], k];
     return s;
 }

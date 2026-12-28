@@ -54,7 +54,7 @@ static void Pill(UIButton *b) {
         box.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
         UIView *what;
         if (plus) {
-            UIImageView *i = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"plus" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold]]];
+            UIImageView *i = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"paintbrush.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightMedium]]];
             i.contentMode = UIViewContentModeCenter; i.tintColor = UIColor.whiteColor; what = i;
         } else {
             UILabel *l = [UILabel new];

@@ -398,7 +398,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>No respring needed. For the colour and the rest: hold the Home Screen, tap +, then Customise.</string>
+			<string>No respring needed. For the colour and the rest: hold the Home Screen, tap the brush, then Customise.</string>
 			<key>label</key>
 			<string>App Icons</string>
 		</dict>
