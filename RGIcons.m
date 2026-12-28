@@ -18,19 +18,21 @@ static void After(double t, void (^b)(void)) { dispatch_after(dispatch_time(DISP
 
 // MARK: what is chosen
 
-// style, and in it: dark: 0 always, 1 auto; clear and tint: 0 light, 1 dark, 2 auto
+// style, and in it: dark: 0 always, 1 auto; clear and tint: 0 light, 1 dark, 2 auto, clear also 3: `deep`, from 0 (light) to 1 (dark)
 typedef NS_ENUM(int, RGChoice) { RGChoiceDefault, RGChoiceDark, RGChoiceClear, RGChoiceTinted };
-static struct { int style, dark, clear, tint, source, colour; float hue, strength; BOOL dim, large; } sSet;   // dark: 0 always, 1 auto. tint: 0 light, 1 dark, 2 auto. source: 0 wallpaper, 1 the sliders
+static struct { int style, dark, clear, tint, source, colour; float hue, strength, deep; BOOL dim, large; } sSet;   // dark: 0 always, 1 auto. tint: 0 light, 1 dark, 2 auto. source: 0 wallpaper, 1 the sliders
 
 // What that means right now. Folder pictures are made in the background: they only read these.
-static _Atomic int sLook, sRGB;
-static uint64_t Key(void) { int l = sLook; return (uint64_t)l | (l >= RGIconTintLight ? (uint64_t)(sRGB & 0xFFFFFF) << 8 : 0); }
+static _Atomic int sLook, sRGB;   // in Clear the first part of sRGB is how dark it is
+static uint64_t Key(void) { int l = sLook; return (uint64_t)l | (l >= RGIconClear ? (uint64_t)(sRGB & 0xFFFFFF) << 8 : 0); }
 
 static BOOL SystemDark(void) { return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark; }
+static float Deep(void) { return sSet.clear == 3 ? sSet.deep : sSet.clear == 2 ? SystemDark() : sSet.clear; }
+static int DeepRGB(float d) { return (int)lroundf(d * 51) * 5 << 16; }   // in 51 steps, each is a set of pictures
 static void Work_out(void) {
     int s = RG.enabled ? sSet.style : 0;
-    sRGB = sSet.colour;
-    sLook = s == RGChoiceDark ? (sSet.dark && !SystemDark() ? RGIconPlain : RGIconDark) : s == RGChoiceClear ? (sSet.clear == 1 || (sSet.clear == 2 && SystemDark()) ? RGIconClearDark : RGIconClear) :
+    sRGB = s == RGChoiceClear ? DeepRGB(Deep()) : sSet.colour;
+    sLook = s == RGChoiceDark ? (sSet.dark && !SystemDark() ? RGIconPlain : RGIconDark) : s == RGChoiceClear ? RGIconClear :
             s == RGChoiceTinted ? (sSet.tint == 1 || (sSet.tint == 2 && SystemDark()) ? RGIconTintDark : RGIconTintLight) : RGIconPlain;
 }
 
@@ -40,13 +42,13 @@ static int Int(NSString *k, int d, int max) {
 }
 static void Load(void) {
     CFPreferencesSynchronize((__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    sSet.style = Int(@"iconStyle", 0, 3); sSet.dark = Int(@"iconDark", 0, 1); sSet.tint = Int(@"iconTint", 0, 2); sSet.clear = Int(@"iconClear", 0, 2);
+    sSet.style = Int(@"iconStyle", 0, 3); sSet.dark = Int(@"iconDark", 0, 1); sSet.tint = Int(@"iconTint", 0, 2); sSet.clear = Int(@"iconClear", 0, 3); sSet.deep = Int(@"iconDeep", 500, 1000) / 1000.f;
     sSet.source = Int(@"iconSource", 1, 1); sSet.colour = Int(@"iconColour", 0x60E7D8, 0xFFFFFF);
     sSet.hue = Int(@"iconHue", 500, 1000) / 1000.f; sSet.strength = Int(@"iconStrength", 1000, 1000) / 1000.f;
     sSet.dim = Int(@"iconDim", sSet.style != 0, 1); sSet.large = Int(@"iconLarge", 0, 1);
 }
 static void Save(void) {
-    NSDictionary *d = @{ @"iconStyle": @(sSet.style), @"iconDark": @(sSet.dark), @"iconTint": @(sSet.tint), @"iconClear": @(sSet.clear), @"iconSource": @(sSet.source), @"iconColour": @(sSet.colour),
+    NSDictionary *d = @{ @"iconStyle": @(sSet.style), @"iconDark": @(sSet.dark), @"iconTint": @(sSet.tint), @"iconClear": @(sSet.clear), @"iconDeep": @((int)lroundf(sSet.deep * 1000)), @"iconSource": @(sSet.source), @"iconColour": @(sSet.colour),
                          @"iconHue": @((int)lroundf(sSet.hue * 1000)), @"iconStrength": @((int)lroundf(sSet.strength * 1000)), @"iconDim": @((int)sSet.dim), @"iconLarge": sSet.large ? @YES : @NO };
     for (NSString *k in d) CFPreferencesSetValue((__bridge CFStringRef)k, (__bridge CFNumberRef)d[k], (__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize((__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -133,7 +135,7 @@ static void Tone(UIView *v, BOOL badge) {
     if (now.count && !(had && now[0] == had[1])) return;   // iOS is using it (an icon being pressed)
     float t[3], from[3], to[3]; Parts((int)(want >> 8), t);
     for (int k = 0; k < 3; k++) {
-        if (look == RGIconClear || look == RGIconClearDark) { from[k] = badge ? 1 : look == RGIconClear ? .07f : .03f; to[k] = badge ? .25f : .92f; }
+        if (look == RGIconClear) { from[k] = badge ? 1 : .07f - .04f * t[0]; to[k] = badge ? .25f : .92f; }
         else if (look == RGIconTintLight) { from[k] = badge ? t[k] * .35f + .65f : RGTintPlate(t, k); to[k] = badge ? t[k] * .22f : t[k] * .47f + .53f; }
         else { from[k] = badge ? t[k] : t[k] * .15f; to[k] = badge ? .08f : t[k]; }
     }
@@ -189,10 +191,9 @@ BOOL RGIconWidgetGlass(void) { return sLook >= RGIconClear; }
 // Behind a widget, over the glass.
 UIColor *RGIconWidgetColour(void) {
     int look = sLook;
-    if (look == RGIconClear) return [UIColor colorWithWhite:.07 alpha:.67];       // measured: * .33 + 12
-    if (look == RGIconClearDark) return [UIColor colorWithWhite:.02 alpha:.87];   // * .13 + 4.5
-    if (look < RGIconTintLight) return nil;
+    if (look < RGIconClear) return nil;
     float t[3]; Parts(sRGB, t);
+    if (look == RGIconClear) return [UIColor colorWithWhite:.07 - .05 * t[0] alpha:.67 + .2 * t[0]];   // measured: * .33 + 12, the dark one * .13 + 4.5
     float p[3];
     for (int k = 0; k < 3; k++) p[k] = look == RGIconTintLight ? RGTintPlate(t, k) : t[k] * .13f;
     return [UIColor colorWithRed:p[0] green:p[1] blue:p[2] alpha:.96];
@@ -257,7 +258,7 @@ static void Refresh(BOOL all) {
         Work_out(); Shade();
         for (UIView *v in sIcons.allObjects) if (all || OnScreen(v)) Apply(v);
         for (UIView *v in sBadges.allObjects) if (all || OnScreen(v)) Tone(v, YES);
-        if (!all) return;
+        if (!all) { if (sLook == RGIconClear) RGRecolourWidgets(); return; }
         static uint64_t made; if (made == Key()) return;   // the folders have them already
         made = Key();
         NSHashTable *caches = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
@@ -280,7 +281,7 @@ static void Changed(void) {
 
 UIColor *RGIconFolderColour(void) {   // behind the small icons of a closed folder
     int look = sLook; if (look < RGIconClear) return nil;
-    if (look == RGIconClear || look == RGIconClearDark) return [UIColor colorWithWhite:1 alpha:.52];   // TODO: the dark one has not been measured
+    if (look == RGIconClear) return [UIColor colorWithWhite:1 alpha:.52];   // TODO: the dark one has not been measured
     float t[3], k = look == RGIconTintLight ? .62f : .30f; Parts(sRGB, t);
     return [UIColor colorWithRed:t[0] * k green:t[1] * k blue:t[2] * k alpha:.85];
 }
@@ -432,11 +433,11 @@ static __weak RGIconLoupe *sLoupe;
 static BOOL sCanGrow;
 @interface RGIconSheet : UIView
 @end
-@implementation RGIconSheet { UIView *_panel, *_body, *_mark, *_choice; UIButton *_sun, *_size; NSMutableArray<UIButton *> *_names, *_rows; NSMutableArray<UIImageView *> *_samples; RGIconBar *_hue, *_strength; UIButton *_wall, *_pipette; NSArray<UIView *> *_tint; int _wallColour; }
+@implementation RGIconSheet { UIView *_panel, *_body, *_mark, *_choice; UIButton *_sun, *_size; NSMutableArray<UIButton *> *_names, *_rows; NSMutableArray<UIImageView *> *_samples; RGIconBar *_hue, *_strength, *_deep; UIButton *_wall, *_pipette; NSArray<UIView *> *_tint; int _wallColour; }
 
 static __weak RGIconSheet *sSheet;
 
-static CGFloat Height(void) { return sSet.style == RGChoiceDefault ? 204 : sSet.style == RGChoiceTinted ? 454 : 267; }
+static CGFloat Height(void) { return sSet.style == RGChoiceDefault ? 204 : sSet.style == RGChoiceTinted ? 454 : sSet.style == RGChoiceClear ? 320 : 267; }
 
 - (UIButton *)word:(NSString *)t tag:(int)tag size:(CGFloat)size do:(SEL)s {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -489,13 +490,16 @@ static CGFloat Height(void) { return sSet.style == RGChoiceDefault ? 204 : sSet.
         UIButton *b = [self word:names[i] tag:i size:14 do:@selector(style:)];
         b.frame = CGRectMake(x - step / 2, 85, step, 96.5); b.contentVerticalAlignment = UIControlContentVerticalAlignmentBottom;
         [_names addObject:b];
-        s.image = Sample((int[]){ RGIconPlain, RGIconDark, sSet.clear == 1 || (sSet.clear == 2 && SystemDark()) ? RGIconClearDark : RGIconClear, RGIconTintLight }[i], sSet.colour);
+        s.image = Sample((int[]){ RGIconPlain, RGIconDark, RGIconClear, RGIconTintLight }[i], i == RGChoiceClear ? DeepRGB(Deep()) : sSet.colour);
     }
     for (int i = 0; i < 3; i++) [_rows addObject:[self word:@"" tag:i size:15 do:@selector(row:)]];
 
     _hue = [[RGIconBar alloc] initWithFrame:CGRectMake(27, 218, W - 54, 32)]; _strength = [[RGIconBar alloc] initWithFrame:CGRectMake(27, 272, W - 54, 32)];
     _hue.accessibilityLabel = @"Colour"; _strength.accessibilityLabel = @"Strength";
     for (RGIconBar *b in @[ _hue, _strength ]) { [b addTarget:self action:@selector(slid) forControlEvents:UIControlEventValueChanged]; [_body addSubview:b]; }
+    _deep = [[RGIconBar alloc] initWithFrame:CGRectMake(27, 206, W - 54, 32)]; _deep.accessibilityLabel = @"Darkness";
+    _deep.layer.cornerRadius = 16; _deep.layer.borderWidth = .7; _deep.layer.borderColor = [UIColor colorWithWhite:1 alpha:.2].CGColor;
+    [_deep addTarget:self action:@selector(deepened) forControlEvents:UIControlEventValueChanged]; [_body addSubview:_deep];
     _wall = [UIButton buttonWithType:UIButtonTypeCustom]; _pipette = [UIButton buttonWithType:UIButtonTypeCustom];
     [_wall setImage:Symbol(@[ @"camera.macro", @"photo" ], 18, UIImageSymbolWeightRegular) forState:UIControlStateNormal]; [_pipette setImage:Symbol(@[ @"eyedropper" ], 17, UIImageSymbolWeightRegular) forState:UIControlStateNormal];
     _wall.accessibilityLabel = @"Colour of the Wallpaper"; _pipette.accessibilityLabel = @"Pick a Colour";
@@ -529,16 +533,18 @@ static CGFloat Height(void) { return sSet.style == RGChoiceDefault ? 204 : sSet.
     CGFloat x = CGRectGetMidX(_names[s].frame); _mark.frame = CGRectMake(x - 31.5, 159, 63, 28);
 
     NSArray *words = s == RGChoiceDark ? @[ @"Always", @"Auto" ] : s == RGChoiceTinted || s == RGChoiceClear ? @[ @"Light", @"Dark", @"Auto" ] : @[];
-    int on = s == RGChoiceDark ? sSet.dark : s == RGChoiceClear ? sSet.clear : sSet.tint; CGFloat y = s == RGChoiceTinted ? 414 : 239, half = words.count == 2 ? 61 : 34, apart = words.count == 2 ? 126 : 72;
+    int on = s == RGChoiceDark ? sSet.dark : s == RGChoiceClear ? sSet.clear : sSet.tint; CGFloat y = s == RGChoiceTinted ? 414 : s == RGChoiceClear ? 283 : 239, half = words.count == 2 ? 61 : 34, apart = words.count == 2 ? 126 : 72;
     for (int i = 0; i < 3; i++) {
         BOOL there = i < (int)words.count; UIButton *b = _rows[i]; b.alpha = there; b.userInteractionEnabled = there;
         if (!there) continue;
         [b setTitle:words[i] forState:UIControlStateNormal]; [b setTitleColor:[UIColor colorWithWhite:1 alpha:i == on ? 1 : .55] forState:UIControlStateNormal];
         b.frame = CGRectMake(W / 2 + (i - (words.count - 1) / 2.) * apart - half, y - 19, 2 * half, 38);
     }
-    _choice.alpha = words.count > 0; if (words.count) _choice.frame = _rows[on].frame;
+    BOOL one = on < (int)words.count;   // not with a darkness of one's own
+    _choice.alpha = one; if (one) _choice.frame = _rows[on].frame;
     for (UIView *v in _tint) { v.alpha = s == RGChoiceTinted; v.userInteractionEnabled = s == RGChoiceTinted; }
-    [self colours];
+    _deep.alpha = s == RGChoiceClear; _deep.userInteractionEnabled = s == RGChoiceClear;
+    [self colours]; [_deep layoutIfNeeded];
 }
 
 - (void)colours {
@@ -551,7 +557,9 @@ static CGFloat Height(void) { return sSet.style == RGChoiceDefault ? 204 : sSet.
     UIColor *grey = [UIColor colorWithWhite:.55 alpha:1];
     _wall.backgroundColor = sSet.source ? grey : Colour(sSet.colour); _pipette.backgroundColor = sSet.source ? Colour(sSet.colour) : grey;
     _wall.layer.borderWidth = sSet.source ? 0 : 4; _pipette.layer.borderWidth = sSet.source ? 4 : 0;
-    if (sSet.style == RGChoiceClear) _samples[2].image = Sample(sSet.clear == 1 || (sSet.clear == 2 && SystemDark()) ? RGIconClearDark : RGIconClear, sSet.colour);
+    float deep = Deep(); _deep.value = deep;
+    [_deep colours:@[ (id)[UIColor colorWithWhite:.62 alpha:1].CGColor, (id)[UIColor colorWithWhite:.05 alpha:1].CGColor ] knob:[UIColor colorWithWhite:.62 - .57 * deep alpha:1]];
+    if (sSet.style == RGChoiceClear) _samples[2].image = Sample(RGIconClear, DeepRGB(Deep()));
     if (sSet.style == RGChoiceTinted) _samples[3].image = Sample(sSet.tint == 1 || (sSet.tint == 2 && SystemDark()) ? RGIconTintDark : RGIconTintLight, sSet.colour);
 }
 
@@ -560,6 +568,12 @@ static CGFloat Height(void) { return sSet.style == RGChoiceDefault ? 204 : sSet.
 - (void)row:(UIButton *)b { if (sSet.style == RGChoiceDark) sSet.dark = (int)b.tag; else if (sSet.style == RGChoiceClear) sSet.clear = (int)b.tag; else sSet.tint = (int)b.tag; [self change]; }
 - (void)sun { sSet.dim = !sSet.dim; [self show]; Shade(); Save(); }
 - (void)size { sSet.large = !sSet.large; [self show]; RGIconsLarge(sSet.large, YES); Save(); }
+- (void)deepened {   // the ends are Light and Dark themselves
+    float d = _deep.value; int was = sSet.clear;
+    sSet.clear = d < .02f ? 0 : d > .98f ? 1 : 3; sSet.deep = d;
+    if (sSet.clear != was) [self show]; else [self colours];
+    Changed();
+}
 - (void)slid { sSet.source = 1; sSet.hue = _hue.value; sSet.strength = _strength.value; sSet.colour = Between(0xFFFFFF, Rainbow(sSet.hue), sSet.strength); [self colours]; Changed(); }
 
 // Where a picked colour stands on the two sliders.
@@ -751,9 +765,9 @@ void RGRefreshIcons(void) {
 void RGStartIcons(void) {
     sIcons = [NSHashTable weakObjectsHashTable]; sBadges = [NSHashTable weakObjectsHashTable]; sFolders = [NSHashTable weakObjectsHashTable];
     Load();
-    sRGB = sSet.colour;
+    sRGB = sSet.style == RGChoiceClear ? DeepRGB(sSet.clear == 2 ? 0 : Deep()) : sSet.colour;
     dispatch_async(dispatch_get_main_queue(), ^{ Refresh(YES); });   // what "Auto" means can only be asked once UIKit runs
-    sLook = sSet.style == RGChoiceClear ? (sSet.clear == 1 ? RGIconClearDark : RGIconClear) : sSet.style == RGChoiceDark && !sSet.dark ? RGIconDark : sSet.style == RGChoiceTinted && sSet.tint < 2 ? (sSet.tint ? RGIconTintDark : RGIconTintLight) : RGIconPlain;
+    sLook = sSet.style == RGChoiceClear ? RGIconClear : sSet.style == RGChoiceDark && !sSet.dark ? RGIconDark : sSet.style == RGChoiceTinted && sSet.tint < 2 ? (sSet.tint ? RGIconTintDark : RGIconTintLight) : RGIconPlain;
     if (!Contents()) { sIcons = nil; sLook = RGIconPlain; return; }
     sHooks = [sHooks stringByAppendingString:@"contents "];
     if (Updates()) sHooks = [sHooks stringByAppendingString:@"update "];
@@ -771,7 +785,7 @@ NSString *RGIconsNote(void) {   // class names and numbers only
         window++; id c = v.layer.contents;
         [n addObject:[NSString stringWithFormat:@"%@ %@ %@", NSStringFromClass(v.class), !c ? @"nothing" : CFGetTypeID((__bridge CFTypeRef)c) != CGImageGetTypeID() ? NSStringFromClass([c class]) : objc_getAssociatedObject(c, &kOurs) ? @"styled" : @"own", NSStringFromCGSize(v.bounds.size)]];
     }
-    NSMutableString *s = [NSMutableString stringWithFormat:@"icons style %d look %d dark %d clear %d tint %d dim %d hooks %@ widgets %d made %d without plate %d cells %d icons %d folders %d drawn %d badges %d error %@", sSet.style, sLook, sSet.dark, sSet.clear, sSet.tint, sSet.dim, sHooks, sToned, sMade, sNoPlate, sCells, window, (int)sFolders.count, sFoldersDrawn, (int)sBadges.count, sFailed];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"icons style %d look %d dark %d clear %d %.2f tint %d dim %d hooks %@ widgets %d made %d without plate %d cells %d icons %d folders %d drawn %d badges %d error %@", sSet.style, sLook, sSet.dark, sSet.clear, sSet.deep, sSet.tint, sSet.dim, sHooks, sToned, sMade, sNoPlate, sCells, window, (int)sFolders.count, sFoldersDrawn, (int)sBadges.count, sFailed];
     for (NSString *k in n) [s appendFormat:@"\n   %d x %@", (int)[n countForObject:k], k];
     return s;
 }

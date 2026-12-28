@@ -1334,6 +1334,8 @@ void RGStartHomeGlass(void) {
     if (Owns(@"CCUIRoundButton", @"_updateForStateChange", 0)) %init(ConnectState);
 }
 
+void RGRecolourWidgets(void) { for (RGPane *p in sPanes.allObjects) if (p.part == RGPartPlate && p.window) TRY([p colour]); }   // while a finger is on the slider
+
 void RGRefreshHomeGlass(void) {
     for (RGPane *p in sPanes.allObjects) TRY({
         [p colour];
