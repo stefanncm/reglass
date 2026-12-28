@@ -198,9 +198,10 @@ int RGIconArt(unsigned char *px, int n, RGIconLook look, const float tint[3]) {
             }
         } else {
             if (ok) v *= .93f - .2f * fy; else { v = v * .8f + .1f; g = 1; }
-            if (look == RGIconClear) {   // the plate: what is behind it * .33 + 12
-                see = .67f * (1 - g) + g;
-                for (int k = 0; k < 3; k++) out[k] = (12 / 255.f * (1 - g) + v * g) / see;
+            if (look == RGIconClear || look == RGIconClearDark) {   // the plate: what is behind it * .33 + 12, in the dark one * .13 + 4.5
+                int deep = look == RGIconClearDark;
+                see = (deep ? .87f : .67f) * (1 - g) + g;
+                for (int k = 0; k < 3; k++) out[k] = ((deep ? 4.5f : 12) / 255.f * (1 - g) + v * g) / see;
             } else for (int k = 0; k < 3; k++) {
                 int light = look == RGIconTintLight;
                 float t = t3[k], q = light ? RGTintPlate(t3, k) : t * (.2f - .11f * fy), s = light ? (t * .47f + .53f) * 1.04f : t * 1.03f;
