@@ -797,6 +797,7 @@ static CGFloat HighOf(CALayer *l, CALayer *sheet) {
 
 // The clock that is to be seen and the height it should have now. NO: there is none.
 static CGFloat sPush;   // how far the notifications push the clock up
+static BOOL sHeld;      // iOS has taken the clock and the date away, and they are kept
 static BOOL Wanted(UIView **time, UIView **screen, double *want) {
     UIView *t = nil; for (UIView *k in sTimes.allObjects) if (k.window && Sheet(k)) t = k;
     UIView *d = t; while (d && ![NSStringFromClass(d.class) isEqualToString:@"CSProminentDisplayView"]) d = d.superview;
@@ -834,10 +835,15 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
         }
     }
     // iOS can put the clock back in its place while the list still slides down over it: then it's held above the list.
-    sPush = 0;
+    // And when older notifications are pulled up it moves the clock off the screen and fades it, whether there is room
+    // for it or not (0.2.94: 261 points up, with the list at 258). As on iOS 27 it stays until the list pushes it.
+    sPush = 0; sHeld = NO;
     if (g && !g.hidden && sBottom > 0 && top < 1e5) {
-        CGFloat one = (sBottom - sTop) / MAX(sNow, 1), least = HighOf(d.layer, sheet.layer) + sTop + one + sBelow + 10;
-        if (top < least) sPush = MAX(top - least, -(sTop + one + sBelow + 20));
+        CGFloat one = (sBottom - sTop) / MAX(sNow, 1), needs = sTop + one + sBelow + 10, at = HighOf(d.layer, sheet.layer);
+        if (at < -.5 && !Dim(d)) {
+            sHeld = YES;
+            sPush = MAX(MIN(top - needs, 0), -needs - 20) - at;
+        } else if (top < at + needs) sPush = MAX(top - at - needs, -needs - 10);
     }
     *time = t; *screen = d; *want = w;
     return YES;
@@ -851,6 +857,11 @@ static void Hold(UIView *time, UIView *screen) {
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     if (fabs(screen.layer.sublayerTransform.m42 - sPush) > .05) screen.layer.sublayerTransform = CATransform3DMakeTranslation(0, sPush, 0);
     UIView *part = time; while (part.superview && part.superview != screen) part = part.superview;
+    if (sHeld) {   // also the date and the widgets, which are iOS's own
+        NSMutableArray<UIView *> *all = [NSMutableArray arrayWithArray:time.superview.subviews ?: @[]];
+        for (UIView *v = time; v && v != screen; v = v.superview) [all addObject:v];
+        for (UIView *v in all) if (v.layer.opacity < 1 || [v.layer animationForKey:@"opacity"]) { [v.layer removeAnimationForKey:@"opacity"]; v.layer.opacity = 1; }
+    }
     float a = 1;
     for (CALayer *l in part == time ? @[ part.layer ] : @[ part.layer, time.layer ]) a *= (l.animationKeys.count ? l.presentationLayer ?: l : l).opacity;
     if (g && fabs(g.alpha - a) > .005) [UIView performWithoutAnimation:^{ g.alpha = a; }];
