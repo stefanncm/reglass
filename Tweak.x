@@ -734,60 +734,6 @@ static void LayoutPivot(UIView *b) {
 %end
 %end
 
-// ------------------------------------------------------- shrink on scrolling ---
-
-// Small while the page moves, up or down, and back by itself once it has come to rest. A finger that holds the page
-// still is still scrolling.
-static const CFTimeInterval kRest = .3;
-static __weak UIScrollView *sMoving; static __weak UITabBar *sSmall;
-static CFTimeInterval sMovedAt; static CGFloat sFrom, sWas;
-
-static UITabBarController *TabController(UIViewController *c) {
-    if ([c isKindOfClass:UITabBarController.class]) return (UITabBarController *)c;
-    for (UIViewController *k in c.childViewControllers) { UITabBarController *t = TabController(k); if (t) return t; }
-    return nil;
-}
-
-static void WaitForRest(void) {
-    static BOOL waiting;
-    if (waiting) return;
-    waiting = YES;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        waiting = NO;
-        UIScrollView *v = sMoving; UITabBar *b = sSmall;
-        if (!b) return;
-        if (v.window && (v.dragging || v.decelerating || CACurrentMediaTime() - sMovedAt < kRest)) { WaitForRest(); return; }
-        sSmall = nil; sMoving = nil;
-        TRY(SetMini(b, NO));
-    });
-}
-
-static void Scrolled(UIScrollView *v) {
-    if (!RG.shrink || !v.window || !(v.dragging || v.decelerating)) return;
-    CGFloat y = v.contentOffset.y, top = -v.adjustedContentInset.top, h = v.bounds.size.height;
-    CGFloat end = v.contentSize.height + v.adjustedContentInset.bottom - h;
-    if (h < 300 || end - top < 80) return;                     // small or sideways lists
-    CFTimeInterval now = CACurrentMediaTime();
-    if (v != sMoving && sMoving.window && now - sMovedAt < .1) return;   // one inside the other: the first counts
-    if (v != sMoving || (!sSmall && now - sMovedAt > kRest)) { sMoving = v; sFrom = sWas = y; sMovedAt = now; return; }   // a new scroll begins
-    if (y == sWas) return;
-    sWas = y; sMovedAt = now;
-    if (sSmall || y <= top + 4 || y > end - 4 || fabs(y - sFrom) < 24) return;   // pulling at the top or the end isn't scrolling
-    UIResponder *r = v;
-    while (r && ![r isKindOfClass:UITabBarController.class]) r = r.nextResponder;
-    UITabBarController *t = (UITabBarController *)r ?: TabController(v.window.rootViewController);
-    if (!t) return;
-    SetMini(t.tabBar, YES);
-    sSmall = t.tabBar;
-    WaitForRest();
-}
-
-%group Shrink
-%hook UIScrollView
-- (void)setContentOffset:(CGPoint)p { %orig; TRY(Scrolled(self)); }
-%end
-%end
-
 // -------------------------------------------------------------- bar buttons ---
 
 static const CGFloat kGlassButton = 40, kBarMargin = 16, kTextPad = 14, kIconPad = 11.5, kTogether = 54, kRowHeight = 50;   // iOS 27 has 44, 16, 13, 58, 56: a little smaller was wished for
@@ -1012,6 +958,17 @@ static BOOL Painted(UIView *v, int depth) {
     return NO;
 }
 
+// A small grey or white picture on nothing: a symbol an app drew itself, or a button that can't be used just now (the
+// first one in Filza). Not a photo and not a coloured mark.
+static CGRect ButtonGlyphs(UIView *v, BOOL *text);
+static BOOL PlainPicture(UIView *v) {
+    if (v.hidden || v.alpha < .01 || [v isKindOfClass:RGGlassView.class]) return YES;
+    if ([v isKindOfClass:UIVisualEffectView.class] || [v isKindOfClass:UITextField.class] || [v isKindOfClass:UISwitch.class] || [v isKindOfClass:UISegmentedControl.class]) return NO;
+    if ((v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor) > .04) || (v.layer.cornerRadius > 6 && v.clipsToBounds)) return NO;
+    for (UIView *k in v.subviews) if (!PlainPicture(k)) return NO;
+    return YES;
+}
+
 typedef struct { CGRect rect; BOOL ring; CGFloat clear; } RGPaint;
 
 // What a small painted button shows: where, in which colour, and whether it is a symbol in a circle.
@@ -1064,6 +1021,13 @@ static RGPaint LookAt(UIView *v, UIColor *__strong *keep) {
     }
     free(px);
     return out;
+}
+
+static BOOL GreyMark(UIView *v) {
+    CGSize z = v.bounds.size;
+    if (z.width > 64 || z.height > 64 || !PlainPicture(v)) return NO;
+    UIColor *keep = nil; CGRect q = LookAt(v, &keep).rect;
+    return CGRectIsNull(q) ? v.alpha < .6 : q.size.width < 34 && q.size.height < 34 && Grey(keep, v.traitCollection);   // too faint to be measured
 }
 
 // White or black instead of the app's colour, and without the circle: the glass is the circle now.
@@ -1168,6 +1132,41 @@ static CGFloat RowDrop(UIView *bar) {
 // Puts glass behind the bar buttons in `host` and moves them so the glass keeps iOS 27's margins.
 // Neighbouring buttons share one piece.
 // Returns NO if something in there couldn't get glass.
+// A row of symbols along the bottom shrinks to one round button with three dots, like the tab bar.
+static char kRowKey, kMiniKey, kGoneKey, kDotsKey;
+static BOOL Gone(UIView *v) { return objc_getAssociatedObject(v, &kGoneKey) != nil; }   // invisible because of us
+static void Away(UIView *v, BOOL away) {
+    NSNumber *was = objc_getAssociatedObject(v, &kGoneKey);
+    if (away) {
+        if (!was || v.alpha > .01) objc_setAssociatedObject(v, &kGoneKey, @(v.alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (v.alpha > 0) v.alpha = 0;
+    } else if (was) {
+        objc_setAssociatedObject(v, &kGoneKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (v.alpha < .01) v.alpha = was.doubleValue > .01 ? was.doubleValue : 1;
+    }
+}
+static void SetRow(UIView *bar, BOOL mini);
+static void Dots(UIView *host, UIView *bar, CGRect at, BOOL mini) {
+    UIControl *c = objc_getAssociatedObject(host, &kDotsKey);
+    if (!c && !mini) return;
+    if (!c) {
+        c = [UIControl new];
+        c.accessibilityLabel = @"Show toolbar";
+        UIImageView *i = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightMedium]]];
+        i.tintColor = UIColor.labelColor; i.contentMode = UIViewContentModeCenter; i.frame = CGRectMake(0, 0, at.size.width, at.size.height);
+        i.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [c addSubview:i];
+        __weak UIView *weakBar = bar;
+        [c addAction:[UIAction actionWithHandler:^(UIAction *a) { UIView *b = weakBar; if (b) SetRow(b, NO); }] forControlEvents:UIControlEventTouchUpInside];
+        objc_setAssociatedObject(host, &kDotsKey, c, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [UIView performWithoutAnimation:^{ c.alpha = 0; c.frame = at; }];
+    }
+    if (c.superview != host) [host addSubview:c];
+    if (mini) Place(c, at);
+    c.userInteractionEnabled = mini;
+    if (!Same(c.alpha * 100, mini ? 100 : 0)) c.alpha = mini ? 1 : 0;
+}
+
 static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BOOL on, CGFloat lift) {
     NSMutableArray<RGGlassView *> *pool = objc_getAssociatedObject(host, &kGlassKey);
     if (!on && !pool) return NO;
@@ -1177,17 +1176,19 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
         NSMutableArray<NSMutableArray *> *runs = [NSMutableArray new];
         NSMutableArray *run = nil;
         CGFloat last = 0;
-        BOOL lastText = NO;
+        BOOL lastText = NO, words = NO;
         UIView *firstShown = nil, *lastShown = nil;
         for (UIView *v in views) {
             BOOL button = IsClass(v, @"_UIButtonBarButton"), text = NO;
-            if (v.hidden || v.alpha < .01 || (button && v.bounds.size.width < 4)) continue;
+            if (v.hidden || (v.alpha < .01 && !Gone(v)) || (button && v.bounds.size.width < 4)) continue;
             // Buttons an app made itself count too, unless they have a look of their own.
-            if (!button && v.subviews.count) {
+            if (!button && Gone(v)) button = YES;
+            else if (!button && v.subviews.count) {
                 CGRect q = ButtonGlyphs(v, &text);
-                button = !CGRectIsNull(q) && q.size.width < bar.bounds.size.width * .6 && (!HasOwnLook(v) || TakePill(v));
+                button = !CGRectIsNull(q) && q.size.width < bar.bounds.size.width * .6 && (!HasOwnLook(v) || TakePill(v) || ([bar isKindOfClass:UIToolbar.class] && GreyMark(v)));
+                if (button && text) words = YES;
                 if (!button) all = NO;
-            } else if (button) Glyphs(v, v, &text);
+            } else if (button) { Glyphs(v, v, &text); if (text) words = YES; }
             CGFloat left = v.center.x - v.bounds.size.width / 2;
             if (button || v.subviews.count) { if (!firstShown) firstShown = v; lastShown = v; }
             if (!button) { if (v.subviews.count || v.bounds.size.width > 24) run = nil; else if (CGRectGetMaxX(v.frame) > last) last = MAX(last, MIN(CGRectGetMaxX(v.frame), last + 24)); continue; }   // a wide gap ends the group
@@ -1197,6 +1198,19 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             lastText = text;
             last = left + v.bounds.size.width;
         }
+        // Four or more symbols spread evenly over the whole bar (Filza) are one bar, not a circle each.
+        BOOL tool = [bar isKindOfClass:UIToolbar.class];
+        if (tool && all && !words && runs.count > 3 && runs.count < 8) {
+            NSMutableArray *one = [NSMutableArray new]; BOOL even = YES;
+            for (NSArray *g in runs) { if (g.count != 1) even = NO; [one addObjectsFromArray:g]; }
+            CGFloat a = ((UIView *)one.firstObject).center.x, b = ((UIView *)one.lastObject).center.x, step = (b - a) / (one.count - 1);
+            for (NSUInteger i = 1; even && i < one.count; i++) if (fabs(((UIView *)one[i]).center.x - ((UIView *)one[i - 1]).center.x - step) > step * .3) even = NO;
+            if (even && b - a > bar.bounds.size.width * .5) runs = [NSMutableArray arrayWithObject:one];
+        }
+        BOOL alone = tool && runs.count == 1 && runs[0].count > 3 && !words;
+        objc_setAssociatedObject(bar, &kRowKey, alone ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!alone) objc_setAssociatedObject(bar, &kMiniKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        BOOL mini = alone && objc_getAssociatedObject(bar, &kMiniKey) != nil;
         CGFloat barWidth = bar.bounds.size.width, h = [bar isKindOfClass:UIToolbar.class] ? kGlassButton : MIN(kGlassButton, MAX(32, MIN(bar.bounds.size.height, host.bounds.size.height > 20 ? host.bounds.size.height : kGlassButton)));
         BOOL title = [bar isKindOfClass:UINavigationBar.class], leading = [host convertPoint:CGPointMake(CGRectGetMidX(host.bounds), 0) toView:bar].x < barWidth / 2;
         CGFloat edge = NAN;   // where the previous piece ended, coming from the side of the bar
@@ -1256,6 +1270,18 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             if (fabs(dx) > (isnan(edge) || !title ? 40 : 80)) { all = NO; continue; }   // mid-transition
             if (title) edge = leading ? CGRectGetMaxX(inBar) + dx : CGRectGetMinX(inBar) + dx;
             else edge = CGRectGetMaxX(inBar) + dx;
+            if (tool) {
+                CGFloat x = [bar convertPoint:CGPointMake(kMiniMargin + kMiniSize / 2, 0) toView:host].x;
+                if (mini) {
+                    r = CGRectMake(x - kMiniSize / 2, CGRectGetMidY(r) - kMiniSize / 2, kMiniSize, kMiniSize); dx = 0;   // where the small tab bar stands
+                    for (NSUInteger i = 0; i < count; i++) {
+                        UIView *v = group[i]; BOOL t = NO; CGRect q = ButtonGlyphs(v, &t);
+                        closer[i] = x - (v.center.x - v.bounds.size.width / 2 + (CGRectIsNull(q) ? v.bounds.size.width / 2 : CGRectGetMidX(q)));
+                    }
+                }
+                for (UIView *v in group) Away(v, mini);
+                Dots(host, bar, CGRectOffset(r, dx, drop - lift), mini);
+            }
             for (NSUInteger i = 0; i < count; i++) {
                 UIView *v = group[i]; BOOL t = NO;
                 CGRect q = ButtonGlyphs(v, &t);
@@ -1272,7 +1298,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             if (fresh) [UIView performWithoutAnimation:^{ g.frame = to; [g layoutIfNeeded]; }]; else Place(g, to);
             used++;
         }
-    } else for (UIView *v in views) Move(v, 0, 0);
+    } else { for (UIView *v in views) { Away(v, NO); Move(v, 0, 0); } Dots(host, bar, CGRectZero, NO); }
     for (NSUInteger i = used; i < pool.count; i++) Hide(pool[i], YES);
     return on && all && used;
 }
@@ -2092,6 +2118,88 @@ static void ButtonWasBuilt(UIView *v) {
 %end
 %end
 
+// ------------------------------------------------------- shrink on scrolling ---
+
+// Small while the page moves, up or down, and back by itself once it has come to rest. A finger that holds the page
+// still is still scrolling.
+static const CFTimeInterval kRest = .3;
+static __weak UIScrollView *sMoving; static __weak UIView *sSmall;   // a tab bar or a toolbar
+static CFTimeInterval sMovedAt; static CGFloat sFrom, sWas;
+
+static UITabBarController *TabController(UIViewController *c) {
+    if ([c isKindOfClass:UITabBarController.class]) return (UITabBarController *)c;
+    for (UIViewController *k in c.childViewControllers) { UITabBarController *t = TabController(k); if (t) return t; }
+    return nil;
+}
+
+static UIView *RowIn(UIView *v, int depth) {   // a toolbar whose symbols stand in one row
+    if (v.hidden || v.alpha < .01) return nil;
+    if ([v isKindOfClass:UIToolbar.class]) return objc_getAssociatedObject(v, &kRowKey) && ToolbarOn((UIToolbar *)v) && AtBottom(v) ? v : nil;
+    if ([v isKindOfClass:UIScrollView.class]) return nil;
+    if (depth > 0) for (UIView *k in v.subviews.reverseObjectEnumerator) { UIView *t = RowIn(k, depth - 1); if (t) return t; }
+    return nil;
+}
+static UIView *StackIn(UIView *v, int depth) {
+    if (IsClass(v, @"_UIButtonBarStackView")) return v;
+    if (depth > 0) for (UIView *k in v.subviews) { UIView *t = StackIn(k, depth - 1); if (t) return t; }
+    return nil;
+}
+static void SetRow(UIView *bar, BOOL mini) {
+    if ((objc_getAssociatedObject(bar, &kMiniKey) != nil) == mini) return;
+    objc_setAssociatedObject(bar, &kMiniKey, mini ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIView *stack = StackIn(bar, 5);
+    if (!stack) return;
+    [stack setNeedsLayout];
+    [UIView animateWithDuration:.45 delay:0 usingSpringWithDamping:.82 initialSpringVelocity:0
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{ [stack layoutIfNeeded]; } completion:nil];
+}
+static void SetSmall(UIView *bar, BOOL small) {
+    if ([bar isKindOfClass:UITabBar.class]) SetMini((UITabBar *)bar, small); else SetRow(bar, small);
+}
+
+static void WaitForRest(void) {
+    static BOOL waiting;
+    if (waiting) return;
+    waiting = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        waiting = NO;
+        UIScrollView *v = sMoving; UIView *b = sSmall;
+        if (!b) return;
+        if (v.window && (v.dragging || v.decelerating || CACurrentMediaTime() - sMovedAt < kRest)) { WaitForRest(); return; }
+        sSmall = nil; sMoving = nil;
+        TRY(SetSmall(b, NO));
+    });
+}
+
+static void Scrolled(UIScrollView *v) {
+    if (!RG.shrink || !v.window || !(v.dragging || v.decelerating)) return;
+    CGFloat y = v.contentOffset.y, top = -v.adjustedContentInset.top, h = v.bounds.size.height;
+    CGFloat end = v.contentSize.height + v.adjustedContentInset.bottom - h;
+    if (h < 300 || end - top < 80) return;                     // small or sideways lists
+    CFTimeInterval now = CACurrentMediaTime();
+    if (v != sMoving && sMoving.window && now - sMovedAt < .1) return;   // one inside the other: the first counts
+    if (v != sMoving || (!sSmall && now - sMovedAt > kRest)) { sMoving = v; sFrom = sWas = y; sMovedAt = now; return; }   // a new scroll begins
+    if (y == sWas) return;
+    sWas = y; sMovedAt = now;
+    if (sSmall || y <= top + 4 || y > end - 4 || fabs(y - sFrom) < 24) return;   // pulling at the top or the end isn't scrolling
+    UIResponder *r = v;
+    while (r && ![r isKindOfClass:UITabBarController.class]) r = r.nextResponder;
+    UITabBarController *t = (UITabBarController *)r ?: TabController(v.window.rootViewController);
+    UIView *bar = t.tabBar.window && !t.tabBar.hidden && AtBottom(t.tabBar) ? t.tabBar : nil;
+    if (!bar) bar = RowIn(v.window, 14);
+    if (!bar) return;
+    SetSmall(bar, YES);
+    sSmall = bar;
+    WaitForRest();
+}
+
+%group Shrink
+%hook UIScrollView
+- (void)setContentOffset:(CGPoint)p { %orig; TRY(Scrolled(self)); }
+%end
+%end
+
 %group BarButtons
 %hook UIBarButtonItem
 - (UIImage *)image { UIImage *i = %orig; return i ? PlainSymbol(i) : i; }
@@ -2766,7 +2874,7 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         StartTurnCounter();
 
         if (RG.tabBars) %init(TabBars);
-        if (RG.tabBars && RG.shrink) %init(Shrink);
+        if ((RG.tabBars || RG.toolbars) && RG.shrink) %init(Shrink);
         if (RG.tabBars && NSClassFromString(@"YTPivotBarView")) { %init(Pivot); WatchPivot(); }
         if ((RG.navBars || RG.toolbars) && NSClassFromString(@"_UIButtonBarStackView")) %init(BarButtons);
         if ((RG.navBars || RG.toolbars) && NSClassFromString(@"_UIButtonBarButton")) %init(Touches);

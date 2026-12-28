@@ -140,6 +140,26 @@ static NSString *Wrong(UIView *v) {
     if (fabs(l.size.width - now.size.width) > 1 || hypot(CGRectGetMidX(l) - CGRectGetMidX(now), CGRectGetMidY(l) - CGRectGetMidY(now)) > 1) return @"changed";
     return nil;
 }
+// How far from its place iOS takes the picture to be. The views themselves can be right and only what iOS tells the
+// animations wrong (0.2.84: folders ended 6 points too low); then it is what iOS says, or what growing round the
+// middle of the whole icon with its name would give.
+static CGPoint sSays; static int sFrom;
+static CGPoint Offset(UIView *v) {
+    CGPoint off = [objc_getAssociatedObject(v, &kOff) CGPointValue], home = [objc_getAssociatedObject(v, &kHome) CGPointValue];
+    sFrom = 1;
+    if (hypot(off.x, off.y) > .3) return off;
+    SEL s = NSSelectorFromString(@"iconImageCenter"); Method m = class_getInstanceMethod(v.class, s);
+    char *t = m ? method_copyReturnType(m) : NULL; BOOL point = t && !strncmp(t, "{CGPoint=", 9); free(t);
+    if (point) {
+        CGPoint c = ((CGPoint (*)(id, SEL))objc_msgSend)(v, s); sSays = c;
+        CGPoint d = CGPointMake(c.x - home.x, c.y - home.y);
+        sFrom = 2;
+        if (hypot(d.x, d.y) > .3 && hypot(d.x, d.y) < 4) return d;
+    }
+    CGFloat y = (Growth(v) - 1) * (home.y - CGRectGetMidY(v.bounds));
+    sFrom = 3;
+    return fabs(y) > .3 && fabs(y) < 4 ? CGPointMake(0, y) : off;
+}
 static NSString *Place(UIView *v) { return [NSString stringWithFormat:@"%@ %.0f", Ask(v, @"location"), Inner(v).bounds.size.width]; }
 static void LookNow(void) {
     if (!sLarge || sFading) return;
@@ -257,7 +277,7 @@ static void HookZoom(void) {
             UIView *v = sLarge ? Zoomed(me) : nil; CGFloat plain = [objc_getAssociatedObject(v, &kPlain) doubleValue];
             if (!v || plain < 20 || r.size.width < 100 || r.size.height < 100) return r;
             CGFloat g = Growth(v), w = r.size.width / g, h = r.size.height / g, s = w / plain;
-            CGPoint off = [objc_getAssociatedObject(v, &kOff) CGPointValue], mid = Middle(r);
+            CGPoint off = Offset(v), mid = Middle(r);
             sZoomFull = r; sZoomOff = off;
             return sZoomTold = CGRectMake(mid.x + off.x * s - w / 2, mid.y + off.y * s - h / 2, w, h);
         } @catch (NSException *x) { return r; }
@@ -302,9 +322,9 @@ static void HookZoom(void) {
 static int sLands; static CGRect sLand;
 static CGRect Landing(CGRect r, UIViewController *me, UIView *v) {
     if (!sLarge || !Grown(v) || !v.window || r.size.width < 20 || ![me isKindOfClass:UIViewController.class] || !me.viewIfLoaded.window) return r;
-    NSValue *h = objc_getAssociatedObject(v, &kHome), *o = objc_getAssociatedObject(v, &kOff);
-    if (!h || !o) return r;
-    CGPoint home = h.CGPointValue, off = o.CGPointValue;   // in the window's points: the two live in different windows
+    NSValue *h = objc_getAssociatedObject(v, &kHome);
+    if (!h) return r;
+    CGPoint home = h.CGPointValue, off = Offset(v);   // in the window's points: the two live in different windows
     CGPoint is = [v convertPoint:home toView:nil], took = [v convertPoint:CGPointMake(home.x + off.x, home.y + off.y) toView:nil], at = Middle([me.view convertRect:r toView:nil]);
     CGPoint by = CGPointMake(is.x - took.x, is.y - took.y);
     if (hypot(by.x, by.y) > 6 || hypot(at.x - took.x, at.y - took.y) >= hypot(at.x - is.x, at.y - is.y)) return r;   // right already
@@ -357,7 +377,7 @@ NSString *RGIconSizeNote(void) {
         if ([objc_getAssociatedObject(v, &kState) boolValue]) large++;
         UIView *l = Ask(v, @"labelView"); if (l && !l.hidden && Here(v)) names++;
     }
-    NSMutableString *s = [NSMutableString stringWithFormat:@"icon size large %d hooks %@ enlarged %d names left %d corrected %d last %@ folder zooms %d (late %d) %@ from %@ told %@ off %@ landings %d %@ again %d %@ error %@", sLarge, sHooks, large, names, sFixed, NSStringFromCGRect(sGot), sZooms, sLate, NSStringFromCGPoint(sZoom), NSStringFromCGRect(sZoomFull), NSStringFromCGRect(sZoomTold), NSStringFromCGPoint(sZoomOff), sLands, NSStringFromCGRect(sLand), sAgain, sWhy, sFailed];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"icon size large %d hooks %@ enlarged %d names left %d corrected %d last %@ folder zooms %d (late %d) %@ from %@ told %@ off %@ (%d, says %@) landings %d %@ again %d %@ error %@", sLarge, sHooks, large, names, sFixed, NSStringFromCGRect(sGot), sZooms, sLate, NSStringFromCGPoint(sZoom), NSStringFromCGRect(sZoomFull), NSStringFromCGRect(sZoomTold), NSStringFromCGPoint(sZoomOff), sFrom, NSStringFromCGPoint(sSays), sLands, NSStringFromCGRect(sLand), sAgain, sWhy, sFailed];
     for (NSString *k in sPlaces) [s appendFormat:@"\n   %d in %@", (int)[sPlaces countForObject:k], k];
     return s;
 }
