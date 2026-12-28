@@ -50,6 +50,7 @@ void RGStartPosterClock(void);
 void RGShowPosterClock(void);
 BOOL RGPosterClockBox(UIView *v, CGRect *box, CGFloat *one);
 BOOL RGOwnDigits(void);
+BOOL RGClockResizes(void);                      // the first font only
 BOOL RGAfter(NSString *c, NSString *m, void (^after)(id));
 #define kRGClock  "com.stefanncm.reglass.clock"        // Customise page -> SpringBoard and PosterBoard: the clock as it is being changed
 #define kRGSeen   "com.stefanncm.reglass.poster.seen"  // what of Reglass was reached there

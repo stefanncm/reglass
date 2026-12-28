@@ -43,7 +43,41 @@ static BOOL Dim(UIView *v) {
 }
 
 // As on iOS 27, measured there: up to 3.93 times the height.
-static double Taller(void) { return 1 + 2.93 * RG.clockTall; }
+static BOOL sFirst = YES;   // the clock shows the first font of iOS's list
+static double Taller(void) { return sFirst ? 1 + 2.93 * RG.clockTall : 1; }
+
+// Only the first font can be made taller and wider, as on iOS 27. The others keep iOS's own digits and size. Which one
+// is the first iOS says itself; if this version doesn't, the names of the others tell.
+static NSString *sFirstName = @"?";
+static BOOL First(UIFont *f) {
+    static NSMutableDictionary<NSString *, NSNumber *> *known; static NSMutableArray<NSString *> *families;   // of iOS's list, in its order
+    if (!known) {
+        known = [NSMutableDictionary new]; families = [NSMutableArray new];
+        @try {
+            Class list = NSClassFromString(@"PREditingFontPickerComponentViewController"), make = nil;
+            SEL ask = NSSelectorFromString(@"defaultFontIdentifiersForRole:titleString:"), with = NSSelectorFromString(@"initWithTimeFontIdentifier:");
+            NSString *__unsafe_unretained *role = (NSString *__unsafe_unretained *)dlsym(RTLD_DEFAULT, "PRPosterRoleLockScreen");
+            NSArray *all = role && [list respondsToSelector:ask] ? ((id (*)(id, SEL, id, id))objc_msgSend)(list, ask, *role, @"12") : nil;
+            for (NSString *k in @[ @"PRTimeFontConfiguration", @"PRPosterSystemTimeFontConfiguration" ]) if ([NSClassFromString(k) instancesRespondToSelector:with]) make = NSClassFromString(k);
+            if (make && [all isKindOfClass:NSArray.class]) for (id name in all) {
+                UIFont *one = Of(((id (*)(id, SEL, id))objc_msgSend)([make alloc], with, name), @"effectiveFont");
+                [families addObject:[one isKindOfClass:UIFont.class] ? one.familyName ?: @"-" : @"-"];
+            }
+        } @catch (NSException *e) {}
+        sFirstName = [families componentsJoinedByString:@", "];
+    }
+    NSString *n = [NSString stringWithFormat:@"%@ %@", f.familyName, f.fontName];
+    NSNumber *is = known[n];
+    if (!is) {
+        BOOL yes = YES;   // when in doubt it is
+        if (![f.familyName isEqualToString:families.firstObject ?: @""]) {
+            if ([families containsObject:f.familyName ?: @""]) yes = NO;
+            for (NSString *k in @[ @"Rounded", @"Stencil", @"NewYork", @"New York", @"Slab", @"Serif", @"Rail", @"Outline", @"ADT" ]) if ([n rangeOfString:k options:NSCaseInsensitiveSearch].length) yes = NO;
+        }
+        known[n] = is = @(yes);
+    }
+    return is.boolValue;
+}
 
 // MARK: the outline of the tall digits
 
@@ -99,7 +133,7 @@ static double WidthOf(NSAttributedString *t) {
     return w;
 }
 
-static BOOL Own(void) { return RG.clockTall > .02 || RG.clockWide > .02 || fabs(RG.clockBold - .5) > .02; }   // digits of our own shape
+static BOOL Own(void) { return sFirst && (RG.clockTall > .02 || RG.clockWide > .02 || fabs(RG.clockBold - .5) > .02); }   // digits of our own shape
 
 // The digits of the label, s times as tall and at most `most` wide. `size` gets their size; the path starts at its top left, y down.
 static CGPathRef TallPath(UILabel *l, double s, CGFloat most, CGSize *size) CF_RETURNS_RETAINED {
@@ -517,6 +551,8 @@ static void Clock(UIView *time) {
             if (g) g.hidden = YES;
             return;
         }
+        BOOL first = First(l.font);
+        if (first != sFirst) { sFirst = first; sNow = Taller(); Follow(); }
         BOOL dim = Dim(screen);
         if (!g) {
             if (RGInHome) RGGuardHomePart();
@@ -876,7 +912,7 @@ static void EndEdit(void) {
 @implementation RGClockHold
 // Only on the digits, and only where no notification lies over them.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {
-    if (sEditing || !RG.enabled || !RG.lockClock) return NO;
+    if (sEditing || !sFirst || !RG.enabled || !RG.lockClock) return NO;
     BOOL yes = NO;
     @try {
         UIView *time = nil, *screen = nil, *sheet = g.view; double want = 1;
@@ -1004,6 +1040,7 @@ BOOL RGPosterClockBox(UIView *v, CGRect *box, CGFloat *one) {
     return found;
 }
 BOOL RGOwnDigits(void) { return Own(); }
+BOOL RGClockResizes(void) { return sFirst; }
 BOOL RGAfter(NSString *c, NSString *m, void (^after)(id)) { return After(c, m, after); }
 
 void RGStartLockClock(void) {
@@ -1031,4 +1068,4 @@ static NSString *RGClockText(void) {   // its characters by number: digits only 
     return s;
 }
 
-NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d edit %@ hooks %@ times %d %@ error %@", RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sEditNote, sHooks, (int)sTimes.count, sLast, sFailed]; }
+NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"first font %@ %d clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d edit %@ hooks %@ times %d %@ error %@", sFirstName, sFirst, RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sEditNote, sHooks, (int)sTimes.count, sLast, sFailed]; }
