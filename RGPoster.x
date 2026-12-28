@@ -389,7 +389,7 @@ static CGFloat RowsHeight(void) { return RG.clockSolid ? 62 : 110; }
 @end
 
 static const CGFloat kDown = 10, kIn = 9;   // iOS 27 leaves more room around the title and its two buttons
-static const CGFloat kLess = 32;            // iOS leaves this much under its colours, where our rows follow
+static const CGFloat kLess = 32;            // iOS leaves so much more under its colours than iOS 27
 static char kRows, kGlass, kNoted, kWedge, kColours;
 
 @interface RGWeight : NSObject
@@ -426,7 +426,8 @@ static void AddRows(UIViewController *c) {
     RGGlassRows *r = [[RGGlassRows alloc] initWithFrame:CGRectMake(0, 0, 390, RowsHeight())];
     objc_setAssociatedObject(c, &kRows, r, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     r.high = [r.heightAnchor constraintEqualToConstant:RowsHeight()]; r.high.active = YES;
-    [stack setCustomSpacing:-kLess afterView:stack.arrangedSubviews.lastObject];
+    // The gap that was there before, only smaller: 0.2.72 took it away altogether, and our rows lay over iOS's slider.
+    [stack setCustomSpacing:stack.spacing > kLess + 4 ? stack.spacing - kLess : 17 afterView:stack.arrangedSubviews.lastObject];
     [stack addArrangedSubview:r];
     NSLayoutConstraint *w = [r.widthAnchor constraintEqualToAnchor:stack.widthAnchor]; w.priority = 900; w.active = YES;
     __weak UIViewController *me = c;
@@ -654,6 +655,13 @@ static void HostPlaces(void) {
 
 void RGStartPosterHost(void) {
     Seen(1);
+    RGLoadSettings();
+    if (RG.enabled && RG.appOn && RG.lockClock) {
+        if (RGGuardAllows()) RGStartHostClock(); else Seen(7);
+        static int fresh;
+        notify_register_dispatch(kRGUpdated, &fresh, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); TRY(RGShowPosterClock()); });
+        for (NSString *k in @[ UISceneWillDeactivateNotification, UISceneDidEnterBackgroundNotification ]) [NSNotificationCenter.defaultCenter addObserverForName:k object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { RGPosterGuard(NO); }];
+    }
     NSString *scene = @"PREditingSceneViewController";
     if (!NSClassFromString(scene)) return;
     sHosts = [NSHashTable weakObjectsHashTable];

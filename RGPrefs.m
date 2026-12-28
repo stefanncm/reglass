@@ -156,7 +156,7 @@ static uint64_t GetState(NSString *name) {
 BOOL RGIsFilePicker(void) { return [NSBundle.mainBundle.bundlePath containsString:@"/DocumentManagerUICore.framework/PlugIns/com.apple.DocumentManager"]; }
 
 void RGLoadSettings(void) {
-    NSString *app = RGIsFilePicker() ? @"com.apple.DocumentsApp" : RGIsPhotoPicker() ? @"com.apple.mobileslideshow" : RGIsPoster() ? @"com.apple.springboard" : NSBundle.mainBundle.bundleIdentifier ?: @"";   // follow the switches of Files and Photos
+    NSString *app = RGIsFilePicker() ? @"com.apple.DocumentsApp" : RGIsPhotoPicker() ? @"com.apple.mobileslideshow" : RGIsPoster() || [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.PosterBoard"] ? @"com.apple.springboard" : NSBundle.mainBundle.bundleIdentifier ?: @"";   // follow the switches of Files and Photos
     uint64_t g = GetState(@kRGState), a = GetState(AppStateName(app));
     if (!(g & VALID)) g = PackGlobal(@{});
     if (!(a & VALID)) a = PackApp(@{}, app);

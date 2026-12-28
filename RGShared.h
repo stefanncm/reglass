@@ -48,6 +48,7 @@ BOOL RGIsPoster(void);
 void RGStartPoster(void);
 void RGStartPosterHost(void);                   // in PosterBoard, which shows that page
 void RGStartPosterClock(void);
+void RGStartHostClock(void);                    // in PosterBoard: the small pictures of the wallpapers
 void RGShowPosterClock(void);
 BOOL RGPosterClockBox(UIView *v, CGRect *box, CGFloat *one);
 BOOL RGOwnDigits(void);

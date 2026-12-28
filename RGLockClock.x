@@ -24,6 +24,7 @@ static __weak UIViewController *sList;  // CSCombinedListViewController
 static void Follow(void);
 static void Beat(void);
 static BOOL sPoster;                    // this is the Customise page (RGPoster.x), not the Lock Screen
+static BOOL sHost;                      // these are the small pictures of the wallpapers, in PosterBoard
 static int sBeats;                      // changes that only the slow look has seen
 
 static id Of(id o, NSString *key) { @try { return [o valueForKey:key]; } @catch (NSException *e) { return nil; } }
@@ -562,6 +563,12 @@ static UIColor *Shade(UIColor *plain, CGFloat alpha) {
     return [UIColor colorWithRed:c[0] green:c[1] blue:c[2] alpha:1];
 }
 
+// Only the wallpapers one has, not the ones to add: iOS keeps pictures of those.
+static BOOL Pictured(UIView *v) {
+    for (int i = 0; v && i < 40; i++, v = v.superview) if ([NSStringFromClass(v.class) containsString:@"LockScreenPosterCollectionViewCell"]) return YES;
+    return NO;
+}
+
 static void Clock(UIView *time) {
     TRY({
         UILabel *l = Of(time, @"textLabel");
@@ -569,7 +576,7 @@ static void Clock(UIView *time) {
         RGClock *g = objc_getAssociatedObject(time, &kClock);
         UIView *screen = time.superview, *part = time;   // part: what of the display view the time is in
         while (screen && ![NSStringFromClass(screen.class) isEqualToString:@"CSProminentDisplayView"]) { part = screen; screen = screen.superview; }
-        BOOL on = RG.enabled && RG.lockClock && l && screen && time.window && l.text.length && l.bounds.size.width > 40 && l.bounds.size.height > 30 && l.bounds.size.height < 600;
+        BOOL on = RG.enabled && RG.lockClock && (!sHost || Pictured(time)) && l && screen && time.window && l.text.length && l.bounds.size.width > 40 && l.bounds.size.height > 30 && l.bounds.size.height < 600;
         if (!on) {
             if (l) Off(l, NO);
             if (screen) { sBottom = 0; screen.layer.sublayerTransform = CATransform3DIdentity; }
@@ -580,7 +587,7 @@ static void Clock(UIView *time) {
         if (first != sFirst) { sFirst = first; sNow = Taller(); Follow(); }
         BOOL dim = Dim(screen);
         if (!g) {
-            if (RGInHome) RGGuardHomePart();
+            if (RGInHome) RGGuardHomePart(); else if (sHost) { static BOOL once; if (!once) { once = YES; RGPosterGuard(YES); } }
             g = [[RGClock alloc] initWithFrame:CGRectZero];
             g.time = time;
             objc_setAssociatedObject(time, &kClock, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -626,7 +633,7 @@ static void Widgets(UIView *screen) {
         UIView *row = Row(screen), *around = Around(row);
         if (!row) return;
         CGFloat one = (sBottom - sTop) / MAX(sNow, 1), more = 0;
-        BOOL low = RG.enabled && RG.lockClock && sBottom > 0 && !row.hidden && around && row.superview && screen.bounds.size.height > screen.bounds.size.width;
+        BOOL low = RG.enabled && RG.lockClock && sBottom > 0 && !row.hidden && (around || sHost) && row.superview && screen.bounds.size.height > screen.bounds.size.width;
         BOOL any = NO;   // the row is there without widgets too
         if (low) for (UIView *a in row.subviews) if (a.subviews.count) any = YES;
         sLow = low && any;
@@ -852,9 +859,36 @@ void RGStartPosterClock(void) {
     if (After(@"CSProminentDisplayView", @"layoutSubviews", ^(UIView *d) { for (UIView *t in sTimes.allObjects) if ([t isDescendantOfView:d]) Clock(t); })) sHooks = [sHooks stringByAppendingString:@"display"];
     Changes();
 }
+// The clock belonging to a view: iOS can have the widgets in a view of their own beside it.
+static UIView *TimeFor(UIView *d) {
+    for (UIView *v = d; v; v = v.superview) {
+        for (UIView *t in sTimes.allObjects) if ([t isDescendantOfView:v]) return t;
+        if ([NSStringFromClass(v.class) containsString:@"LockScreenPosterCollectionViewCell"]) break;
+    }
+    return nil;
+}
+static NSHashTable<UIView *> *sDisplays;
+static void Picture(UIView *d) {
+    UIView *t = Pictured(d) ? TimeFor(d) : nil;
+    if (!t) return;
+    Clock(t);
+    Widgets(d);
+    UIView *row = Row(d);   // for "Copy details"
+    if (row) RGSetState([NSString stringWithFormat:@"%s.3", kRGSeen].UTF8String, (uint64_t)(sTimes.count & 0xFFFF) | (uint64_t)(Around(row) ? 1 : 0) << 16 | (uint64_t)sLow << 32 | (uint64_t)(uint16_t)row.layer.sublayerTransform.m42 << 48);
+}
+// The same clock on the small pictures of the wallpapers.
+void RGStartHostClock(void) {
+    if (!NSClassFromString(@"CSProminentTimeView")) dlopen("/System/Library/PrivateFrameworks/CoverSheetKit.framework/CoverSheetKit", RTLD_LAZY);
+    if (!NSClassFromString(@"CSProminentTimeView")) return;
+    sHost = YES;
+    sDisplays = [NSHashTable weakObjectsHashTable];
+    RGStartPosterClock();
+    if (After(@"CSProminentDisplayView", @"layoutSubviews", ^(UIView *d) { [sDisplays addObject:d]; Picture(d); })) sHooks = [sHooks stringByAppendingString:@" pictures"];
+}
 void RGShowPosterClock(void) {
     sNow = Taller();
     for (UIView *t in sTimes.allObjects) if (t.window) Clock(t);
+    if (sHost) for (UIView *d in sDisplays.allObjects) if (d.window) Picture(d);
 }
 // Where the digits are in `v`, and how tall they would be at iOS's own height. There is one clock for each page of filters: the one in the middle.
 BOOL RGPosterClockBox(UIView *v, CGRect *box, CGFloat *one) {
