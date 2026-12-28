@@ -96,6 +96,7 @@ static CGPoint Told(UIView *v) {   // iOS's own answer, {0, 0}: none
     char *t = m ? method_copyReturnType(m) : NULL; BOOL point = t && !strncmp(t, "{CGPoint=", 9); free(t);
     return point ? ((CGPoint (*)(id, SEL))objc_msgSend)(v, s) : CGPointZero;
 }
+static BOOL Grown(id v) { return [v isKindOfClass:UIView.class] && [objc_getAssociatedObject(v, &kState) boolValue]; }
 static BOOL sFitting;
 static void Look(void);
 static CGPoint Offset(UIView *v);
@@ -213,6 +214,29 @@ static void Look(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ waiting = NO; TRY(LookNow()); });
 }
 
+// iOS uses the views of icons again for another page and puts them back to small, while they counted as large here: they
+// came in small and grew a third of a second later (0.2.98). So this is seen before they are drawn.
+static int sQuick;
+static void Shrunk(UIView *v) {
+    if (!sLarge || sFitting || !Grown(v) || !Here(v) || v == sZoomed || CACurrentMediaTime() - sZoomAt < 3) return;
+    CGRect now = Picture(v); CGFloat plain = [objc_getAssociatedObject(v, &kPlain) doubleValue];
+    if (CGRectIsNull(now) || plain < 20 || now.size.width > plain * Growth(v) - 2) return;
+    static char kQuick; NSArray *q = objc_getAssociatedObject(v, &kQuick);   // when, how often
+    CFTimeInterval t = CACurrentMediaTime(); BOOL same = q && t - [q[0] doubleValue] < 1; int n = same ? [q[1] intValue] : 0;
+    if (n >= 4) return;   // iOS insists: the look a moment later has to do
+    objc_setAssociatedObject(v, &kQuick, @[ same ? q[0] : @(t), @(n + 1) ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(v, &kState, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); sQuick++;
+    Fit(v, NO);
+}
+static int sReused;
+static void Forget(UIView *v) {   // about to be another icon
+    if (!objc_getAssociatedObject(v, &kState)) return;
+    sReused++;
+    for (int i = 0; i < 6; i++) objc_setAssociatedObject(v, (char *[]){ &kState, &kNow, &kShift, &kOff, &kHome, &kTries }[i], nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [v.layer removeAnimationForKey:@"reglass.size"];
+    [CATransaction begin]; [CATransaction setDisableActions:YES]; v.layer.sublayerTransform = CATransform3DIdentity; [CATransaction commit];
+}
+
 static void Seen(UIView *v) {
     if (!v.window) return;
     [sViews addObject:v];
@@ -220,7 +244,7 @@ static void Seen(UIView *v) {
     static char inside;   // rescaling lays the view out again
     if (objc_getAssociatedObject(v, &inside)) return;
     objc_setAssociatedObject(v, &inside, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    TRY([UIView performWithoutAnimation:^{ Fit(v, NO); }]);
+    TRY([UIView performWithoutAnimation:^{ Fit(v, NO); Shrunk(v); }]);
     if (!sFading) TRY(Name(v, sLarge && Here(v)));
     if (sLarge && !sFitting && Here(v) && Wrong(v)) Look();
     objc_setAssociatedObject(v, &inside, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -269,7 +293,6 @@ static IMP Swap(Class c, SEL s, char back, id block, void **before) {   // only 
 // of an open folder that much smaller, round the same middle, before it works out either.
 static int sZooms, sLate; static CGPoint sZoom, sZoomOff; static CGRect sZoomFull, sZoomTold;
 static char kWay;
-static BOOL Grown(id v) { return [v isKindOfClass:UIView.class] && [objc_getAssociatedObject(v, &kState) boolValue]; }
 static UIView *Zoomed(id animator) {   // the large icon it opens from
     UIView *v = Ask(animator, @"targetIconView");
     if (Grown(v)) return v;
@@ -429,7 +452,16 @@ BOOL RGStartIconSize(void) {
     HookZoom();
     HookInner();
     HookLanding();
-    if (RGAfter(@"SBIconView", @"_updateIconContentScale", ^(UIView *v) { if (sLarge && !sFitting && v.window) Look(); })) sHooks = [sHooks stringByAppendingString:@"rescale "];
+    if (RGAfter(@"SBIconView", @"_updateIconContentScale", ^(UIView *v) { if (sLarge && !sFitting && v.window) { TRY(Seen(v)); Look(); } })) sHooks = [sHooks stringByAppendingString:@"rescale "];
+    if (RGAfter(@"SBIconView", @"prepareForReuse", ^(UIView *v) { TRY(Forget(v)); })) sHooks = [sHooks stringByAppendingString:@"reuse "];
+    for (NSString *n in @[ @"setLocation:", @"_insertIconImageView:" ]) {   // the place is what decides, and without a picture there is nothing to enlarge
+        SEL s = NSSelectorFromString(n); Method m = class_getInstanceMethod(c, s);
+        if (!Gives(m, "v") || method_getNumberOfArguments(m) != 3 || !Takes(m, 2, "@")) continue;
+        void (*was)(id, SEL, id) = (void *)method_getImplementation(m);
+        IMP now = imp_implementationWithBlock(^(UIView *me, id x) { was(me, s, x); if (sLarge && !sFitting && me.window) TRY(Seen(me)); });
+        if (!class_addMethod(c, s, now, method_getTypeEncoding(m))) method_setImplementation(m, now);
+        sHooks = [sHooks stringByAppendingFormat:@"%@ ", n];
+    }
     for (NSString *m in @[ @"didMoveToWindow", @"layoutSubviews" ]) if (RGAfter(@"SBIconView", m, ^(UIView *v) { TRY(Seen(v)); })) sHooks = [sHooks stringByAppendingFormat:@"%@ ", m];
     return YES;
 }
@@ -441,7 +473,7 @@ NSString *RGIconSizeNote(void) {
         if ([objc_getAssociatedObject(v, &kState) boolValue]) large++;
         UIView *l = Ask(v, @"labelView"); if (l && !l.hidden && Here(v)) names++;
     }
-    NSMutableString *s = [NSMutableString stringWithFormat:@"icon size large %d hooks %@ enlarged %d names left %d corrected %d last %@ folder zooms %d (late %d) %@ from %@ told %@ off %@ (%d, says %@) inner %d %@ %@ landings %d of %d %@ follows %d again %d %@ error %@", sLarge, sHooks, large, names, sFixed, NSStringFromCGRect(sGot), sZooms, sLate, NSStringFromCGPoint(sZoom), NSStringFromCGRect(sZoomFull), NSStringFromCGRect(sZoomTold), NSStringFromCGPoint(sZoomOff), sFrom, NSStringFromCGPoint(sSays), sInner, NSStringFromCGPoint(sInnerZoom), NSStringFromCGPoint(sInnerSize), sLands, sAsked, NSStringFromCGRect(sLand), sFollows, sAgain, sWhy, sFailed];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"icon size large %d hooks %@ enlarged %d names left %d corrected %d last %@ folder zooms %d (late %d) %@ from %@ told %@ off %@ (%d, says %@) inner %d %@ %@ landings %d of %d %@ follows %d reused %d quick %d again %d %@ error %@", sLarge, sHooks, large, names, sFixed, NSStringFromCGRect(sGot), sZooms, sLate, NSStringFromCGPoint(sZoom), NSStringFromCGRect(sZoomFull), NSStringFromCGRect(sZoomTold), NSStringFromCGPoint(sZoomOff), sFrom, NSStringFromCGPoint(sSays), sInner, NSStringFromCGPoint(sInnerZoom), NSStringFromCGPoint(sInnerSize), sLands, sAsked, NSStringFromCGRect(sLand), sFollows, sReused, sQuick, sAgain, sWhy, sFailed];
     for (NSString *k in sPlaces) [s appendFormat:@"\n   %d in %@", (int)[sPlaces countForObject:k], k];
     return s;
 }
