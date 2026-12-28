@@ -127,7 +127,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
         alpha = _part == RGPartIcon ? (dark ? .36f : .08f) + .25f * g : _part == RGPartFolder ? (dark ? .40f : .08f) + .25f * g : (dark ? .42f : .10f) + .25f * g;
         if (_part == RGPartNote) alpha *= NoteShade();
     }
-    self.backgroundColor = (_part == RGPartIcon ? RGIconFolderColour() : nil) ?: [UIColor colorWithWhite:white alpha:alpha];
+    self.backgroundColor = (_part == RGPartIcon ? RGIconFolderColour() : _part == RGPartPlate ? RGIconWidgetColour() : nil) ?: [UIColor colorWithWhite:white alpha:alpha];
     [self setNeedsLayout];
 }
 
@@ -979,6 +979,17 @@ static void Bare(UIView *v, BOOL on, int depth) {
     }
     if (depth > 0) for (UIView *k in v.subviews) if (![k isKindOfClass:RGPane.class]) Bare(k, on, depth - 1);
 }
+// The icon style, on every widget in there.
+static void InStyle(UIView *v, int depth) {
+    UIResponder *h = v.nextResponder;
+    if ([h isKindOfClass:NSClassFromString(@"CHUISWidgetHostViewController")]) {
+        NSString *app = nil;
+        @try { app = [[h valueForKey:@"widget"] valueForKey:@"extensionBundleIdentifier"]; } @catch (NSException *e) {}
+        RGIconWidgetTone(v, app);
+        return;
+    }
+    if (depth > 0) for (UIView *k in v.subviews) if (![k isKindOfClass:RGPane.class]) InStyle(k, depth - 1);
+}
 // The Dock's glass behind a widget. It belongs to the widget's place, whatever is in it right now: iOS moves a
 // widget to another place and back while it is dragged, edited or its app closes, without laying the place out
 // again (0.2.60 lost the glass there). An empty view marks where it is.
@@ -1051,6 +1062,7 @@ static void Widget(UIViewController *c) {
         if (!box) for (UIView *k in v.subviews) if (!box && k != pane && !Theirs(k) && Same(k.bounds.size, v.bounds.size)) box = k;
         if (box) {
             Bare(box, on && RG.clearWidgets && HasDock(), 8);
+            InStyle(box, 8);
             Fill(box, r, on);
             BOOL glass = objc_getAssociatedObject(box, &kAnchor) != nil;
             for (UIView *k in v.subviews) if (k != box && Theirs(k)) Mask(k, glass);

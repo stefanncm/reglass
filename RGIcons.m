@@ -149,6 +149,48 @@ static void Tone(UIView *v, BOOL badge) {
     objc_setAssociatedObject(v, &kFilter, @[ @(want), f ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+// A widget. Its own process draws it, so all there is to change is the colour of the finished picture: white and
+// greys in Clear, on the glass that is behind it already; white on the colour in Tinted, or the colour on nearly
+// black. In Dark and Default widgets keep their look, and in all styles those with people's pictures keep theirs.
+static int sToned;
+void RGIconWidgetTone(UIView *v, NSString *app) {
+    int look = sLook;
+    NSString *a = [app isKindOfClass:NSString.class] ? app.lowercaseString : @"";
+    for (NSString *n in @[ @"people", @"contact", @"whatsapp", @"mobileslideshow" ]) if ([a containsString:n]) look = RGIconPlain;
+    BOOL notes = [a containsString:@"notes"];   // its yellow band would be as light as the word on it
+    uint64_t want = look < RGIconClear ? 0 : Key();
+    NSArray *had = objc_getAssociatedObject(v, &kFilter), *now = v.layer.filters;
+    if (!want) {
+        if (had && now.count == 1 && now[0] == had[1]) v.layer.filters = nil;
+        if (had) objc_setAssociatedObject(v, &kFilter, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    if (had && [had[0] unsignedLongLongValue] == want && now.count) return;
+    if (now.count && !(had && now[0] == had[1])) return;   // it has some of its own
+    float t[3], w[3] = { .3f, .45f, .25f }; Parts((int)(want >> 8), t);
+    if (notes) { w[0] = 0; w[1] = .3f; w[2] = .7f; }
+    RGMatrix m = {{0}};
+    for (int k = 0; k < 3; k++) {
+        float base = look == RGIconTintLight ? powf(t[k], 1.6f) * .27f : 0, top = look == RGIconTintDark ? t[k] : 1;
+        for (int j = 0; j < 3; j++) m.m[5 * k + j] = w[j] * 1.25f * (top - base);   // a colour as light as a grey, white stays white
+        m.m[5 * k + 4] = base;
+    }
+    if (look == RGIconTintDark) for (int i = 0; i < 15; i++) m.m[i] /= 1.25f;   // or the colour would turn pale past white
+    m.m[18] = 1;
+    id f = Filter(m);
+    if (!f) return;
+    v.layer.filters = @[ f ]; sToned++;
+    objc_setAssociatedObject(v, &kFilter, @[ @(want), f ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// Behind a widget, over the glass.
+UIColor *RGIconWidgetColour(void) {
+    int look = sLook; if (look < RGIconTintLight) return nil;
+    float t[3]; Parts(sRGB, t);
+    for (int k = 0; k < 3; k++) t[k] = look == RGIconTintLight ? powf(t[k], 1.6f) * .27f : t[k] * .13f;
+    return [UIColor colorWithRed:t[0] green:t[1] blue:t[2] alpha:.96];
+}
+
 // What is on the layer already, put there by whatever way iOS takes.
 static void Apply(UIView *v) {
     if (Folder(v)) return;
@@ -721,7 +763,7 @@ NSString *RGIconsNote(void) {   // class names and numbers only
         window++; id c = v.layer.contents;
         [n addObject:[NSString stringWithFormat:@"%@ %@ %@", NSStringFromClass(v.class), !c ? @"nothing" : CFGetTypeID((__bridge CFTypeRef)c) != CGImageGetTypeID() ? NSStringFromClass([c class]) : objc_getAssociatedObject(c, &kOurs) ? @"styled" : @"own", NSStringFromCGSize(v.bounds.size)]];
     }
-    NSMutableString *s = [NSMutableString stringWithFormat:@"icons style %d look %d dark %d tint %d dim %d hooks %@ made %d without plate %d cells %d icons %d folders %d drawn %d badges %d error %@", sSet.style, sLook, sSet.dark, sSet.tint, sSet.dim, sHooks, sMade, sNoPlate, sCells, window, (int)sFolders.count, sFoldersDrawn, (int)sBadges.count, sFailed];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"icons style %d look %d dark %d tint %d dim %d hooks %@ widgets %d made %d without plate %d cells %d icons %d folders %d drawn %d badges %d error %@", sSet.style, sLook, sSet.dark, sSet.tint, sSet.dim, sHooks, sToned, sMade, sNoPlate, sCells, window, (int)sFolders.count, sFoldersDrawn, (int)sBadges.count, sFailed];
     for (NSString *k in n) [s appendFormat:@"\n   %d x %@", (int)[n countForObject:k], k];
     return s;
 }
