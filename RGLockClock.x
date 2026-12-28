@@ -702,7 +702,12 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
     CGFloat y = [sheet convertPoint:CGPointZero toView:nil].y, high = sheet.bounds.size.height, top = 1e6;
     if (y <= 1 - high || y >= high - 1) return NO;   // pushed away: the phone is in use
     UIView *list = sList.viewIfLoaded;
-    if (list.window) Look(list.layer, [list convertPoint:CGPointZero toView:sheet].y, 1, 0, high, &top);
+    // When the finger lets go, iOS puts the whole list at its end at once and only animates it there: what counts is
+    // where it is on the screen (0.2.72 asked where it was put, and the clock jumped ahead of the notifications).
+    if (list.window) {
+        CALayer *l = list.layer, *p = l.animationKeys.count ? l.presentationLayer ?: l : l;
+        Look(l, HighOf(l, sheet.layer) - p.bounds.origin.y, 1, 0, high, &top);
+    }
     double w = Taller();
     RGClock *g = objc_getAssociatedObject(t, &kClock);
     if (g && !g.hidden && !CGRectIsNull(g.ink) && top < 1e5) {
@@ -739,7 +744,7 @@ static void Step(void) {
         UIView *time = nil, *screen = nil; double want = 1;
         if (!Wanted(&time, &screen, &want)) { sUntil = 0; return; }
         if (fabs(want - sNow) > .002) {   // a jump is walked, a finger is followed
-            static BOOL walk; static CFTimeInterval last, free;
+            static BOOL walk, fall; static CFTimeInterval last, free, drop;
             CFTimeInterval t = CACurrentMediaTime(); double d = want - sNow, dt = MIN(MAX(t - last, 0), 1 / 30.);
             last = t;
             sUntil = MAX(sUntil, t + .2);
@@ -749,9 +754,14 @@ static void Step(void) {
             else if (!free) free = t;
             if (free && t - free < .06) { Widgets(screen); Hold(time, screen); return; }
             free = 0;
+            // The same the other way: the list is put at its end a moment before its animation is there to be asked.
+            if (d >= -.5 || fall) drop = 0; else if (!drop) drop = t;
+            if (drop && t - drop < .03) { Widgets(screen); Hold(time, screen); return; }
             if (fabs(d) > .25) walk = YES; else if (fabs(d) < .012) walk = NO;
-            if (d < 0 && t - sScroll < .15) walk = NO;   // under a finger there is nothing to smooth
-            sNow = walk ? sNow + d * (1 - exp(-dt / (d < 0 ? .03 : .065))) : want;
+            if (d < 0 && d > -.5 && t - sScroll < .15 && !fall) walk = NO;   // under a finger there is nothing to smooth
+            if (d < -.5) fall = walk = YES;   // but no finger is that fast: something was set, not moved
+            if (!walk) fall = NO;
+            sNow = walk ? sNow + d * (1 - exp(-dt / (d < 0 ? fall ? .07 : .03 : .065))) : want;
             sUntil = MAX(sUntil, CACurrentMediaTime() + .2);
             Clock(time);
         }
