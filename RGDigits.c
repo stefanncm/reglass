@@ -118,19 +118,20 @@ double RGDraw(int digit, double h, double weight, double wide, RGOutline *o) {
     case 3: case 8: {
         double c1 = At(kWaist, h) - (B - At(kB, h)) / 2, c2 = c1 + B, in = 3, au = a - in, r = W - in, bw = fmin(C1 * au, c2 / 2), bl = fmin(C1 * a, (h - c1) / 2), nw = 2.2, mid = (c1 + c2) / 2;
         double bu = fmin(1.13 * au, c2 - bw - 1), aui = au - V, bui = fmin(1.2 * aui, (c1 - B) / 2), biw = fmin(CB * aui, c1 - B - bui), bli = fmin(1.2 * ai, (h - B - c2) / 2), blw = fmin(CB * ai, h - B - c2 - bli);
+        double bd = fmin(b, h - c1 - bl);   // two rounds above each other share the height there is (0.2.89: spikes and crossing lines in small clocks)
         // where the two round sides meet, at the right
         double u = pow(fmin(fmax((mid - (c2 - bw)) / bw, 0), 1), nw), q1 = asin(pow(u, .5)) / (M_PI / 2), v = pow(fmin(fmax((c1 + bl - mid) / bl, 0), 1), nw), q2 = asin(pow(v, .5)) / (M_PI / 2);
         double x1 = a + au * pow(1 - u, 1 / nw), x2 = a + a * pow(1 - v, 1 / nw), x = (x1 + x2) / 2;
         if (digit == 8) {
             Begin(p); Arc(p, a, bu, au, bu, 2, 4, n); Arc(p, a, c2 - bw, au, bw, 0, q1, nw); P(p, x, mid); Arc(p, a, c1 + bl, a, bl, 4 - q2, 4, nw);
-            Arc(p, a, h - b, a, b, 0, 2, n); Arc(p, a, c1 + bl, a, bl, 2, 2 + q2, nw); P(p, W - x, mid); Arc(p, a, c2 - bw, au, bw, 2 - q1, 2, nw); End(p);
+            Arc(p, a, h - bd, a, bd, 0, 2, n); Arc(p, a, c1 + bl, a, bl, 2, 2 + q2, nw); P(p, W - x, mid); Arc(p, a, c2 - bw, au, bw, 2 - q1, 2, nw); End(p);
             Begin(p); Arc(p, a, c1 - biw, aui, biw, 2, 0, n); Arc(p, a, B + bui, aui, bui, 4, 2, n); End(p);
             Begin(p); Arc(p, a, h - B - bli, ai, bli, 2, 0, n); Arc(p, a, c2 + blw, ai, blw, 4, 2, n); End(p);
         } else {
             double l = 1.5, bar = X(kBar3) - more * .3, hook = At(kHook, h), low = At(kLow3, h);
             double hu = fmin(bu, hook - .5), hi = fmin(bui, hook - B - .5), lo = fmin(b, h - low - .5), li = fmin(bli, h - B - low - .5);
             Begin(p); Line(p, l, hook); Arc(p, (l + r) / 2, hu, (r - l) / 2, hu, 2, 3, n); Arc(p, (l + r) / 2, bu, (r - l) / 2, bu, 3, 4, n); Arc(p, a, c2 - bw, au, bw, 0, q1, nw); P(p, x, mid); Arc(p, a, c1 + bl, a, bl, 4 - q2, 4, nw);
-            Arc(p, a, h - b, a, b, 0, 1, n); Arc(p, a, h - lo, a, lo, 1, 2, n); Line(p, 0, low); Line(p, V, low); Arc(p, a, h - B - li, ai, li, 2, 1, n); Arc(p, a, h - B - bli, ai, bli, 1, 0, n); Arc(p, a, c2 + blw, ai, blw, 4, 3, n);
+            Arc(p, a, h - bd, a, bd, 0, 1, n); Arc(p, a, h - lo, a, lo, 1, 2, n); Line(p, 0, low); Line(p, V, low); Arc(p, a, h - B - li, ai, li, 2, 1, n); Arc(p, a, h - B - bli, ai, bli, 1, 0, n); Arc(p, a, c2 + blw, ai, blw, 4, 3, n);
             Line(p, bar, c2); Line(p, bar, c1); Arc(p, a, c1 - biw, r - V - a, biw, 1, 0, n); Arc(p, (l + r) / 2, B + bui, (r - l) / 2 - V, bui, 4, 3, n); Arc(p, (l + r) / 2, B + hi, (r - l) / 2 - V, hi, 3, 2, n); Line(p, l + V, hook); End(p);
         }
         break; }
@@ -145,21 +146,24 @@ double RGDraw(int digit, double h, double weight, double wide, RGOutline *o) {
         break; }
     case 5: {
         double end = f + At(kEnd5, h), y = f + At(kBowl5, h), low = f + At(kLow5, h), xt = 9.5, xe = 2.5, s = V * .92, k = (xt - xe) / (end - f), cx = a;
-        double e = s + xe, al = (cx - (xt + s - k * (y + 13 - f))) / fmin(fmax(.62 + (1 - weight) * .3, .5), .85), bl2 = .47 * W, bt = fmin(b, (h - y) / 2), bti = fmin(1.2 * ai, (h - y - 2 * B) / 2), wi = W - V, ac = (wi - e) / 2;
+        double e = s + xe, al = (cx - (xt + s - k * (y + 13 - f))) / fmin(fmax(.62 + (1 - weight) * .3, .5), .85), bl2 = fmin(.47 * W, .53 * (h - y)), bt = fmin(b, (h - y) / 2), bti = fmin(1.2 * ai, (h - y - 2 * B) / 2), wi = W - V, ac = (wi - e) / 2;
         double cr = xt + s - k * (y + 13 - f), q = AngleAtX(cx, al, cr, n);
         double cy = y + bl2 - bl2 * pow(sin(q * M_PI / 2), 2 / n);
         Begin(p); Line(p, xt, f); Line(p, W - 8, f); Line(p, W - 8, f + B); Line(p, xt + s - k * B, f + B); Line(p, cr, cy);
         Arc(p, cx, y + bl2, al, bl2, 2 + q, 3, n); Arc(p, cx, y + bt, a, bt, 3, 4, n); double lo = fmin(b, h - low - .5), li = fmin(bi, h - B - low - .5);
-        Arc(p, a, h - b, a, b, 0, 1, n); Arc(p, a, h - lo, a, lo, 1, 2, n); Line(p, 0, low); Line(p, V, low);
-        Arc(p, a, h - B - li, ai, li, 2, 1, n); Arc(p, a, h - B - bi, ai, bi, 1, 0, n); double le = fmin(bti, end - y - B - .5); Arc(p, e + ac, y + B + bti, ac, bti, 4, 3, n); Arc(p, e + ac, y + B + le, ac, le, 3, 2, n); Line(p, e, end); Line(p, xe, end); End(p);
+        double bd = fmin(b, h - y - bt), bdi = fmin(bi, h - y - 2 * B - bti);
+        Arc(p, a, h - bd, a, bd, 0, 1, n); Arc(p, a, h - lo, a, lo, 1, 2, n); Line(p, 0, low); Line(p, V, low);
+        Arc(p, a, h - B - li, ai, li, 2, 1, n); Arc(p, a, h - B - bdi, ai, bdi, 1, 0, n); double le = fmin(bti, end - y - B - .5); Arc(p, e + ac, y + B + bti, ac, bti, 4, 3, n); Arc(p, e + ac, y + B + le, ac, le, 3, 2, n); Line(p, e, end); Line(p, xe, end); End(p);
         break; }
     case 6: case 9: {
-        double y = At(kBowl6, h), hook = At(kHook6, h), r = W - 2, ar = r / 2, cx = .53 * W, al = (cx - V) / fmin(fmax(.614 + (1 - weight) * .3, .5), .85), bl2 = .47 * W, bt = fmin(b, (h - y) / 2), bti = fmin(1.2 * ai, (h - y - 2 * B) / 2), bu = 1.13 * ar, bui = 1.2 * (ar - V);
+        double y = At(kBowl6, h), hook = At(kHook6, h), r = W - 2, ar = r / 2, cx = .53 * W, al = (cx - V) / fmin(fmax(.614 + (1 - weight) * .3, .5), .85), bl2 = fmin(.47 * W, .53 * (h - y)), bt = fmin(b, (h - y) / 2), bti = fmin(1.2 * ai, (h - y - 2 * B) / 2), bu = fmin(1.13 * ar, h - b), bui = 1.2 * (ar - V);
         double hu = fmin(bu, hook - .5), hi = fmin(bui, hook - B - .5);
         double q = AngleAtX(cx, al, V, n), cy = y + bl2 - bl2 * pow(sin(q * M_PI / 2), 2 / n);
+        bui = fmin(bui, cy - B); hi = fmin(hi, fmax(bui, 1));
+        double bd = fmin(b, h - y - bt), bdi = fmin(bi, h - y - 2 * B - bti);
         Begin(p); Arc(p, ar, bu, ar, bu, 2, 3, n); Arc(p, ar, hu, ar, hu, 3, 4, n); Line(p, r, hook); Line(p, r - V, hook); Arc(p, ar, B + hi, ar - V, hi, 4, 3, n); Arc(p, ar, B + bui, ar - V, bui, 3, 2, n); Line(p, V, cy);
-        Arc(p, cx, y + bl2, al, bl2, 2 + q, 3, n); Arc(p, cx, y + bt, W - cx, bt, 3, 4, n); Arc(p, a, h - b, a, b, 0, 2, n); End(p);
-        Begin(p); Arc(p, a, h - B - bi, ai, bi, 2, 0, n); Arc(p, a, y + B + bti, ai, bti, 4, 2, n); End(p);
+        Arc(p, cx, y + bl2, al, bl2, 2 + q, 3, n); Arc(p, cx, y + bt, W - cx, bt, 3, 4, n); Arc(p, a, h - bd, a, bd, 0, 1, n); Arc(p, a, h - b, a, b, 1, 2, n); End(p);
+        Begin(p); Arc(p, a, h - B - bdi, ai, bdi, 2, 0, n); Arc(p, a, y + B + bti, ai, bti, 4, 2, n); End(p);
         if (digit == 9) for (int i = 0; i < p->n; i++) { o->x[i] = W - o->x[i]; o->y[i] = h - o->y[i]; }
         break; }
     case 7: {
