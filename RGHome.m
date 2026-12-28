@@ -132,7 +132,7 @@ static void Later(void) {
     for (int i = 0; i < kReady; i++) at(i, ^{ Pill([NSString stringWithFormat:@"Recording in %d", kReady - i], UIColor.systemYellowColor); });
     for (int i = 0; i < kRecord; i++) at(kReady + i, ^{
         if (!i) {
-            sLines = [NSMutableArray new]; sBegan = CACurrentMediaTime(); RGRecording = YES;
+            sLines = [NSMutableArray new]; sBegan = CACurrentMediaTime(); RGRecording = YES; RGStartTaps();
             link = [CADisplayLink displayLinkWithTarget:RGRecordTick.class selector:@selector(tick:)]; [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
             [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
         }
