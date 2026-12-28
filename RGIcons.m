@@ -183,6 +183,8 @@ void RGIconWidgetTone(UIView *v, NSString *app) {
     objc_setAssociatedObject(v, &kFilter, @[ @(want), f ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+BOOL RGIconWidgetGlass(void) { return sLook >= RGIconClear; }
+
 // Behind a widget, over the glass.
 UIColor *RGIconWidgetColour(void) {
     int look = sLook; if (look < RGIconTintLight) return nil;

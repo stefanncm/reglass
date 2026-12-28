@@ -1031,10 +1031,13 @@ static void Mask(UIView *k, BOOL y) {   // iOS's own material: out of sight, wha
     if (y && !k.layer.mask) { CALayer *m = [CALayer layer]; m.name = @"RGHide"; k.layer.mask = m; }
     else if (!y && [k.layer.mask.name isEqualToString:@"RGHide"]) k.layer.mask = nil;
 }
+// As on iOS 27: in Default and Dark a widget has its own background, in Clear and Tinted the glass (0.2.89 had the
+// glass in all four, so that Dark and Clear looked the same).
+static BOOL GlassBehind(void) { return RG.clearWidgets && RGIconWidgetGlass(); }
 static void Fill(UIView *box, CGFloat r, BOOL on) {
     BOOL material = NO;
     for (UIView *k in box.subviews) if (Theirs(k)) material = YES;
-    on = on && HasDock() && (RG.clearWidgets || material);
+    on = on && HasDock() && (GlassBehind() || material);
     Sheet(box, r, on);
     for (UIView *k in box.subviews) if (Theirs(k)) Mask(k, on);
 }
@@ -1061,7 +1064,7 @@ static void Widget(UIViewController *c) {
         for (UIView *k in v.subviews) if (!box && k != pane) for (UIView *j in k.subviews) if ([j isKindOfClass:UIScrollView.class]) { box = k; break; }
         if (!box) for (UIView *k in v.subviews) if (!box && k != pane && !Theirs(k) && Same(k.bounds.size, v.bounds.size)) box = k;
         if (box) {
-            Bare(box, on && RG.clearWidgets && HasDock(), 8);
+            Bare(box, on && GlassBehind() && HasDock(), 8);
             InStyle(box, 8);
             Fill(box, r, on);
             BOOL glass = objc_getAssociatedObject(box, &kAnchor) != nil;
@@ -1129,7 +1132,7 @@ static void Crossed(UIView *v) {
     UIView *box = [image isKindOfClass:UIView.class] && image.superview ? image.superview : nil;
     if (!box || ![box isDescendantOfView:v]) return;
     if ([back isKindOfClass:UIView.class] && back != image && back != box && ![image isDescendantOfView:back]) { if (HasDock() && !objc_getAssociatedObject(back, &kOurs)) Mask(back, YES); } else back = nil;
-    if (!HasDock() || !(RG.clearWidgets || back)) return;
+    if (!HasDock() || !(GlassBehind() || back)) return;
     CGFloat r = [Of(source, @"continuousCornerRadius") doubleValue]; if (r < 6) r = 21.6;
     [UIView performWithoutAnimation:^{
         BOOL fresh = !objc_getAssociatedObject(box, &kAnchor);
@@ -1336,7 +1339,7 @@ void RGRefreshHomeGlass(void) {
         [p colour];
         if (p.part == RGPartWidget) {
             UIViewController *c = (id)p.superview.nextResponder;
-            if ([c isKindOfClass:UIViewController.class]) Widget(c);
+            if ([c isKindOfClass:UIViewController.class]) { if (c.viewIfLoaded.window) Widget(c); else [c.viewIfLoaded setNeedsLayout]; }   // on another page: when it comes back
         }
         else if (p.part == RGPartPlate && ![p.owner respondsToSelector:@selector(weighting)]) {   // behind a widget without a background
             UIView *a = p.owner;

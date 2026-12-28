@@ -73,6 +73,7 @@ void RGRefreshIcons(void);                      // after a settings change
 void RGIconsMenu(UIButton *plus);               // + opens a menu
 UIColor *RGIconFolderColour(void);              // behind a closed folder's icons; nil: as usual
 void RGIconWidgetTone(UIView *widget, NSString *app);   // Clear and Tinted
+BOOL RGIconWidgetGlass(void);                    // Clear and Tinted: glass instead of a widget's own background
 UIColor *RGIconWidgetColour(void);              // behind a widget; nil: as usual
 NSString *RGIconsNote(void);
 // RGIconSize.m: large icons without names, in SpringBoard
