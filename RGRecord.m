@@ -1,4 +1,4 @@
-// The recorder: for twelve seconds everything that moves, comes, goes or fades is written down, with the fingers and
+// The recorder: for up to thirty seconds everything that moves, comes, goes or fades is written down, with the fingers and
 // what Reglass itself does. It runs in SpringBoard (Home and Lock Screen, banners, Control Center, folders, the
 // frames of widgets) and in the app that is open (bars, buttons, menus, sheets); SpringBoard puts both together.
 // Places, sizes, colours, glass and class names. Of texts only what is written on buttons, tabs, menus and badges, never
@@ -9,7 +9,7 @@
 
 #define kRecordState "com.stefanncm.reglass.record"   // 1 while it runs
 #define kFile @"reglass-record.txt"
-#define kMost 250000
+#define kMost 400000
 
 BOOL RGRecording;
 static NSMutableString *sText; static CFTimeInterval sBegan; static int sLines;
@@ -202,7 +202,8 @@ static void Ask(void) {
     if (State() != 1) { Hand(); return; }
     if (RGRecording || UIApplication.sharedApplication.applicationState != UIApplicationStateActive || !Windows().count) return;
     Begin();
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 14 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ Hand(); });   // never longer, whatever happened to SpringBoard
+    static int turn; int mine = ++turn;   // one that was stopped sooner doesn't end the next
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 33 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (mine == turn) Hand(); });   // never longer, whatever happened to SpringBoard
 }
 void RGStartAppRecorder(NSString *(^note)(void)) {   // also for iOS's helpers: share sheet, search, the Customise page, the keyboard's own process
     if (sNote) return;

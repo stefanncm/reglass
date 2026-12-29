@@ -1,6 +1,6 @@
 Package: com.stefanncm.reglass
 Name: Reglass
-Version: 0.3.7
+Version: 0.3.8
 Architecture: iphoneos-arm
 Description: The iOS 27 look inside your apps: glass tab bars, buttons and toolbars, menus, pop-ups, switches and sliders. Early test version for iOS 15.0 - 17.3.1, so far only tested on 17.3.1.
 Maintainer: stefanncm
