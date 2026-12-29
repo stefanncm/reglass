@@ -399,10 +399,30 @@ static void Row(UIView *cell) {
     if (c && On() && [cell isKindOfClass:c] && cell.bounds.size.width > 200) { RoundRow(cell, cell.bounds.size.width, 4); IconFirst(cell); }
 }
 
+// Behind the low sheet nothing is darker, behind the high one the page is, and through iOS's blur the sheet took that over: it changed
+// its colour on the way up (0.3.12). On the SE it is 34 37 42 low and 33 33 35 high. So: nearly that colour on top of the blur, always.
+static char kEvenKey;
+static void EvenColour(UIViewController *c) {
+    UIVisualEffectView *back = (UIVisualEffectView *)ViewOf(c, @"backgroundView"); if (![back isKindOfClass:UIVisualEffectView.class]) return;
+    UIView *k = objc_getAssociatedObject(back, &kEvenKey); BOOL on = On();
+    if (!k) {
+        if (!on) return;
+        k = [UIView new]; k.userInteractionEnabled = NO;
+        k.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+            return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithRed:33 / 255. green:33 / 255. blue:35 / 255. alpha:.88] : [UIColor colorWithRed:242 / 255. green:242 / 255. blue:247 / 255. alpha:.88];
+        }];
+        objc_setAssociatedObject(back, &kEvenKey, k, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    UIView *in = back.contentView;
+    if (k.superview != in) { k.frame = in.bounds; k.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight; [in insertSubview:k atIndex:0]; }   // grows along inside iOS's own animation
+    if (k.hidden == on) k.hidden = !on;
+}
+
 %group Contents
 %hook UIActivityContentViewController
 - (void)viewDidLayoutSubviews {
     %orig;
+    Safe(^{ EvenColour((UIViewController *)self); });
     Safe(^{ for (UIView *k in ViewOf(self, @"activityCollectionView").subviews) Row(k); });
 }
 - (void)collectionView:(UICollectionView *)v willDisplayCell:(UICollectionViewCell *)cell forItemAtIndexPath:(NSIndexPath *)path {
