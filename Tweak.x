@@ -89,10 +89,20 @@ static BOOL Grey(UIColor *c, UITraitCollection *t) {
     return sat < .2;
 }
 
+// An app's accent colour that is as dark (or as light) as what is behind it. The file picker takes the colour of the app that opened
+// it: nearly black, also in the dark, and its buttons were empty glass. Any other grey says that a button can't be used.
+static BOOL Unseen(UIColor *c, UIColor *app, UITraitCollection *t) {
+    CGFloat w = 0, r, g, b, a = 0; UIColor *k = [c resolvedColorWithTraitCollection:t];
+    if ([k getRed:&r green:&g blue:&b alpha:&a]) w = .3 * r + .59 * g + .11 * b; else if (![k getWhite:&w alpha:&a]) return NO;
+    if (a < .9 || !SameColour(c, app, t)) return NO;
+    return t.userInterfaceStyle == UIUserInterfaceStyleDark ? w < .3 : w > .85;
+}
+
 // The app's own accent colour or iOS's blue, which iOS 27 doesn't use on bars. Any other colour
 // (a red Delete in a blue app) was picked for that one button and stays.
 static BOOL Accent(UIColor *c, UIColor *app, UITraitCollection *t) {
-    if (!c || Grey(c, t)) return NO;
+    if (!c) return NO;
+    if (Grey(c, t)) return Unseen(c, app, t);
     if (SameColour(c, app, t)) return YES;
     CGFloat h, s, b, a, H = 0, S, B, A;
     if (![[c resolvedColorWithTraitCollection:t] getHue:&h saturation:&s brightness:&b alpha:&a] || a < .05) return NO;
