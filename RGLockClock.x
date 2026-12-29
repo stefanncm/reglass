@@ -633,9 +633,8 @@ static void Off(UIView *v, BOOL y) {   // out of sight, whatever iOS does with i
 // text mixes with the wallpaper by it. The Customise page sees the slider and keeps where it stood for this alpha.
 static CGFloat sAlpha = 1;   // of iOS's colour, as last seen
 static BOOL sLive;           // the slider is on the screen right now
-static double Slid(UIColor *plain, CGFloat alpha) {
-    if (RG.clockTint > -1.5 && (sLive || fabs(alpha - RG.clockAlpha) < .012)) return RG.clockTint;
-    @try {   // another wallpaper: iOS's own maths
+static double Maths(UIColor *plain, CGFloat alpha) {   // where the slider stands, by iOS's own ends of it; -2: they don't tell
+    @try {
         id p = ((id (*)(id, SEL, id))objc_msgSend)([NSClassFromString(@"PRPosterColor") alloc], NSSelectorFromString(@"initWithColor:"), plain);
         Class c = NSClassFromString(@"PREditorColorPickerVibrantColor"); SEL make = NSSelectorFromString(@"initWithColor:initialVariation:");
         if (p && [c instancesRespondToSelector:make]) {
@@ -645,14 +644,49 @@ static double Slid(UIColor *plain, CGFloat alpha) {
             if (fabs(a - b) > .05) return MIN(MAX((alpha - a) / (b - a), 0), 1);
         }
     } @catch (NSException *e) {}
-    return alpha > .99 ? -1 : alpha;
+    return -2;
+}
+static double Slid(UIColor *plain, CGFloat alpha) {
+    if (RG.clockTint > -1.5 && (sLive || fabs(alpha - RG.clockAlpha) < .012)) return RG.clockTint;
+    double t = Maths(plain, alpha);   // another wallpaper
+    return t > -1.5 ? t : alpha > .99 ? -1 : alpha;
+}
+// The colour that the slider's line shows at that place: a fifth of it at the left end, all of it at the right (measured).
+static void OnLine(const CGFloat *from, double t, CGFloat *to) { CGFloat k = .2 + .8 * MIN(MAX(t, 0), 1); for (int i = 0; i < 3; i++) to[i] = 1 - (1 - from[i]) * k; }
+
+// The date and the widgets. iOS 17 mixes their colour with the wallpaper, and that turns the slider round: bright and colourful at the
+// pale end, dull at the full one. They get the colour of the line instead. iOS works with two matrices, one for what is behind the
+// letters and one for the letters; with nothing but a colour in them, that colour comes out.
+typedef struct { float m[20]; } RGMatrix;
+static void Flat(id values, NSString *name, const CGFloat *c) {
+    Ivar v = class_getInstanceVariable(object_getClass(values), name.UTF8String); if (!v) return;
+    const char *type = ivar_getTypeEncoding(v); NSUInteger size = 0; if (!type || strncmp(type, "{CAColorMatrix=", 15)) return;
+    NSGetSizeAndAlignment(type, &size, NULL); if (size != sizeof(RGMatrix)) return;
+    RGMatrix *m = (RGMatrix *)((uint8_t *)(__bridge void *)values + ivar_getOffset(v)); memset(m, 0, sizeof *m);
+    for (int i = 0; i < 3; i++) m->m[5 * i + 4] = c[i];
+    m->m[18] = 1;
+}
+static void DateColour(id values, id configuration) {
+    if (!RG.enabled || !RG.lockClock) return;
+    UIColor *colour = Of(configuration, @"color"); CGFloat c[4], to[3]; if (![colour isKindOfClass:UIColor.class] || ![colour getRed:c green:c + 1 blue:c + 2 alpha:c + 3]) return;
+    if (MAX(MAX(c[0], c[1]), c[2]) - MIN(MIN(c[0], c[1]), c[2]) < .04) return;   // white and grey have no slider
+    UIColor *plain = [colour colorWithAlphaComponent:1]; double t = Maths(plain, c[3]); if (t < -1.5) t = Slid(plain, c[3]);
+    if (t < 0) return;
+    OnLine(c, t, to); Flat(values, @"_backdropColorMatrix", to); Flat(values, @"_vibrantColorMatrix", to);
+}
+static void DateColours(void) {
+    Class k = NSClassFromString(@"BSUIVibrancyEffectValues"); SEL s = NSSelectorFromString(@"calculateValuesForConfiguration:"); Method m = class_getInstanceMethod(k, s);
+    if (!m || m == class_getInstanceMethod(class_getSuperclass(k), s)) return;
+    static void (*was)(id, SEL, id); was = (void (*)(id, SEL, id))method_getImplementation(m);
+    method_setImplementation(m, imp_implementationWithBlock(^(id me, id configuration) { was(me, s, configuration); TRY(DateColour(me, configuration)); }));
+    sHooks = [sHooks stringByAppendingString:@" date"];
 }
 static UIColor *Shade(UIColor *plain, CGFloat alpha) {
     double t = Slid(plain, alpha); CGFloat r, g, b, a;
     if (t < 0 || ![plain getRed:&r green:&g blue:&b alpha:&a]) return plain;
     CGFloat c[3] = { r, g, b };
-    // Glass: from white to the colour, like the circle iOS shows for it. Solid: measured from the date, which iOS draws.
-    for (int i = 0; i < 3; i++) c[i] = RG.clockSolid ? MIN(c[i] + .11, 1) * (1 - t) + c[i] * .87 * t : 1 - t + c[i] * t;
+    // Glass: from white to the colour, like the circle iOS shows for it. Solid: as the date.
+    if (RG.clockSolid) OnLine(c, t, c); else for (int i = 0; i < 3; i++) c[i] = 1 - t + c[i] * t;
     return [UIColor colorWithRed:c[0] green:c[1] blue:c[2] alpha:1];
 }
 
@@ -1404,7 +1438,7 @@ void RGStartPosterClock(void) {
     for (NSString *m in @[ @"layoutSubviews", @"didMoveToWindow", @"_updateTimeString" ])
         if (After(@"CSProminentTimeView", m, ^(UIView *t) { [sTimes addObject:t]; Clock(t); })) sHooks = [sHooks stringByAppendingFormat:@"%@ ", m];
     if (After(@"CSProminentDisplayView", @"layoutSubviews", ^(UIView *d) { for (UIView *t in sTimes.allObjects) if ([t isDescendantOfView:d]) Clock(t); })) sHooks = [sHooks stringByAppendingString:@"display"];
-    Changes();
+    Changes(); DateColours();
 }
 // The clock belonging to a view: iOS can have the widgets in a view of their own beside it.
 static UIView *TimeFor(UIView *d) {
@@ -1482,7 +1516,7 @@ void RGStartLockClock(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { if ([NSStringFromClass([n.object class]) isEqualToString:@"SBCoverSheetWindow"]) Follow(); }];
     for (NSString *m in @[ @"setFrame:", @"setBounds:", @"setCenter:" ]) if (MendWith(m)) sHooks = [sHooks stringByAppendingFormat:@" mend %@", m];
     if (Insets()) sHooks = [sHooks stringByAppendingString:@" insets"];
-    Changes();
+    Changes(); DateColours();
 }
 
 static NSString *RGClockText(void) {   // its characters by number: digits only would say the time, that's all it is
