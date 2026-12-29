@@ -13,7 +13,7 @@
 #define kPlaces @"ccPlaces"   // identifier -> [column, row]
 #define kSizes @"ccSizes"     // identifier -> [columns, rows], only of those that were made larger
 #define kHidden @"ccHidden"   // the ones that iOS has no switch for (sound, brightness ...)
-#define kCopies @"ccCopies"   // identifiers of the second, third ... one of the same control
+#define kCopies @"ccExtra"   // identifiers of the second, third ... one of the same control
 static NSString *sFailed;
 
 typedef struct { unsigned long long x, y; } RGPoint2;
@@ -58,25 +58,56 @@ static void Store(void) {
 }
 // The copies: iOS makes one more of the same module, under another name.
 static NSMutableDictionary *sMade; static NSString *sMadeNote = @"-";
-static id Make(NSString *copy) {
-    id manager = Ask(NSClassFromString(@"CCUIModuleInstanceManager"), @"sharedInstance"), store = Of(manager, @"_repository"); SEL find = NSSelectorFromString(@"moduleMetadataForModuleIdentifier:"), make = NSSelectorFromString(@"_instantiateModuleWithMetadata:");
-    SEL init = NSSelectorFromString(@"_initWithModuleIdentifier:supportedDeviceFamilies:requiredDeviceCapabilities:associatedBundleIdentifier:associatedBundleMinimumVersion:visibilityPreference:moduleBundleURL:"); Class c = NSClassFromString(@"CCSModuleMetadata");
-    if (![store respondsToSelector:find] || ![manager respondsToSelector:make] || ![c instancesRespondToSelector:init]) { sMadeNote = @"unknown"; return nil; }
-    id m = ((id (*)(id, SEL, id))objc_msgSend)(store, find, BaseOf(copy)); if (!m) { sMadeNote = @"no metadata"; return nil; }
-    SEL see = NSSelectorFromString(@"visibilityPreference"); unsigned long long v = [m respondsToSelector:see] ? ((unsigned long long (*)(id, SEL))objc_msgSend)(m, see) : 0;
-    id mine = ((id (*)(id, SEL, id, id, id, id, id, unsigned long long, id))objc_msgSend)([c alloc], init, copy, Ask(m, @"supportedDeviceFamilies"), Ask(m, @"requiredDeviceCapabilities"), Ask(m, @"associatedBundleIdentifier"), Ask(m, @"associatedBundleMinimumVersion"), v, Ask(m, @"moduleBundleURL"));
-    id i = mine ? ((id (*)(id, SEL, id))objc_msgSend)(manager, make, mine) : nil;
-    BOOL ok = [i isKindOfClass:NSClassFromString(@"CCUIModuleInstance")] && [Ask(Ask(i, @"metadata"), @"moduleIdentifier") isEqual:copy] && Ask(i, @"module");
-    sMadeNote = [NSString stringWithFormat:@"%@ %@ module %@", copy, NSStringFromClass([i class]), NSStringFromClass([Ask(i, @"module") class])];
+// The description of the module, under another name. How iOS makes one differs from version to version (17.3.1 wants to know one thing more
+// than 17.0.3, and nothing could be added in 0.3.35): if neither way is there, the first one's is copied piece by piece.
+static id Described(id m, NSString *copy) {
+    Class c = object_getClass(m); SEL see = NSSelectorFromString(@"visibilityPreference"); unsigned long long v = [m respondsToSelector:see] ? ((unsigned long long (*)(id, SEL))objc_msgSend)(m, see) : 0; id made = nil;
+    id f = Ask(m, @"supportedDeviceFamilies"), k = Ask(m, @"requiredDeviceCapabilities"), i = Ask(m, @"associatedBundleIdentifier"), w = Ask(m, @"associatedBundleMinimumVersion"), u = Ask(m, @"moduleBundleURL");
+    SEL old = NSSelectorFromString(@"_initWithModuleIdentifier:supportedDeviceFamilies:requiredDeviceCapabilities:associatedBundleIdentifier:associatedBundleMinimumVersion:visibilityPreference:moduleBundleURL:"),
+        new = NSSelectorFromString(@"_initWithModuleIdentifier:supportedDeviceFamilies:requiredDeviceCapabilities:requiredDeviceIncapabilities:associatedBundleIdentifier:associatedBundleMinimumVersion:visibilityPreference:moduleBundleURL:");
+    if ([c instancesRespondToSelector:old]) made = ((id (*)(id, SEL, id, id, id, id, id, unsigned long long, id))objc_msgSend)([c alloc], old, copy, f, k, i, w, v, u);
+    else if ([c instancesRespondToSelector:new]) made = ((id (*)(id, SEL, id, id, id, id, id, id, unsigned long long, id))objc_msgSend)([c alloc], new, copy, f, k, Ask(m, @"requiredDeviceIncapabilities"), i, w, v, u);
+    if ([Ask(made, @"moduleIdentifier") isEqual:copy]) return made;
+    made = [[c alloc] init]; Ivar name = class_getInstanceVariable(c, "_moduleIdentifier"); if (!made || !name) return nil;
+    for (Class of = c; of && of != NSObject.class; of = class_getSuperclass(of)) {
+        unsigned n = 0; Ivar *all = class_copyIvarList(of, &n);
+        for (unsigned j = 0; j < n; j++) {
+            const char *t = ivar_getTypeEncoding(all[j]); if (!t) continue;
+            if (t[0] == '@') object_setIvarWithStrongDefault(made, all[j], object_getIvar(m, all[j]));
+            else { NSUInteger size = 0; NSGetSizeAndAlignment(t, &size, NULL); ptrdiff_t at = ivar_getOffset(all[j]); memcpy((char *)(__bridge void *)made + at, (char *)(__bridge void *)m + at, size); }
+        }
+        free(all);
+    }
+    object_setIvarWithStrongDefault(made, name, copy);
+    return [Ask(made, @"moduleIdentifier") isEqual:copy] ? made : nil;
+}
+static id Make(NSString *copy, id first) {   // first: the one that iOS has made
+    id manager = Ask(NSClassFromString(@"CCUIModuleInstanceManager"), @"sharedInstance"), m = Ask(first, @"metadata"), module = Ask(first, @"module"); Class c = object_getClass(first); NSString *how = @"iOS";
+    id mine = m ? Described(m, copy) : nil; if (!mine || !module) { sMadeNote = [NSString stringWithFormat:@"%@: no description (%@ %@)", copy, NSStringFromClass([m class]), NSStringFromClass([module class])]; return nil; }
+    SEL make = NSSelectorFromString(@"_instantiateModuleWithMetadata:"); id i = nil;
+    if ([manager respondsToSelector:make]) @try { i = ((id (*)(id, SEL, id))objc_msgSend)(manager, make, mine); } @catch (NSException *e) {}
+    if (![i isKindOfClass:c] || ![Ask(Ask(i, @"metadata"), @"moduleIdentifier") isEqual:copy] || !Ask(i, @"module")) {   // then the way iOS does it
+        how = @"ours"; i = nil;
+        id another = [[object_getClass(module) alloc] init]; Class x = NSClassFromString(@"CCUIContentModuleContext"); SEL with = NSSelectorFromString(@"initWithModuleIdentifier:"), give = NSSelectorFromString(@"setContentModuleContext:"), to = NSSelectorFromString(@"setDelegate:");
+        if (another && [x instancesRespondToSelector:with] && [another respondsToSelector:give]) {
+            id context = ((id (*)(id, SEL, id))objc_msgSend)([x alloc], with, copy);
+            if ([context respondsToSelector:to]) ((void (*)(id, SEL, id))objc_msgSend)(context, to, manager);
+            ((void (*)(id, SEL, id))objc_msgSend)(another, give, context);
+        }
+        SEL init = NSSelectorFromString(@"initWithMetadata:module:prototypeModuleSize:"), size = NSSelectorFromString(@"prototypeModuleSize");
+        if (another && [c instancesRespondToSelector:init] && [first respondsToSelector:size]) i = ((id (*)(id, SEL, id, id, RGSize2))objc_msgSend)([c alloc], init, mine, another, ((RGSize2 (*)(id, SEL))objc_msgSend)(first, size));
+    }
+    BOOL ok = [Ask(Ask(i, @"metadata"), @"moduleIdentifier") isEqual:copy] && Ask(i, @"module") && Ask(i, @"module") != module;
+    sMadeNote = [NSString stringWithFormat:@"%@ by %@: %@ %@ ok %d", copy, how, NSStringFromClass([i class]), NSStringFromClass([Ask(i, @"module") class]), ok];
     return ok ? i : nil;
 }
 NSArray *RGWithCopies(NSArray *all, NSArray *shown) {
     static BOOL busy; if (!sCopies.count || busy || ![shown isKindOfClass:NSArray.class]) return shown;
-    NSMutableSet *there = [NSMutableSet new]; for (id i in all) { NSString *n = Ask(Ask(i, @"metadata"), @"moduleIdentifier"); if (n) [there addObject:n]; }
+    NSMutableDictionary *there = [NSMutableDictionary new]; for (id i in all) { NSString *n = Ask(Ask(i, @"metadata"), @"moduleIdentifier"); if (n) there[n] = i; }
     NSMutableArray *k = shown.mutableCopy; if (!sMade) sMade = [NSMutableDictionary new];
     for (NSString *n in sCopies) {
-        if (![there containsObject:BaseOf(n)] || [there containsObject:n]) continue;   // iOS hasn't loaded the first one: its code isn't there either
-        if (!sMade[n] && NSThread.isMainThread) { busy = YES; @try { id i = Make(n); if (i) sMade[n] = i; } @catch (NSException *e) { sMadeNote = e.reason; } busy = NO; }
+        if (!there[BaseOf(n)] || there[n]) continue;   // iOS hasn't loaded the first one: its code isn't there either
+        if (!sMade[n] && NSThread.isMainThread) { busy = YES; @try { id i = Make(n, there[BaseOf(n)]); if (i) sMade[n] = i; } @catch (NSException *e) { sMadeNote = e.reason; } busy = NO; }
         if (sMade[n]) [k addObject:sMade[n]];
     }
     return k;
@@ -723,12 +754,29 @@ static void Keep(void) {
     UIView *v = p.view; v.transform = CGAffineTransformMakeTranslation(0, v.bounds.size.height);
     [UIView animateWithDuration:.45 delay:0 usingSpringWithDamping:.9 initialSpringVelocity:0 options:0 animations:^{ v.transform = CGAffineTransformIdentity; } completion:nil];
 }
+// The first free place on the page that is shown. None there: the first one anywhere.
+- (void)here:(NSString *)ident {
+    int r = RGPageRows(), w = Several(ident) && RGTileOnly(ident) < 0 ? 2 : 1; if (!r) return;
+    BOOL full[64][4] = { { NO } }; int first = sNow * r; if (first + r > 64) return;
+    NSDictionary *m = Map(Provider()); if (!m) return;
+    for (NSString *n in m) {
+        RGRect2 q; [m[n] getValue:&q size:sizeof q]; if (RGForCalls(n)) continue; int y0 = (int)q.origin.y - sShift;
+        for (int y = y0; y < y0 + (int)q.size.height; y++) for (int x = (int)q.origin.x; x < (int)(q.origin.x + q.size.width); x++) if (y >= 0 && y < 64 && x >= 0 && x < 4) full[y][x] = YES;
+    }
+    for (int y = first; y + w <= first + r; y++) for (int x = 0; x + w <= 4; x++) {
+        BOOL no = NO; for (int i = 0; i < w; i++) for (int j = 0; j < w; j++) if (full[y + i][x + j]) no = YES;
+        if (!no) { sPlaces[ident] = @[ @(x), @(y) ]; Forget(); return; }
+    }
+}
 - (void)take:(RGControl *)c {
     NSString *ident = c.ident; __weak RGEditView *me = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ NSValue *v = me && me == sEdit ? Map(Provider())[ident] : nil; RGRect2 r; if (!v || !RGPageRows()) return; [v getValue:&r size:sizeof r]; if (PageOf(r.origin.y) != sNow) [RGPager to:PageOf(r.origin.y)]; });   // to where it went
-    [_soft impactOccurred]; Keep(); [sPlaces removeObjectForKey:c.ident]; [sSizes removeObjectForKey:c.ident]; Forget();   // the first free place
+    [_soft impactOccurred]; Keep(); [sPlaces removeObjectForKey:c.ident]; [sSizes removeObjectForKey:c.ident]; Forget(); [self here:c.ident];
     TRY({
-        if (![BaseOf(c.ident) isEqual:c.ident]) { [sCopies addObject:c.ident]; RGRebuildModules(); }
+        if (![BaseOf(c.ident) isEqual:c.ident]) {
+            [sCopies addObject:c.ident]; RGRebuildModules();
+            if (!sMade[c.ident]) { [sCopies removeObject:c.ident]; [sPlaces removeObjectForKey:c.ident]; [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeError]; }   // the report tells why
+        }
         else if ([sHidden containsObject:c.ident]) { [sHidden removeObject:c.ident]; RGRebuildModules(); }
         else {
             id s = Settings(); NSArray *on = Ask(s, @"orderedUserEnabledModuleIdentifiers"); SEL set = NSSelectorFromString(@"setAndSaveOrderedUserEnabledModuleIdentifiers:");
