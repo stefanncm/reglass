@@ -834,6 +834,14 @@ static CGFloat Lag(CALayer *l) {
 }
 static const CGFloat kCard = 16;
 static __weak CALayer *sFirstLayer;
+// A notification that is wiped away is put beside the screen at once, and 85 points further up; the view stays there for most of a
+// second. It still counted: the clock went up under the status bar, and came back late (0.3.18).
+static __weak CALayer *sWithin;   // the list
+static BOOL Leaving(CALayer *k) {
+    CALayer *all = sWithin, *l = k; CGFloat x = 0, wide = all.bounds.size.width; if (!all || wide < 1) return NO;
+    for (int i = 0; l && l != all && i < 20; i++, l = l.superlayer) x += l.frame.origin.x - l.superlayer.bounds.origin.x;
+    return l == all && (x + k.frame.size.width <= 1 || x >= wide - 1);
+}
 static NSString *sFirstOne = @"-";   // the notification at the top: what it is and what moves it, for the report
 static void Look(CALayer *l, CGFloat zero, float alpha, int deep, CGFloat high, CGFloat *top) {
     for (CALayer *k in l.sublayers.copy) {
@@ -845,6 +853,7 @@ static void Look(CALayer *l, CGFloat zero, float alpha, int deep, CGFloat high, 
         if ([v isKindOfClass:UIView.class]) {
             NSString *is = NSStringFromClass([v class]);
             if (([is hasPrefix:@"NCNotificationList"] && [is hasSuffix:@"Cell"]) || [is isEqualToString:@"NCNotificationListSectionHeaderView"] || [is hasPrefix:@"CSAdjunctItem"]) {
+                if (Leaving(k)) continue;
                 CGFloat lag = Lag(k); y += lag;
                 CGFloat from = [is isEqualToString:@"NCNotificationListSectionHeaderView"] ? y : y - kCard;
                 if (y < high) sEnd = MAX(sEnd, y + f.size.height);
@@ -859,6 +868,10 @@ static void Look(CALayer *l, CGFloat zero, float alpha, int deep, CGFloat high, 
         if (deep < 14) Look(k, y - p.bounds.origin.y, a, deep + 1, high, top);
     }
 }
+
+// Another one is at the top now: the one above it was wiped away, or a new one has come. The list has not moved, so there is no
+// movement to go along with: the clock goes there by itself, as calmly as the list would (0.3.18: within one frame).
+static CGFloat Soft(CGFloat top, CGFloat at, CGFloat most, CFTimeInterval n);
 
 @interface RGClockTick : NSObject
 @end
@@ -948,6 +961,22 @@ static double Glide(double off, double *v, double t) {   // how far it is from i
     double o = e * (off * c + k * s);
     *v = e * ((k * b - a * off) * c - (off * b + a * k) * s);
     return o;
+}
+static CGFloat Soft(CGFloat top, CGFloat at, CGFloat most, CFTimeInterval n) {
+    static __weak CALayer *was; static BOOL any; static double off; static CFTimeInterval began, last;
+    CALayer *now = sFirstLayer; BOOL late = n - last > .3; last = n;
+    top = MIN(top, most);
+    if (late || at > 1e5 || sGrows) off = 0;
+    else if (any && now != was) {
+        double leap = MIN(at, most) - top;
+        off = !sTouch && at > 0 && top > 0 && fabs(leap) > 8 && fabs(leap) < 400 ? leap : 0;
+        began = n + (off < 0 ? .05 : 0);   // what is wiped away needs a moment to be gone
+    }
+    was = now; any = now != nil;
+    if (!off) return top;
+    double v = 0, t = MAX(n - began, 0), y = Glide(off, &v, t);
+    if (t > 1) { off = 0; return top; }
+    return MIN(top + y, most);
 }
 // `bare`: nothing moves the list that could be read, though it could be before: then it is exactly where it is put, also when
 // the finger has let go (0.3.17 made up a slide of 140 points there). Without older
@@ -1041,7 +1070,7 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
     // When the finger lets go, iOS puts the whole list at its end at once and only animates it there: what counts is
     // where it is on the screen (0.2.72 asked where it was put, and the clock jumped ahead of the notifications).
     if (list.window) {
-        CALayer *l = list.layer;
+        CALayer *l = list.layer; sWithin = l;
         Look(l, HighOf(l, sheet.layer) - Seen(l).bounds.origin.y, 1, 0, high, &top);
         sLowest = sEnd;
         static __weak UIView *scroller; if (!scroller || ![scroller isDescendantOfView:list]) scroller = Scroller(list, 4);
@@ -1057,7 +1086,8 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
         // Measured from where the clock rests, not from where it has scrolled to.
         if (one > 10) {
             double full = w;
-            FollowTitle(top, sTop + full * one + sBelow + kGap + 30, CACurrentMediaTime());
+            CGFloat most = sTop + full * one + sBelow + kGap + 30;
+            FollowTitle(Soft(top, sAt, most, Shown()), most, CACurrentMediaTime());
             double room = (sAt - kGap - sBelow - sTop) / one;
             sBare = MIN(room, full); w = MAX(sBare, 1);
         }
@@ -1142,6 +1172,7 @@ static void Mend(void) {
     for (UIView *v in all) {
         NSArray *was = [all objectForKey:v]; CALayer *l = v.layer; int many = 0;
         CGFloat now = EdgeOf(l) + RGModified(l, &many) - Mended(l), off = [was[0] doubleValue] - now;
+        if ([was[1] doubleValue] < 4 || l.bounds.size.height < 4) continue;   // it was empty, or is now: nothing to hold (a new notification came from 30 points too high)
         if (!many || !v.window || fabs(l.bounds.size.height - [was[1] doubleValue]) < 20 || fabs(off) < 20 || fabs(off) > 600) continue;
         RGMend *m = [RGMend new]; m->off = off; m->began = CACurrentMediaTime();
         objc_setAssociatedObject(l, &kMend, m, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
