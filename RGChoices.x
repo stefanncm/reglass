@@ -70,6 +70,18 @@ static CGSize Taller(UISegmentedControl *s, CGSize z) {
 %end
 %end
 
+// A stepper (- | +) takes its roundness from those bars, but is lower: its ends came to a point (0.3.1).
+%group Steppers
+%hook UIStepperHorizontalVisualElement
+- (void)layoutSubviews {
+    %orig;
+    UIView *me = (UIView *)self;
+    CGFloat half = me.bounds.size.height / 2;
+    if (On() && half > 5 && me.layer.cornerRadius > half + .1) me.layer.cornerRadius = half;
+}
+%end
+%end
+
 // ------------------------------------------------------- floating in Photos ---
 
 static const CGFloat kBarH = 48, kBarMargin = 21;   // high; from the edge of the screen, like the tab bar
@@ -290,6 +302,7 @@ void RGStartChoices(void) {
     Class kinds = any ? object_getClass(any) : Nil;
     if (Asks(any, radius) && Asks(any, inset) && Owns(any, @"layoutSubviews") && Owns(any, @"sizeThatFits:") && Owns(any, @"_intrinsicSizeWithinSize:") && Takes(any, @"_intrinsicSizeWithinSize:", 2, "{CGSize=dd}")
         && Takes(kinds, picture, 3, "q") && Takes(kinds, picture, 4, "{CGSize=dd}") && Takes(kinds, picture, 8, "i")) %init(Pages);
+    if (class_getInstanceMethod(NSClassFromString(@"UIStepperHorizontalVisualElement"), @selector(layoutSubviews))) %init(Steppers);
     if (class_getInstanceVariable(bar, "_segmentedControl") && class_getInstanceVariable(bar, "_backgroundEffectView") && Owns(bar, @"sizeThatFits:") && Owns(bar, @"layoutSubviews")
         && Asks(seg, radius) && Owns(object_getClass(seg), radius) && Owns(any, @"setTitleTextAttributes:forState:") && Owns(any, @"setSelectedSegmentTintColor:") && Owns(any, @"setWidth:forSegmentAtIndex:")) { %init(Photos); if (Owns(any, @"_setSelectedSegmentVibrancyEffect:")) %init(PhotosMix); WiderTouches(bar); WatchBars(); }
 }

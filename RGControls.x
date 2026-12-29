@@ -6,7 +6,7 @@
 #import "RGShared.h"
 #import <objc/runtime.h>
 
-static char kFaceKey, kOursKey;
+static char kFaceKey, kOursKey, kTintKey;
 static NSHashTable<UISwitch *> *gSwitches;
 
 static BOOL ControlsOn(void) { return RG.enabled && RG.appOn && RG.controls; }
@@ -67,7 +67,7 @@ static UIColor *OffColour(void) {
 - (void)show:(UISwitch *)s animated:(BOOL)animated {
     BOOL on = s.isOn, moves = _drawn && on != _on;
     BOOL mirrored = s.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-    UIColor *track = on ? (s.onTintColor ?: OnColour()) : OffColour(), *knob = s.thumbTintColor ?: UIColor.whiteColor;
+    UIColor *track = on ? (objc_getAssociatedObject(s, &kTintKey) ?: s.onTintColor ?: OnColour()) : OffColour(), *knob = s.thumbTintColor ?: UIColor.whiteColor;
     CGRect to = CGRectMake(on != mirrored ? kSwitchW - kInset - kKnobW : kInset, kInset, kKnobW, kKnobH);
     CGFloat alpha = s.enabled ? 1 : .5;
     _on = on; _drawn = YES;
@@ -130,7 +130,8 @@ static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch
 - (void)didMoveToWindow { %orig; Safe(^{ ShowSwitch(self, NO); }); }
 - (void)setOn:(BOOL)on animated:(BOOL)animated { %orig; if (Face(self)) Safe(^{ ShowSwitch(self, animated); }); }
 - (void)setEnabled:(BOOL)e { %orig; if (Face(self)) Safe(^{ ShowSwitch(self, NO); }); }
-- (void)setOnTintColor:(UIColor *)c { %orig; if (Face(self)) Safe(^{ ShowSwitch(self, NO); }); }
+// The switch only gives back the colour as it was at the time: in dark mode it stayed the one of light mode.
+- (void)setOnTintColor:(UIColor *)c { %orig; objc_setAssociatedObject(self, &kTintKey, c, OBJC_ASSOCIATION_RETAIN_NONATOMIC); if (Face(self)) Safe(^{ ShowSwitch(self, NO); }); }
 - (void)setThumbTintColor:(UIColor *)c { %orig; if (Face(self)) Safe(^{ ShowSwitch(self, NO); }); }
 // The part that stands out takes touches too, as if they were on the switch itself.
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e { return %orig || (Face(self).superview == self && CGRectContainsPoint(Face(self).frame, p)); }
@@ -266,6 +267,16 @@ static CGRect ThickLine(UISlider *s, CGRect r) {
 %group Sliders
 %hook UISlider
 - (void)didMoveToWindow { %orig; Safe(^{ ShowSlider(self); }); }
+// Light to dark or back: iOS makes its own round knob and thin line again.
+- (void)traitCollectionDidChange:(UITraitCollection *)old {
+    %orig;
+    if (!old || old.userInterfaceStyle == self.traitCollection.userInterfaceStyle || !self.window || ![gSliders containsObject:self]) return;
+    __weak UISlider *me = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UISlider *s = me; if (!s.window) return;
+        Safe(^{ objc_setAssociatedObject(s, &kNoKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); if (Plain(s) || Dressed(s)) SetKnob(s, nil); ShowSlider(s); [s setNeedsLayout]; });
+    });
+}
 - (void)layoutSubviews {
     %orig;
     if (!Dressed(self) && self.window) Safe(^{ ShowSlider(self); });
