@@ -167,6 +167,7 @@ static NSArray<RGControl *> *Others(void) {
         if (![n isKindOfClass:NSString.class] || ([can isKindOfClass:NSSet.class] && ![can containsObject:n])) continue;
         RGControl *c = [RGControl new]; c.ident = n; c.there = ![sHidden containsObject:n] && ([on containsObject:n] || [seen containsObject:n]);
         NSBundle *b = BundleOf(n); c.name = TitleOf(n);
+        if (b && ![NSFileManager.defaultManager fileExistsAtPath:b.bundlePath]) continue;   // its tweak was removed a moment ago; iOS notices that only after a respring
         c.icon = b ? [UIImage imageNamed:@"SettingsIcon" inBundle:b compatibleWithTraitCollection:nil] : nil; for (NSString *k in @[ @"Icon", @"icon", @"AppIcon", @"ModuleIcon" ]) if (b && !c.icon) c.icon = [UIImage imageNamed:k inBundle:b compatibleWithTraitCollection:nil];
         c.icon = WhiteSymbol(c.icon); c.symbol = Symbol(n);
         [out addObject:c];

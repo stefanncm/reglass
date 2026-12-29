@@ -12,10 +12,25 @@ bool RGGlyph(const uint8_t *px, int n, uint8_t *out, int box[4]) {
     else {
         uint8_t *d = calloc((size_t)n * n, 1); if (!d) return false;
         long hist[256] = { 0 }, all = 0; float r = .24f * n;
+        // What its colour should be on a height: between a fourth and three fourths of it. A symbol can reach one side (Notes), rarely both.
+        int y0 = (int)lround(n * .24), y1 = (int)lround(n * .76); float ends[2][3];
+        for (int t = 0; t < 2; t++) for (int c = 0; c < 3; c++) {
+            uint8_t v[10]; int q = 0;   // the middle one of ten
+            for (int k = 0; k < 5; k++) { int yy = t ? y1 - k : y0 + k; v[q++] = px[4 * (yy * n + m + 1) + c]; v[q++] = px[4 * (yy * n + n - 2 - m) + c]; }
+            for (int i = 1; i < 10; i++) for (int j = i; j > 0 && v[j] < v[j - 1]; j--) { uint8_t s = v[j]; v[j] = v[j - 1]; v[j - 1] = s; }
+            ends[t][c] = (v[4] + v[5]) / 2.f;
+        }
         for (int y = 0; y < n; y++) {
             // The colour of the square, on this height (many go from light to dark): at both sides, where no symbol reaches.
-            int yy = y < n * .24 ? (int)lround(n * .24) : y > n * .76 ? (int)lround(n * .76) : y; float bg[3] = { 0 };
-            for (int k = 0; k < 3; k++) for (int c = 0; c < 3; c++) bg[c] += (px[4 * (yy * n + m + k) + c] + px[4 * (yy * n + n - 1 - m - k) + c]) / 6.f;
+            int yy = y < n * .24 ? (int)lround(n * .24) : y > n * .76 ? (int)lround(n * .76) : y; float side[2][3] = { { 0 } }, off[2] = { 0 }, bg[3];
+            for (int c = 0; c < 3; c++) {
+                float should = ends[0][c] + (ends[1][c] - ends[0][c]) * (yy - y0) / (float)(y1 - y0);
+                for (int k = 0; k < 3; k++) { side[0][c] += px[4 * (yy * n + m + k) + c] / 3.f; side[1][c] += px[4 * (yy * n + n - 1 - m - k) + c] / 3.f; }
+                for (int s = 0; s < 2; s++) off[s] = fmaxf(off[s], fabsf(side[s][c] - should));
+                bg[c] = should;
+            }
+            if (off[0] < 14 && off[1] < 14) for (int c = 0; c < 3; c++) bg[c] = (side[0][c] + side[1][c]) / 2;
+            else if (off[0] < 14 || off[1] < 14) for (int c = 0; c < 3; c++) bg[c] = side[off[0] < off[1] ? 0 : 1][c];
             for (int x = m; x < n - m; x++) {
                 if (y < m || y >= n - m) continue;
                 float cx = fminf(fmaxf(x + .5f, r), n - r), cy = fminf(fmaxf(y + .5f, r), n - r);   // its corners are round
