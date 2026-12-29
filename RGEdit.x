@@ -54,19 +54,21 @@ static RGRect2 Raw(id provider, NSString *n) {
     RGRect2 r = ((RGRect2 (*)(id, SEL, id))objc_msgSend)(provider, @selector(layoutRectForIdentifier:), n);
     sRaw = was; return r;
 }
+static int sShift;   // rows that Mic Mode and Video Effects take at the top; the places that are kept don't count them
 // All of them with their places. nil: never edited, iOS decides.
 static NSDictionary<NSString *, NSValue *> *Map(id provider) {
     if (!sPlaces.count || !Upright(provider)) return nil;
     NSDictionary *m = objc_getAssociatedObject(provider, &kMap); if (m) return m;
     NSArray *ids = objc_getAssociatedObject(provider, &kOrder); int n = (int)ids.count; if (!n || n > 200) return nil;
-    RGCell c[200];
+    RGCell c[200]; bool top[200];
     for (int i = 0; i < n; i++) {
+        top[i] = RGForCalls(ids[i]);   // only there during a call: at the top, where iOS has them, and all others go down
         RGRect2 r = Raw(provider, ids[i]); NSArray *p = sPlaces[ids[i]], *z = sSizes[ids[i]];
         if (r.size.width < 1 || r.size.width > kColumns || r.size.height < 1 || r.size.height > 20) return nil;   // not the grid we know
         if (z && r.size.width == 1 && r.size.height == 1) { r.size.width = MIN(MAX([z[0] intValue], 1), 2); r.size.height = MIN(MAX([z[1] intValue], 1), 2); }
         c[i] = (RGCell){ p ? [p[0] intValue] : -1, p ? [p[1] intValue] : -1, (int)r.size.width, (int)r.size.height };
     }
-    RGPlaceRest(c, n, kColumns);
+    sShift = RGPlaceTop(c, top, n, kColumns);
     NSMutableDictionary *all = [NSMutableDictionary new];
     for (int i = 0; i < n; i++) { RGRect2 r = { { (unsigned long long)MAX(c[i].x, 0), (unsigned long long)MAX(c[i].y, 0) }, { (unsigned long long)c[i].w, (unsigned long long)c[i].h } }; all[ids[i]] = [NSValue valueWithBytes:&r objCType:@encode(RGRect2)]; }
     objc_setAssociatedObject(provider, &kMap, all, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -286,7 +288,9 @@ static void Settle(BOOL calm) {   // everything to its place, with what is drawn
 // Where all are now becomes theirs for good.
 static void Keep(void) {
     id p = Provider(); NSArray *ids = objc_getAssociatedObject(p, &kOrder); NSDictionary *m = Map(p); NSMutableDictionary *n = [NSMutableDictionary new];
-    for (NSString *i in ids) { if (RGForCalls(i)) continue; RGRect2 r; if (m[i]) [m[i] getValue:&r size:sizeof r]; else r = Raw(p, i); n[i] = @[ @(r.origin.x), @(r.origin.y) ]; }
+    unsigned long long up = m ? sShift : ULLONG_MAX;   // before the first edit: as far as iOS has moved them down
+    if (!m) { for (NSString *i in ids) if (!RGForCalls(i)) up = MIN(up, Raw(p, i).origin.y); if (up == ULLONG_MAX) up = 0; }
+    for (NSString *i in ids) { if (RGForCalls(i)) continue; RGRect2 r; if (m[i]) [m[i] getValue:&r size:sizeof r]; else r = Raw(p, i); n[i] = @[ @(r.origin.x), @(r.origin.y >= up ? r.origin.y - up : 0) ]; }
     if (n.count) sPlaces = n;
 }
 
@@ -318,7 +322,7 @@ static void Keep(void) {
 
 @implementation RGEditView {
     NSMutableDictionary<NSString *, RGFrame *> *_frames; UIButton *_add; UIImpactFeedbackGenerator *_soft, *_firm; UISelectionFeedbackGenerator *_tick;
-    UIView *_tile; NSString *_name; CGPoint _from; NSArray *_ids; RGCell _base[200], _now[200]; int _n, _k, _x, _y, _turn, _w, _h; BOOL _size;
+    UIView *_tile; NSString *_name; CGPoint _from; NSArray *_ids; RGCell _base[200], _now[200]; int _n, _k, _x, _y, _turn, _w, _h, _shift; BOOL _size;
 }
 - (instancetype)initWithFrame:(CGRect)f {
     if (!(self = [super initWithFrame:f])) return nil;
@@ -369,6 +373,7 @@ static void Keep(void) {
         Keep(); Forget();
         id p = Provider(); NSDictionary *m = Map(p); _ids = objc_getAssociatedObject(p, &kOrder); _n = (int)_ids.count; _k = -1; if (!m || _n > 200) { g.enabled = NO; g.enabled = YES; return; }
         for (int i = 0; i < _n; i++) { RGRect2 r; [m[_ids[i]] getValue:&r size:sizeof r]; _base[i] = (RGCell){ (int)r.origin.x, (int)r.origin.y, (int)r.size.width, (int)r.size.height }; if ([_ids[i] isEqualToString:n]) { _k = i; sDraggedAt = r; } }
+        _shift = sShift;
         if (_k < 0) { g.enabled = NO; g.enabled = YES; return; }
         memcpy(_now, _base, sizeof _now); _x = _base[_k].x; _y = _base[_k].y;
         _tile = t; _name = n; sDragged = n; [t.superview bringSubviewToFront:t]; [self bringSubviewToFront:_frames[n]]; _from = _frames[n].center;
@@ -386,7 +391,7 @@ static void Keep(void) {
         // The cell under its upper left corner, and only once the finger has stayed a moment: else everything runs about.
         RGRect2 a = { { 0, 0 }, { 1, 1 } }, b = { { 1, 1 }, { 1, 1 } }; CGRect o = FrameOf(a), s = FrameOf(b); CGFloat dx = s.origin.x - o.origin.x, dy = s.origin.y - o.origin.y; if (dx < 10 || dy < 10) return;
         int x = _base[_k].x + (int)lround(by.x / dx), y = _base[_k].y + (int)lround(by.y / dy), rows = MAX([self rows], RGPlaceRows(_base, _n));
-        x = MIN(MAX(x, 0), kColumns - _base[_k].w); y = MIN(MAX(y, 0), rows - _base[_k].h);
+        x = MIN(MAX(x, 0), kColumns - _base[_k].w); y = MAX(MIN(y, rows - _base[_k].h), _shift);
         if (x == _x && y == _y) return;
         _x = x; _y = y; int mine = ++_turn; __weak RGEditView *me = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ RGEditView *v = me; if (v && v->_turn == mine && v->_tile) [v makeRoom:rows]; });
@@ -424,14 +429,17 @@ static void Keep(void) {
 }
 - (void)makeRoom:(int)rows {
     RGCell c[200]; memcpy(c, _base, sizeof c); c[_k].w = _w; c[_k].h = _h;
-    if (!RGPlaceMove(c, _n, _k, _x, _y, kColumns, rows)) return;   // no room: all stay as they are
+    RGCell a[200]; int m = 0, k = 0;   // without Mic Mode and Video Effects: nothing goes beside them, and they stay
+    for (int i = 0; i < _n; i++) if (!RGForCalls(_ids[i])) { if (i == _k) k = m; a[m] = c[i]; a[m++].y -= _shift; }
+    if (!RGPlaceMove(a, m, k, _x, _y - _shift, kColumns, rows - _shift)) return;   // no room: all stay as they are
+    m = 0; for (int i = 0; i < _n; i++) if (!RGForCalls(_ids[i])) { c[i] = a[m++]; c[i].y += _shift; }
     if (!memcmp(c, _now, _n * sizeof *c)) return;
     memcpy(_now, c, sizeof _now); [self write]; [_tick selectionChanged]; [_tick prepare];
     Settle(YES);
 }
 - (void)write {
     if (_size) { if (_now[_k].w * _now[_k].h > 1) sSizes[_ids[_k]] = @[ @(_now[_k].w), @(_now[_k].h) ]; else [sSizes removeObjectForKey:_ids[_k]]; }
-    for (int i = 0; i < _n; i++) if (!RGForCalls(_ids[i])) sPlaces[_ids[i]] = @[ @(_now[i].x), @(_now[i].y) ]; Forget(); }
+    for (int i = 0; i < _n; i++) if (!RGForCalls(_ids[i])) sPlaces[_ids[i]] = @[ @(_now[i].x), @(MAX(_now[i].y - _shift, 0)) ]; Forget(); }
 
 - (void)remove:(UIButton *)b {
     RGFrame *f = (RGFrame *)b.superview; NSString *n = f.ident; if (!n || _tile) return;

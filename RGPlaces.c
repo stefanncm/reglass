@@ -23,6 +23,18 @@ void RGPlaceRest(RGCell *c, int n, int cols) {
     }
 }
 
+int RGPlaceTop(RGCell *c, const bool *top, int n, int cols) {
+    if (n > MOST) n = MOST;
+    RGCell a[MOST]; int m = 0, rows = 0;
+    for (int t = 1; t >= 0; t--) {   // first those of the top among themselves, then the rest as if they weren't there
+        m = 0; for (int i = 0; i < n; i++) if (top[i] == (t == 1)) a[m++] = c[i];
+        RGPlaceRest(a, m, cols);
+        int down = t ? 0 : rows; if (t) rows = RGPlaceRows(a, m);
+        m = 0; for (int i = 0; i < n; i++) if (top[i] == (t == 1)) { c[i] = a[m++]; if (c[i].x >= 0) c[i].y += down; }
+    }
+    return rows;
+}
+
 bool RGPlaceMove(RGCell *c, int n, int k, int x, int y, int cols, int rows) {
     if (n > MOST || k < 0 || k >= n) return false;
     RGCell old[MOST]; memcpy(old, c, n * sizeof *c);
