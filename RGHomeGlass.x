@@ -48,7 +48,7 @@ static BOOL Owns(NSString *cls, NSString *sel, unsigned args) {
 
 // --------------------------------------------------------------- the pane ---
 
-typedef NS_ENUM(int, RGPart) { RGPartNone, RGPartModule, RGPartNote, RGPartBack, RGPartDock, RGPartPill, RGPartIcon, RGPartFolder, RGPartSearch, RGPartPod, RGPartWidget, RGPartName, RGPartPlate, RGPartButton, RGPartCount };
+typedef NS_ENUM(int, RGPart) { RGPartNone, RGPartModule, RGPartNote, RGPartBack, RGPartDock, RGPartPill, RGPartIcon, RGPartFolder, RGPartSearch, RGPartPod, RGPartWidget, RGPartName, RGPartPlate, RGPartButton, RGPartStack, RGPartCount };
 
 // Its shape is being animated.
 static BOOL Moving(CALayer *l) {
@@ -119,6 +119,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
     float g = RG.glass, white, alpha;
     if (_part == RGPartModule) { white = 1; alpha = .46f + .12f * g; }
     else if (_part == RGPartBack) { white = 0; alpha = .45f; }
+    else if (_part == RGPartStack) { white = 0; alpha = 0; }    // the first card of a stack: iOS's own material, see Stacked()
     else if (_part == RGPartWidget) { white = 1; alpha = 0; }   // a widget keeps its own look: only the edge
     else {   // measured on the SE and the 15 Pro: Dock .5, folder .35. A closed folder is like the
         // Dock; next to black, as on the SE among dark icons, was too dark among coloured ones (0.2.53)
@@ -150,7 +151,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
     if (_rim.hidden) return;
     CGFloat r = MIN(_r, MIN(b.size.width, b.size.height) / 2), q = r / b.size.height;
     // Bright at the top and bottom, almost nothing along the sides.
-    float s = (float)MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote ? .32f + .18f * (1 - RG.noteGlass) : _part == RGPartIcon ? .28f : _part >= RGPartDock ? .32f : 1);
+    float s = (float)MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote || _part == RGPartStack ? .32f + .18f * (1 - RG.noteGlass) : _part == RGPartIcon ? .28f : _part >= RGPartDock ? .32f : 1);
     id (^w)(float) = ^id(float a) { return (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(a * s, 1)].CGColor; };
     CAGradientLayer *g = (CAGradientLayer *)_rim.layer;
     [CATransaction begin];
@@ -237,6 +238,7 @@ static RGPart PartOf(UIView *m) {
         else if ([up isEqualToString:@"SBFolderIconImageView"]) p = RGPartIcon;
         else if ([up isEqualToString:@"SBFolderBackgroundView"]) p = RGPartFolder;
         else if (InStack(m)) p = RGPartPlate;
+        else if ([up hasPrefix:@"NC"] && [up hasSuffix:@"SummaryPlatterView"]) p = RGPartStack;   // "While in Do Not Disturb"
         else if ([up containsString:@"PLPlatterView"]) {
             for (UIView *s = m.superview.superview; s && p == RGPartNone; s = s.superview)
                 if ([NSStringFromClass(s.class) containsString:@"NCNotificationShortLookView"]) p = RGPartNote;
@@ -244,6 +246,25 @@ static RGPart PartOf(UIView *m) {
     }
     objc_setAssociatedObject(m, &kPart, @(p), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return p;
+}
+
+// Cards lying on each other. Through a card of glass the ones behind it are seen, and where they overlap it gets black (up
+// to 0.3.9 there was a black strip under "While in Do Not Disturb"). iOS's own material shows only the wallpaper, whatever
+// lies between, and has the same shade. So the cards behind stay as iOS has them, and the first one gets only the edge.
+static UIView *DimmerIn(UIView *v, int depth) {   // iOS lays it over a card for as long as that is behind another
+    static Class c; if (!c) c = NSClassFromString(@"NCNotificationListStackDimmingOverlayView");
+    if (!c) return nil;
+    for (UIView *k in v.subviews) if ([k isKindOfClass:c]) return k;
+    if (depth > 0) for (UIView *k in v.subviews) { UIView *f = DimmerIn(k, depth - 1); if (f) return f; }
+    return nil;
+}
+static BOOL Dimmed(UIView *d) { return d && !d.hidden && d.alpha > .02; }
+static BOOL IsCard(UIView *v) { NSString *n = NSStringFromClass(v.class); return [n hasPrefix:@"NCNotificationList"] && [n hasSuffix:@"Cell"]; }
+static int Stacked(UIView *m) {   // 1: behind another one, 2: the first of several
+    if (Dimmed(DimmerIn(m.superview, 0))) return 1;
+    UIView *card = m.superview; for (int i = 0; card && !IsCard(card); i++, card = card.superview) if (i > 9) return 0;
+    for (UIView *k in card.superview.subviews) if (k != card && !k.hidden && k.alpha > .05 && IsCard(k) && Dimmed(DimmerIn(k, 6))) return 2;
+    return 0;
 }
 
 static CGFloat RadiusOf(UIView *v) {
@@ -341,10 +362,11 @@ static void WidgetAround(UIView *v);
 static void Dress(UIView *m) {
     RGPane *pane = PaneOf(m);
     RGPart p = m.window ? PartOf(m) : RGPartNone;
+    if (p == RGPartNote) { int k = Stacked(m); if (k) p = k == 1 ? RGPartNone : RGPartStack; }
     if (p == RGPartPlate) { WidgetAround(m); return; }   // the glass belongs to the widget's place, not to iOS's material there
     CGSize z = m.bounds.size;
     BOOL on = p == RGPartModule ? CCOn() && z.width >= 30 && z.height >= 30 && Same(z, m.superview.bounds.size) :
-              p == RGPartNote   ? NotesOn() && z.width >= 20 && z.height >= 20 :
+              p == RGPartNote || p == RGPartStack ? NotesOn() && z.width >= 20 && z.height >= 20 :
               p == RGPartBack   ? CCOn() :
               p == RGPartDock || p == RGPartPill   ? RG.enabled && RG.dock && z.width >= 20 && z.height >= 20 :
               p == RGPartIcon || p == RGPartFolder ? RG.enabled && RG.folders && z.width >= 20 && z.height >= 20 :
@@ -384,6 +406,28 @@ static void Dress(UIView *m) {
         [pane colour];
     }];
     if (p == RGPartNote && DarkUnder(pane) && [NSStringFromClass(m.superview.class) isEqualToString:@"NCToggleControl"]) WhiteCross(m.superview);
+}
+
+// A card comes to lie behind another one, or is free again: all of that list anew.
+static void DressAll(UIView *v, int depth) {
+    static Class mt; if (!mt) mt = NSClassFromString(@"MTMaterialView");
+    for (UIView *k in v.subviews) {
+        if ([k isKindOfClass:mt]) { if (!objc_getAssociatedObject(k, &kOurs)) Dress(k); }
+        else if (depth > 0) DressAll(k, depth - 1);
+    }
+}
+static void HookStacks(void) {
+    Class c = NSClassFromString(@"NCNotificationListStackDimmingOverlayView"); SEL s = @selector(setAlpha:);
+    Method m = c ? class_getInstanceMethod(c, s) : NULL; if (!m) return;
+    BOOL own = m != class_getInstanceMethod(class_getSuperclass(c), s);
+    void (*was)(id, SEL, CGFloat) = (void *)(own ? method_getImplementation(m) : class_getMethodImplementation(class_getSuperclass(c), s));
+    IMP now = imp_implementationWithBlock(^(UIView *me, CGFloat a) {
+        BOOL before = Dimmed(me); was(me, s, a);
+        if (Dimmed(me) == before || !me.window) return;
+        UIView *card = me.superview; for (int i = 0; card && !IsCard(card) && i < 10; i++) card = card.superview;
+        if (IsCard(card)) TRY(DressAll(card.superview, 8));
+    });
+    if (own) method_setImplementation(m, now); else class_addMethod(c, s, now, method_getTypeEncoding(m));
 }
 
 // --------------------------------------------------- round modules (GlassKit 27) ---
@@ -1312,6 +1356,7 @@ void RGStartHomeGlass(void) {
     if (!Owns(m, @"layoutSubviews", 0) || !Owns(m, @"didMoveToWindow", 0) || !Owns(m, @"setWeighting:", 1) || !Owns(m, corner, 1)) return;
     %init(Materials);
     if (Owns(m, @"_reduceMotionStatusDidChange", 0)) %init(MotionSwitch);
+    if (RG.notifications) HookStacks();
     if (RG.dock && Owns(@"SBDockView", @"setBackgroundAlpha:", 1)) %init(DockAlpha);
     if (RG.folders) HookFolders();
     if (RG.dock) { NoJump(@"SBHSearchPillView"); NoJump(@"_UIPageControlIndicatorContentView"); }
