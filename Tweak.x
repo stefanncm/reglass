@@ -316,6 +316,35 @@ static void ResetTabBar(UITabBar *b, RGTabState *s) {
     [b setNeedsLayout];   // iOS's own places again
 }
 
+// The tabs from left to right. As the app lists them: while the bar is small they all stand on one spot, and from where they are
+// they came back in another order (Sileo, 0.3.16). Should iOS not say which button belongs to which tab: from where they are, or
+// as they were when that could still be told.
+static void Order(UITabBar *b, NSMutableArray<UIView *> *buttons) {
+    static char kRank;
+    NSMapTable<UIView *, NSNumber *> *rank = [NSMapTable weakToStrongObjectsMapTable];
+    BOOL back = b.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    NSInteger i = 0;
+    for (UITabBarItem *t in b.items) {
+        id v = nil; @try { v = [t respondsToSelector:NSSelectorFromString(@"view")] ? [t valueForKey:@"view"] : nil; } @catch (NSException *e) {}
+        if ([v isKindOfClass:UIView.class] && [buttons containsObject:v]) [rank setObject:@(back ? -i : i) forKey:v];
+        i++;
+    }
+    if (rank.count != buttons.count) {
+        [buttons sortUsingComparator:^NSComparisonResult(UIView *x, UIView *y) { return [@(x.center.x) compare:@(y.center.x)]; }];
+        BOOL apart = YES;
+        for (NSUInteger k = 1; k < buttons.count; k++) if (buttons[k].center.x - buttons[k - 1].center.x < 12) apart = NO;
+        NSMapTable *was = objc_getAssociatedObject(b, &kRank);
+        BOOL all = was != nil; for (UIView *v in buttons) if (![was objectForKey:v]) all = NO;
+        if (apart || !all) {
+            if (!apart) return;
+            [rank removeAllObjects];
+            for (NSUInteger k = 0; k < buttons.count; k++) [rank setObject:@(k) forKey:buttons[k]];
+        } else rank = was;
+    }
+    objc_setAssociatedObject(b, &kRank, rank, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [buttons sortUsingComparator:^NSComparisonResult(UIView *x, UIView *y) { return [[rank objectForKey:x] compare:[rank objectForKey:y]]; }];
+}
+
 // Runs after iOS has laid the bar out.
 static void LayoutTabBar(UITabBar *b) {
     RGTabState *s = TabState(b, NO);
@@ -328,7 +357,7 @@ static void LayoutTabBar(UITabBar *b) {
     }
     NSInteger n = buttons.count;
     if (n < 1 || extra || b.bounds.size.width < 200 || b.bounds.size.height < kTabHeight + kTabMargin - 1) { if (s) ResetTabBar(b, s); return; }
-    [buttons sortUsingComparator:^NSComparisonResult(UIView *x, UIView *y) { return [@(x.center.x) compare:@(y.center.x)]; }];
+    Order(b, buttons);
 
     // Has the app drawn its own tabs over iOS's?
     BOOL empty = YES;
