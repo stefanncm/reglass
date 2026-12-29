@@ -73,17 +73,17 @@ static UISlider *FindSlider(UIView *v) {
         label = [UILabel new];
         label.tag = 4927;
         label.textAlignment = NSTextAlignmentRight;
-        label.translatesAutoresizingMaskIntoConstraints = NO;
         [header.contentView addSubview:label];
-        [NSLayoutConstraint activateConstraints:@[
-            [label.trailingAnchor constraintEqualToAnchor:header.contentView.layoutMarginsGuide.trailingAnchor],
-            [label.widthAnchor constraintEqualToConstant:60],
-            [label.bottomAnchor constraintEqualToAnchor:header.contentView.bottomAnchor constant:-6] ]];
+        label.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
     }
     float range = slider.maximumValue - slider.minimumValue;
     label.font = title.font ?: [UIFont systemFontOfSize:13];
     label.textColor = title.textColor ?: UIColor.secondaryLabelColor;
     label.text = [NSString stringWithFormat:@"%d%%", range > 0 ? (int)lroundf((slider.value - slider.minimumValue) / range * 100) : 0];
+    // Placed by hand, on the line of the title: with constraints in it iOS may measure the title too low, right under the text above.
+    CGRect box = header.contentView.bounds, at = title ? [title convertRect:title.bounds toView:header.contentView] : CGRectZero;
+    CGFloat w = 70, h = ceil(label.font.lineHeight), end = CGRectGetMaxX(box) - header.contentView.layoutMargins.right;
+    label.frame = CGRectMake(end - w, at.size.height > 0 ? CGRectGetMidY(at) - h / 2 : CGRectGetMaxY(box) - h - 6, w, h);
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {

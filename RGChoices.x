@@ -6,6 +6,7 @@
 // touches, dragging, VoiceOver and telling the app stay iOS's.
 #import "RGShared.h"
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 static BOOL On(void) { return RG.enabled && RG.appOn && RG.controls; }
 static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); } }
@@ -50,6 +51,100 @@ static void NoLines(UISegmentedControl *s) {
     }
 }
 
+// The grey of the bar. iOS puts it together from a picture for each choice and one for each line. In Settings some of
+// those stayed away and the lines left gaps (0.3.39). iOS 27 has one even bar: iOS's pieces are empty, one view behind
+// them is the grey. Decided once per app, as iOS keeps its pictures.
+@interface RGBarGrey : UIView
+@end
+@implementation RGBarGrey
+@end
+
+static BOOL gCanGrey;   // iOS asks for its pieces the way we know
+static BOOL Greys(void) { static int g = -1; if (g < 0 && gCanGrey) g = On(); return g == 1; }
+static BOOL Floating(UIView *s);
+
+static UIImage *Empty(UIImage *i) {
+    if (![i isKindOfClass:UIImage.class] || i.size.width <= 0 || i.size.height <= 0) return i;
+    UIGraphicsImageRendererFormat *f = [UIGraphicsImageRendererFormat preferredFormat];
+    f.scale = i.scale; f.opaque = NO;
+    UIImage *e = [[[UIGraphicsImageRenderer alloc] initWithSize:i.size format:f] imageWithActions:^(UIGraphicsImageRendererContext *c) {}];
+    return [[e resizableImageWithCapInsets:i.capInsets resizingMode:i.resizingMode] imageWithAlignmentRectInsets:i.alignmentRectInsets];
+}
+
+static void Grey(UISegmentedControl *s) {
+    RGBarGrey *g = nil;
+    for (UIView *k in s.subviews) if ([k isKindOfClass:RGBarGrey.class]) { g = (RGBarGrey *)k; break; }
+    SEL clear = NSSelectorFromString(@"transparentBackground");
+    BOOL want = Greys() && Usual(object_getClass(s)) && !Floating(s) && s.numberOfSegments > 0
+        && ![s backgroundImageForState:UIControlStateNormal barMetrics:UIBarMetricsDefault]
+        && !([s respondsToSelector:clear] && ((BOOL (*)(id, SEL))objc_msgSend)(s, clear));
+    if (!want) { [g removeFromSuperview]; return; }
+    if (!g) {
+        g = [RGBarGrey new];
+        g.userInteractionEnabled = NO;
+        g.backgroundColor = UIColor.tertiarySystemFillColor;
+        g.layer.cornerCurve = kCACornerCurveContinuous;
+    }
+    if (g.superview != s || s.subviews.firstObject != g) [s insertSubview:g atIndex:0];
+    CGRect b = s.bounds;
+    if (!CGRectEqualToRect(g.frame, b)) g.frame = b;
+    CGFloat r = MIN(b.size.width, b.size.height) / 2;
+    if (fabs(g.layer.cornerRadius - r) > .1) g.layer.cornerRadius = r;
+}
+
+// Every choice the finger reaches is felt, also one that is tapped. The bar itself moves as iOS 17 has it: iOS 27.0.1 does the
+// same (Weather, Health: the name under the finger goes dim, the pill comes up at the new place when the finger lets go).
+static id Held(id o, const char *name, Class c) {
+    Ivar i = o ? class_getInstanceVariable(object_getClass(o), name) : NULL;
+    id v = i ? object_getIvar(o, i) : nil;
+    return [v isKindOfClass:c] ? v : nil;
+}
+static UIImpactFeedbackGenerator *Tick(void) {
+    if (!RG.tabTap) return nil;
+    UIImpactFeedbackGenerator *t = [[UIImpactFeedbackGenerator alloc] initWithStyle:RG.tabTap == 1 ? UIImpactFeedbackStyleLight : RG.tabTap == 2 ? UIImpactFeedbackStyleMedium : UIImpactFeedbackStyleHeavy];
+    [t prepare];
+    return t;
+}
+
+static UIImpactFeedbackGenerator *gTick;   // for the finger that is on a bar now
+static NSInteger gAt; static BOOL gFelt;
+static NSInteger Under(UISegmentedControl *s, NSSet<UITouch *> *t) {
+    CGPoint p = [t.anyObject locationInView:s]; NSInteger i = 0;
+    if (p.y < -40 || p.y > s.bounds.size.height + 40) return -1;
+    for (UIView *v in Held(s, "_segments", NSArray.class)) {
+        if (![v isKindOfClass:UIView.class]) return -1;
+        CGRect f = [v convertRect:v.bounds toView:s];
+        if (p.x >= CGRectGetMinX(f) && p.x < CGRectGetMaxX(f)) return [s isEnabledForSegmentAtIndex:i] ? i : -1;
+        i++;
+    }
+    return -1;
+}
+
+%group Tapped
+%hook UISegmentedControl
+- (void)touchesBegan:(NSSet *)t withEvent:(UIEvent *)e {
+    %orig;
+    Safe(^{ gTick = On() && !self.momentary && Usual(object_getClass(self)) ? Tick() : nil; gAt = Under(self, t); gFelt = NO; });
+}
+- (void)touchesMoved:(NSSet *)t withEvent:(UIEvent *)e {
+    %orig;
+    if (gTick) Safe(^{ NSInteger k = Under(self, t); if (k >= 0 && k != gAt) { gAt = k; gFelt = YES; [gTick impactOccurred]; [gTick prepare]; } });
+}
+- (void)touchesEnded:(NSSet *)t withEvent:(UIEvent *)e {
+    NSInteger was = self.selectedSegmentIndex; UIImpactFeedbackGenerator *tick = gTick; gTick = nil;
+    %orig;
+    if (tick && !gFelt && self.selectedSegmentIndex != was) [tick impactOccurred];
+}
+- (void)touchesCancelled:(NSSet *)t withEvent:(UIEvent *)e { gTick = nil; %orig; }
+%end
+%end
+
+%group Greyed
+%hook UISegmentedControl
++ (id)_modernDividerImageBackground:(BOOL)b traitCollection:(id)t tintColor:(id)c size:(int)size { id i = %orig; return Greys() && Usual(self) ? Empty(i) : i; }
+%end
+%end
+
 %group Pages
 %hook UISegmentedControl
 + (double)_cornerRadiusForTraitCollection:(UITraitCollection *)t size:(int)size {
@@ -69,7 +164,7 @@ static void NoLines(UISegmentedControl *s) {
     gSeen[selected ? 0 : 1] = most.height;
     id image = %orig;
     gRoom = before;
-    return image;
+    return !selected && Greys() && Usual(self) ? Empty(image) : image;
 }
 - (CGSize)sizeThatFits:(CGSize)f { return Taller(self, %orig); }
 - (CGSize)_intrinsicSizeWithinSize:(CGSize)f { return Taller(self, %orig); }
@@ -78,7 +173,7 @@ static void NoLines(UISegmentedControl *s) {
     // An app's bar may be lower than iOS's: never rounder than a half circle.
     CGFloat half = self.bounds.size.height / 2;
     if (On() && half > 5 && self.layer.cornerRadius > half + .1) self.layer.cornerRadius = half;
-    Safe(^{ NoLines(self); });
+    Safe(^{ if (!Greys()) NoLines(self); Grey(self); });
 }
 %end
 %end
@@ -320,7 +415,12 @@ void RGStartChoices(void) {
     NSString *picture = @"_modernBackgroundSelected:shadow:maximumSize:highlighted:traitCollection:tintColor:size:";
     Class kinds = any ? object_getClass(any) : Nil;
     if (Asks(any, radius) && Asks(any, inset) && Owns(any, @"layoutSubviews") && Owns(any, @"sizeThatFits:") && Owns(any, @"_intrinsicSizeWithinSize:") && Takes(any, @"_intrinsicSizeWithinSize:", 2, "{CGSize=dd}")
-        && Takes(kinds, picture, 3, "q") && Takes(kinds, picture, 4, "{CGSize=dd}") && Takes(kinds, picture, 8, "i")) %init(Pages);
+        && Takes(kinds, picture, 3, "q") && Takes(kinds, picture, 4, "{CGSize=dd}") && Takes(kinds, picture, 8, "i")) {
+        NSString *line = @"_modernDividerImageBackground:traitCollection:tintColor:size:";
+        if (Takes(kinds, line, 2, "B") && Takes(kinds, line, 5, "i")) { gCanGrey = YES; %init(Greyed); }
+        %init(Pages);
+        if (Owns(any, @"touchesBegan:withEvent:") && Owns(any, @"touchesMoved:withEvent:") && Owns(any, @"touchesEnded:withEvent:") && Owns(any, @"touchesCancelled:withEvent:")) %init(Tapped);
+    }
     if (class_getInstanceMethod(NSClassFromString(@"UIStepperHorizontalVisualElement"), @selector(layoutSubviews))) %init(Steppers);
     if (class_getInstanceMethod(NSClassFromString(@"UISegment"), NSSelectorFromString(@"_effectiveDisableShadow"))) %init(PillShadow);
     if (class_getInstanceVariable(bar, "_segmentedControl") && class_getInstanceVariable(bar, "_backgroundEffectView") && Owns(bar, @"sizeThatFits:") && Owns(bar, @"layoutSubviews")

@@ -549,7 +549,7 @@ static void Elastic(UIView *v, CGSize whole, int depth) {
                 CGFloat px = 1 / UIScreen.mainScreen.scale;
                 r = floor(r / px) * px - px;
                 if (fabs(now - r) > .01) { Round(s, r); if (fabs(s.layer.cornerRadius - r) > .01) s.layer.cornerRadius = r; }
-            } else if (now > 0 && (now > r + .01 || Differs(s, r))) Round(s, r);
+            } else if (now > 0 && (fabs(now - r) > .05 || Differs(s, r))) Round(s, r);   // also a little larger again when it lets go
         }
         if (depth > 0) Elastic(s, whole, depth - 1);
     }
@@ -668,6 +668,8 @@ static void RoundTile(UIView *tile) {
             if (Differs(tile, r)) Round(tile, r);
             // Small tiles cut their contents too: some buttons keep putting their own corners back.
             BOOL small = MAX(full.width, full.height) <= 170;
+            // Not the sliders: pulled past its end one gets longer than its place, and the old outline cut it off, with hard corners (0.3.39). It has its own round ends.
+            if (MAX(full.width, full.height) >= 1.8 * MIN(full.width, full.height) && HasSlider(tile, 5)) { small = NO; if (tile.layer.masksToBounds) tile.layer.masksToBounds = NO; objc_setAssociatedObject(tile, &kClip, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
             if (small && !tile.layer.masksToBounds) { tile.layer.masksToBounds = YES; objc_setAssociatedObject(tile, &kClip, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
             else if (!small && objc_getAssociatedObject(tile, &kClip)) { tile.layer.masksToBounds = NO; objc_setAssociatedObject(tile, &kClip, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
             RoundInside(tile, full, r, 10);
