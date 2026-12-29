@@ -37,7 +37,9 @@ static RGMaterial MaterialFor(RGStyle style, BOOL dark) {
     // On the Home Screen the menu of an icon is the same glass as the Dock, which is iOS's own material with
     // black over it (RGHomeGlass.x): .5 of what is behind it, less of its colour, darker towards the right.
     if (RGInHome) return Mix((RGMaterial){ 5.f / 255, .53f, .55f, 3 }, (RGMaterial){ 5.f / 255, .25f, .28f, 12 }, RG.glass);
-    RGMaterial clear  = {  9.f / 255, .55f,  .90f,  3 };
+    // On black the clearest glass is 27 on the SE too, just as in the middle of the slider; here it was 9 and could hardly be seen (0.3.23).
+    // Over something bright it stays as it was.
+    RGMaterial clear  = { 27.f / 255, .48f,  .90f,  3 };
     RGMaterial normal = { 27.f / 255, .092f, .449f, 12 };
     RGMaterial tinted = { 32.f / 255, .02f,  .10f,  12 };
     return RG.glass < .5f ? Mix(clear, normal, RG.glass * 2) : Mix(normal, tinted, RG.glass * 2 - 1);
