@@ -836,15 +836,15 @@ static const CGFloat kGap = -4, kMore = 0;
 // notifications there are, nor whether a finger is there, nor which way it goes. (0.2.97 to 0.3.2 tried to know better.)
 // iOS 17 now and then puts its list somewhere else for a frame or two, and when a finger takes it, 150 points lower than it
 // was, until the finger has caught up. The clock doesn't go along with a jump: it waits, then walks there.
-static void FollowTitle(CGFloat top, CGFloat most) {
+static void FollowTitle(CGFloat top, CGFloat most, CFTimeInterval n) {
     static CFTimeInterval asked, since; static CGFloat lowest; static BOOL leapt;
-    CFTimeInterval n = CACurrentMediaTime(); CGFloat dt = MIN(MAX(n - asked, 0), 1 / 30.);
+    CGFloat dt = MIN(MAX(n - asked, 0), 1 / 30.);
     BOOL late = n - asked > .5; asked = n;
     top = MAX(MIN(top, most), 0);   // further away it makes no difference
     if (sAt > 1e5 || late) { sAt = top; sChase = leapt = NO; since = 0; return; }
     if (sAt > most) sAt = most;
     CGFloat off = top - sAt;
-    if (!sChase && !since && fabs(off) <= MAX(40, 6000 * dt)) { sAt = top; leapt = NO; return; }   // the rule: exactly along with it
+    if (!sChase && !since && fabs(off) <= MAX(110, 6000 * dt)) { sAt = top; leapt = NO; return; }   // the rule: exactly along with it
     if (!sChase) {
         if (!since) { since = n; leapt = sTouch && off > 0; lowest = top; }
         if (fabs(off) < 3) { sAt = top; since = 0; leapt = NO; return; }   // back again, or caught up with
@@ -859,36 +859,56 @@ static void FollowTitle(CGFloat top, CGFloat most) {
     sAt += off * (1 - exp(-dt / .08));
     if (fabs(top - sAt) < 1.5) { sAt = top; sChase = NO; }
 }
-// When the finger lets go iOS puts the list where it will end at once, and what is seen goes there on a spring that none of
-// the layers tells about (0.3.5 took it for a jump: the clock bounced, and came back sooner than the title). Measured on a
-// recording frame by frame: a spring without any bounce that takes .4 s
-// (nine of them in four recordings, never more than 2 points off), and starts as fast as the finger was. Only the place
-// in the list does that; what is scrolled is where it says.
+// iOS puts the list where it belongs at once, and what is seen goes there on a spring that none of the layers tells about.
+// Not only when the finger lets go (0.3.6) but also under it: in a flick the title is up to 130 points behind. Measured on a
+// recording and a report of the same moment, frame by frame: always the same spring, .5 s without any bounce, about 1 point
+// off. Only two things are where they say: what is scrolled, and the list while it is pulled up from below.
 static UIView *Scroller(UIView *v, int depth) {
     if ([NSStringFromClass(v.class) isEqualToString:@"NCNotificationListView"]) return v;
     for (UIView *k in depth > 0 ? v.subviews : @[]) { UIView *f = Scroller(k, depth - 1); if (f) return f; }
     return nil;
 }
-static CGFloat sSpring;   // what is still to go, for the report
-static CGFloat Settle(CGFloat top, CGFloat scrolled) {
-    static CFTimeInterval last, speedAt; static CGFloat was, speedWas, speed, off, rush; static BOOL held;
-    const double w = 2 * M_PI / .4;
-    CFTimeInterval n = CACurrentMediaTime(); double dt = n - last; last = n;
-    CGFloat place = top + scrolled;
-    if (top > 1e5 || dt > .3) { off = rush = speed = 0; was = speedWas = place; speedAt = n; held = sTouch; sSpring = 0; return top; }
-    double c = rush + w * off, e = exp(-w * dt);
-    off = (off + c * dt) * e; rush = (rush - w * c * dt) * e;
-    CGFloat step = place - was; was = place;
-    if (!sTouch && fabs(step) > 25) { off -= step; if (held) rush += speed; }
-    if (sTouch) {
-        if (!held) { speed = 0; speedWas = place; speedAt = n; }
-        else if (n - speedAt > .006) { speed = .4 * speed + .6 * MIN(MAX((place - speedWas) / (n - speedAt), -6000), 6000); speedWas = place; speedAt = n; }
+static CGFloat sSpring;   // how far it is from where iOS has put it, for the report
+#define kGone 1e6
+static CGFloat Settle(CGFloat top, CGFloat scrolled, CGFloat high, BOOL touch, CFTimeInterval n) {
+    static CFTimeInterval last; static double x, v, goal; static BOOL live, pulled, gone;
+    const double w = 2 * M_PI / .5;
+    double dt = n - last; last = n;
+    BOOL away = top > 1e5;
+    double place = away ? high * .466 : top + scrolled;   // swiped away: down there, while it fades
+    if (dt > .5) live = NO;
+    if (!live) {
+        gone = away; if (away) { sSpring = 0; return kGone; }
+        live = YES; pulled = touch; x = goal = place; v = 0; sSpring = 0;
+        return top;
     }
-    held = sTouch;
-    if (fabs(off) > 900) off = rush = 0;
-    if (fabs(off) < .3 && fabs(rush) < 6) off = rush = 0;
-    sSpring = off;
-    return top + off;
+    double c = v + w * (x - goal), e = exp(-w * dt);
+    x = goal + (x - goal + c * dt) * e; v = (v - w * c * dt) * e;
+    if (gone && !away && touch) pulled = YES;
+    if (!touch || away) pulled = NO;
+    gone = away; goal = place;
+    if (pulled) { x = place; v = 0; }
+    if (away && fabs(x - goal) < 4) { live = NO; sSpring = 0; return kGone; }
+    const double lead = .005;   // the frame is shown a little later than it is made
+    c = v + w * (x - goal); double seen = goal + (x - goal + c * lead) * exp(-w * lead);
+    sSpring = seen - place;
+    return seen - scrolled;
+}
+// iOS also animates the view the clock is in, the other way than the list. Made up for a frame late, that put the digits up to
+// 25 points too low after the finger was gone (0.3.6). While the clock goes by the list, that view is where it is put, at once.
+static BOOL sOurs;
+static CGFloat Set(CALayer *l, CALayer *sheet) {
+    CGFloat y = 0;
+    for (int i = 0; l && l != sheet && i < 20; i++, l = l.superlayer) y += l.frame.origin.y - l.superlayer.bounds.origin.y;
+    return y;
+}
+static void Still(CALayer *l, CALayer *sheet) {
+    for (int i = 0; l && l != sheet && i < 20; i++, l = l.superlayer)
+        for (NSString *k in l.animationKeys.copy) {
+            CAAnimation *a = [l animationForKey:k];
+            NSString *p = [a isKindOfClass:CAPropertyAnimation.class] ? ((CAPropertyAnimation *)a).keyPath : k;
+            if ([p hasPrefix:@"position"] || [p hasPrefix:@"transform"] || [p hasPrefix:@"bounds"]) [l removeAnimationForKey:k];
+        }
 }
 static BOOL Wanted(UIView **time, UIView **screen, double *want) {
     UIView *t = nil; for (UIView *k in sTimes.allObjects) if (k.window && Sheet(k)) t = k;
@@ -905,7 +925,7 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
         Look(l, HighOf(l, sheet.layer) - Seen(l).bounds.origin.y, 1, 0, high, &top);
         sLowest = sEnd;
         static __weak UIView *scroller; if (!scroller || ![scroller isDescendantOfView:list]) scroller = Scroller(list, 4);
-        top = Settle(top, scroller ? Seen(scroller.layer).bounds.origin.y : 0);
+        top = Settle(top, scroller ? Seen(scroller.layer).bounds.origin.y : 0, high, sTouch, CACurrentMediaTime());
     }
     double w = Taller(); sBare = w;
     RGClock *g = objc_getAssociatedObject(t, &kClock);
@@ -914,14 +934,14 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
         // Measured from where the clock rests, not from where it has scrolled to.
         if (one > 10) {
             double full = w;
-            FollowTitle(top, sTop + full * one + sBelow + kGap + 30);
+            FollowTitle(top, sTop + full * one + sBelow + kGap + 30, CACurrentMediaTime());
             double room = (sAt - kGap - sBelow - sTop) / one;
             sBare = MIN(room, full); w = MAX(sBare, 1);
         }
     } else if (g && !g.hidden && !CGRectIsNull(g.ink)) {   // the list is gone: back to its full height
         CGFloat one = g.ink.size.height / sNow, most = sTop + w * one + sBelow + kGap + 30;
         if (one > 10) {
-            FollowTitle(1e6, most);
+            FollowTitle(1e6, most, CACurrentMediaTime());
             sBare = MIN((sAt - kGap - sBelow - sTop) / one, w); w = MAX(sBare, 1);
         }
     }
@@ -929,10 +949,11 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
     // And when older notifications are pulled up it moves the clock off the screen and fades it, whether there is room
     // for it or not (0.2.94: 261 points up, with the list at 258). As on iOS 27 it stays until the list pushes it.
     sPush = 0; sTopNow = top;
-    CGFloat own = HighOf(d.layer, sheet.layer);   // where iOS has it
     static CFTimeInterval touched; CFTimeInterval n = CACurrentMediaTime();
     if (sTouch) touched = n;
     BOOL ours = g && !g.hidden && sBottom > 0 && top < 1e5;
+    sOurs = ours && fabs(y) < 1 && !Dim(d);
+    CGFloat own = sOurs ? Set(d.layer, sheet.layer) : HighOf(d.layer, sheet.layer);   // where iOS has it
     // iOS also fades it as soon as a finger takes the list, before anything has moved.
     sHeld = ours && !Dim(d) && fabs(y) < 1 && (own < -.5 || n - touched < 1);
     sPlace = own;   // without a list iOS moves the whole clock itself
@@ -960,8 +981,9 @@ static void Fit(void) {
     UIView *d = sPushed, *sheet = sSheet;
     if (!d.window || !sheet || sPoster) return;
     CALayer *l = Holder(d).layer; CGFloat now = l.sublayerTransform.m42;
-    if (fabs(now) < .05 && !(sTouch && sTopNow < 1e5)) return;
-    CGFloat push = sPlace - HighOf(d.layer, sheet.layer);
+    if (sOurs) Still(d.layer, sheet.layer);
+    else if (fabs(now) < .05 && !(sTouch && sTopNow < 1e5)) return;
+    CGFloat push = sPlace - (sOurs ? Set(d.layer, sheet.layer) : HighOf(d.layer, sheet.layer));
     if (fabs(push - now) < .05) return;
     sPush = push;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
