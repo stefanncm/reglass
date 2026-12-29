@@ -217,7 +217,7 @@ static void Corner(UIView *head, char *key, BOOL plus) {
     if (!b) { b = [RGPowerButton new]; if (plus) b.plus = YES; b.alpha = RGTileSeen(!plus, Seen()); objc_setAssociatedObject(head, key, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     if (b.superview != head) { [head addSubview:b]; sHead = head; }
     CGSize z = head.bounds.size; CGFloat top = head.window.safeAreaInsets.top;
-    CGFloat y = top > 55 ? 30 : top > 30 ? 26 : 21.5, x = top > 30 ? 47 : 24;   // 1.5 mm further in than in 0.3.20
+    CGFloat y = top > 55 ? 30 : top > 30 ? 26 : 21.5, side = RGBlockSide(), x = top > 30 ? (side > 0 ? side + 17 : 47) : 24;   // in line with the edge of the controls, as on iOS 27
     if (!CGRectEqualToRect(b.bounds, CGRectMake(0, 0, 52, 52))) b.bounds = CGRectMake(0, 0, 52, 52);
     CGPoint c = CGPointMake(plus ? x : z.width - x, y); if (!CGPointEqualToPoint(b.center, c)) b.center = c;
     b.hidden = z.width > z.height && z.height > 200;

@@ -69,6 +69,12 @@ void RGStartEdit(UIViewController *over);
 void RGStopEdit(void);
 void RGWatchHold(UIViewController *over);
 NSString *RGEditNote(void);
+// RGBlocks.x: how large Control Center is, and its two blocks (Wi-Fi & co., music)
+void RGStartBlocks(void);
+NSArray<NSArray<NSNumber *> *> *RGBlockSizes(NSString *identifier);   // [columns, rows] each, from small to large; nil: not one of them
+CGFloat RGBlockRadius(UIView *tile);
+CGFloat RGBlockSide(void);   // how much is free beside the controls; 0: as iOS 17 has it
+NSString *RGBlocksNote(void);
 void RGRefreshLockClock(void);
 NSString *RGLockClockNote(void);
 

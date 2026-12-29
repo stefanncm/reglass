@@ -612,6 +612,7 @@ static void RoundSliders(UIView *v, int depth) {
 static CGFloat TileRadius(UIView *tile) {
     CGFloat w = tile.bounds.size.width, h = tile.bounds.size.height, mn = MIN(w, h), mx = MAX(w, h);
     if (mn <= 0) return -1;
+    if (mn > 80) { CGFloat own = RGBlockRadius(tile); if (own > 0) return own; }
     if (mx / mn >= 1.8 && HasSlider(tile, 5)) return mn / 2;
     if (mx > 170) return -1;
     if (mn > 80 && mn < 130) return 40 - (mn - 80) / 50 * (40 - 130 * .187);   // while one is being made larger
@@ -1539,5 +1540,5 @@ NSString *RGHomeGlassNote(void) {
     for (RGPane *p in sPanes.allObjects) if (p.window) n[p.part]++;
     NSString *more = [NSString stringWithFormat:@"\npill %@\nwidgets elsewhere:\n%@", [sPill componentsJoinedByString:@", "] ?: @"-", [sElsewhere.array componentsJoinedByString:@"\n"] ?: @"-"];
     return [[NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d stacks %d held %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d, library %d panes %d+%d widgets %d panes %d+%d copies %d %d hooks %@, lock screen %d panes %d hooks %@", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote], sOpened, sHeld,
-        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu, RG.library, n[RGPartSearch], n[RGPartPod], RG.widgets, n[RGPartWidget], n[RGPartPlate], sZooms, sCrossed, sLibrary, RG.lockScreen, n[RGPartButton], sButtons] stringByAppendingFormat:@"%@\n%@\n%@\n%@", more, CallNote(), RGPowerNote(), RGEditNote()];
+        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu, RG.library, n[RGPartSearch], n[RGPartPod], RG.widgets, n[RGPartWidget], n[RGPartPlate], sZooms, sCrossed, sLibrary, RG.lockScreen, n[RGPartButton], sButtons] stringByAppendingFormat:@"%@\n%@\n%@\n%@\n%@", more, CallNote(), RGPowerNote(), RGEditNote(), RGBlocksNote()];
 }

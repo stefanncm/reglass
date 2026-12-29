@@ -67,6 +67,7 @@ static NSDictionary<NSString *, NSValue *> *Map(id provider) {
         RGRect2 r = Raw(provider, ids[i]); NSArray *p = sPlaces[ids[i]], *z = sSizes[ids[i]];
         if (r.size.width < 1 || r.size.width > kColumns || r.size.height < 1 || r.size.height > 20) return nil;   // not the grid we know
         if (z && r.size.width == 1 && r.size.height == 1) { r.size.width = MIN(MAX([z[0] intValue], 1), 2); r.size.height = MIN(MAX([z[1] intValue], 1), 2); }
+        for (NSArray<NSNumber *> *one in z ? RGBlockSizes(ids[i]) : nil) if ([one isEqualToArray:z]) { r.size.width = one[0].intValue; r.size.height = one[1].intValue; }
         c[i] = (RGCell){ p ? [p[0] intValue] : -1, p ? [p[1] intValue] : -1, (int)r.size.width, (int)r.size.height };
     }
     sShift = RGPlaceTop(c, top, n, kColumns);
@@ -224,7 +225,7 @@ static UIControl *ButtonIn(UIView *v, CGSize z, int depth) {   // only controls 
     if (depth > 0) for (UIView *k in v.subviews) { UIControl *b = !k.hidden && k.alpha > .1 ? ButtonIn(k, z, depth - 1) : nil; if (b) return b; }
     return nil;
 }
-static BOOL CanSize(UIView *t) { CGFloat e = Edge(); return (sSizes[Name(t)] || Alike(t.bounds.size, CGSizeMake(e, e))) && ButtonIn(t, t.bounds.size, 9); }
+static BOOL CanSize(UIView *t) { if (RGBlockSizes(Name(t))) return YES; CGFloat e = Edge(); return (sSizes[Name(t)] || Alike(t.bounds.size, CGSizeMake(e, e))) && ButtonIn(t, t.bounds.size, 9); }
 static void LayInside(NSString *n) {   // iOS asks again how large its content is
     if (!n) return;
     for (UIViewController *v in RGModules().childViewControllers) if (v.isViewLoaded && [Ask(v, @"moduleIdentifier") isEqual:n]) {
@@ -448,9 +449,15 @@ static void Keep(void) {
         RGRect2 a = { { 0, 0 }, { 1, 1 } }, b = { { 1, 1 }, { 1, 1 } }; CGRect o = FrameOf(a), s = FrameOf(b), was = FrameOf(sDraggedAt); CGFloat dx = s.origin.x - o.origin.x, dy = s.origin.y - o.origin.y, e = o.size.width; if (dx < 10 || dy < 10) return;
         CGFloat (^soft)(CGFloat, CGFloat) = ^CGFloat(CGFloat v, CGFloat most) { return v < e ? e - (e - v) * .12 : v > most ? most + (v - most) * .12 : v; };
         CGFloat w = was.size.width + by.x, h = was.size.height + by.y; sLive = CGSizeMake(soft(w, e + dx), soft(h, e + dy));
+        NSArray<NSArray<NSNumber *> *> *sizes = RGBlockSizes(_name); int cw = 0, ch = 0;
+        if (sizes) {   // one of the two blocks: whichever of its sizes is the nearest
+            CGFloat (^kept)(CGFloat, CGFloat, CGFloat) = ^CGFloat(CGFloat v, CGFloat least, CGFloat most) { return v < least ? least - (least - v) * .12 : v > most ? most + (v - most) * .12 : v; };
+            NSArray<NSNumber *> *big = sizes.lastObject; sLive = CGSizeMake(kept(w, e + dx, e + (big[0].intValue - 1) * dx), kept(h, e + dy, e + (big[1].intValue - 1) * dy)); CGFloat near = 1e9;
+            for (NSArray<NSNumber *> *z in sizes) { CGFloat d = hypot(e + (z[0].intValue - 1) * dx - w, e + (z[1].intValue - 1) * dy - h); if (d < near) { near = d; cw = z[0].intValue; ch = z[1].intValue; } }
+        }
         UIView *t = _tile; [UIView performWithoutAnimation:^{ t.frame = (CGRect){ was.origin, sLive }; LayInside(sSizing); f.frame = CGRectInset([self convertRect:t.frame fromView:t.superview], -3, -3); [f layoutIfNeeded]; }];
         BOOL last = _base[_k].x + 2 > kColumns;   // there the finger has no room to the right
-        int tall = h > e + dy * .5 ? 2 : 1, wide = tall == 2 || w > e + dx * (last ? .25 : .5) ? 2 : 1;
+        int tall = h > e + dy * .5 ? 2 : 1, wide = tall == 2 || w > e + dx * (last ? .25 : .5) ? 2 : 1; if (cw) { wide = cw; tall = ch; }
         if (wide == _w && tall == _h) return;
         _w = wide; _h = tall; int mine = ++_turn; __weak RGEditView *me = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ RGEditView *v = me; if (v && v->_turn == mine && v->_tile) [v makeRoom:rows]; });
@@ -464,14 +471,14 @@ static void Keep(void) {
     RGCell c[200]; memcpy(c, _base, sizeof c); c[_k].w = _w; c[_k].h = _h;
     RGCell a[200]; int m = 0, k = 0;   // without Mic Mode and Video Effects: nothing goes beside them, and they stay
     for (int i = 0; i < _n; i++) if (!RGForCalls(_ids[i])) { if (i == _k) k = m; a[m] = c[i]; a[m++].y -= _shift; }
-    if (!RGPlaceMove(a, m, k, _x, _y - _shift, kColumns, rows - _shift)) return;   // no room: all stay as they are
+    if (!RGPlaceMove(a, m, k, _x, _y - _shift, kColumns, rows - _shift) && !(_size && RGBlockSizes(_name) && RGPlaceMove(a, m, k, _x, _y - _shift, kColumns, rows - _shift + 8))) return;   // no room: all stay as they are. A block may push others down out of sight: one scrolls to them
     m = 0; for (int i = 0; i < _n; i++) if (!RGForCalls(_ids[i])) { c[i] = a[m++]; c[i].y += _shift; }
     if (!memcmp(c, _now, _n * sizeof *c)) return;
     memcpy(_now, c, sizeof _now); [self write]; [_tick selectionChanged]; [_tick prepare];
     Settle(YES);
 }
 - (void)write {
-    if (_size) { if (_now[_k].w * _now[_k].h > 1) sSizes[_ids[_k]] = @[ @(_now[_k].w), @(_now[_k].h) ]; else [sSizes removeObjectForKey:_ids[_k]]; }
+    if (_size) { if (_now[_k].w * _now[_k].h > (RGBlockSizes(_ids[_k]) ? 4 : 1)) sSizes[_ids[_k]] = @[ @(_now[_k].w), @(_now[_k].h) ]; else [sSizes removeObjectForKey:_ids[_k]]; }
     for (int i = 0; i < _n; i++) if (!RGForCalls(_ids[i])) sPlaces[_ids[i]] = @[ @(_now[i].x), @(MAX(_now[i].y - _shift, 0)) ]; Forget(); }
 
 - (void)remove:(UIButton *)b {

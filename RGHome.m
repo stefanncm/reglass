@@ -221,6 +221,7 @@ void RGStartHome(void) {
     if (sAllowed) RGStartTaps();
     if (sAllowed) RGStartHomeGlass();
     if (sAllowed) RGStartPower();
+    if (sAllowed) RGStartBlocks();
     if (sAllowed) RGStartEditor();
     if (sAllowed) RGStartLockClock();
     if (sAllowed) RGStartIcons();
