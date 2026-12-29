@@ -89,7 +89,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)setBounds:(CGRect)b { [super setBounds:b]; self.maskView.frame = self.bounds; }
 @end
 
-@implementation RGPane { RGRim *_rim, *_glow; UIView *_soft, *_line; CGFloat _r; }
+@implementation RGPane { RGRim *_rim; UIView *_soft, *_line; CGFloat _r; }
 
 - (instancetype)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) {
@@ -143,7 +143,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)round:(CGFloat)r {
     if (fabs(r - _r) < .1) return;
     _r = r;
-    self.layer.cornerRadius = _soft.layer.cornerRadius = _line.layer.cornerRadius = _glow.layer.cornerRadius = r;   // follows iOS's animation when set inside one
+    self.layer.cornerRadius = _soft.layer.cornerRadius = _line.layer.cornerRadius = r;   // follows iOS's animation when set inside one
     [self setNeedsLayout];
 }
 
@@ -165,27 +165,13 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
     [CATransaction commit];
 }
 
-// The controls of Control Center, measured on the SE: one line of a point, which gets weaker quickly on its way down the round corner,
-// and a soft light under it that is gone after 6 points. (Until 0.3.23 there was a grey band with a hard end instead of the light.)
+// The controls of Control Center, measured on a 16 Pro Max with iOS 27: the same thin line all around, half a point, and nothing under it.
+// (Until 0.3.33 a line of a point, strong only at the top and bottom, with a soft light under it.)
 - (void)moduleEdge:(CGFloat)r {
-    CGFloat h = self.bounds.size.height; float s = (float)MIN(RG.highlights / .7f, 1.2f);
-    id (^w)(float) = ^id(float a) { return (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(a * s, 1)].CGColor; };
-    if (!_glow) {
-        _glow = [[RGRim alloc] initWithFrame:self.bounds]; _glow.userInteractionEnabled = NO; _glow.accessibilityElementsHidden = YES; Untouchable(_glow.layer);
-        _glow.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight; _glow.layer.cornerCurve = kCACornerCurveContinuous; _glow.layer.masksToBounds = YES; _glow.layer.cornerRadius = _r;
-        [self insertSubview:_glow belowSubview:_rim];
-        _soft.layer.borderWidth = 0; _line.layer.borderWidth = 1;
-    }
-    static const float at[] = { 0, .034f, .134f, .29f, .5f, 1 }, line[] = { .92f, .62f, .38f, .24f, .15f, .10f };   // of the corner's height
-    static const float deep[] = { 0, 1, 2, 3, 4, 6, 9 }, light[] = { .34f, .24f, .15f, .095f, .06f, .025f, 0 };     // points
-    NSMutableArray *c = [NSMutableArray new], *l = [NSMutableArray new], *c2 = [NSMutableArray new], *l2 = [NSMutableArray new];
-    for (int i = 0; i < 6; i++) { [c addObject:w(line[i])]; [l addObject:@(MIN(at[i] * r / h, .5))]; }
-    for (int i = 5; i >= 0; i--) { [c addObject:w(line[i])]; [l addObject:@(MAX(1 - at[i] * r / h, .5))]; }
-    for (int i = 0; i < 7; i++) { [c2 addObject:w(light[i])]; [l2 addObject:@(MIN(deep[i] / h, .5))]; }
-    for (int i = 6; i >= 0; i--) { [c2 addObject:w(light[i])]; [l2 addObject:@(MAX(1 - deep[i] / h, .5))]; }
+    id c = (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(.82f * (float)MIN(RG.highlights / .7f, 1.2f), 1)].CGColor;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    CAGradientLayer *g = (CAGradientLayer *)_rim.layer, *k = (CAGradientLayer *)_glow.layer;
-    g.colors = c; g.locations = l; k.colors = c2; k.locations = l2;
+    _soft.layer.borderWidth = 0; _line.layer.borderWidth = .5;
+    CAGradientLayer *g = (CAGradientLayer *)_rim.layer; g.colors = @[ c, c ]; g.locations = @[ @0, @1 ];
     [CATransaction commit];
 }
 @end
@@ -435,7 +421,7 @@ static void Dress(UIView *m) {
     }
     if (p == RGPartPlate) { WidgetAround(m); return; }   // the glass belongs to the widget's place, not to iOS's material there
     CGSize z = m.bounds.size;
-    BOOL on = p == RGPartModule ? CCOn() && z.width >= 30 && z.height >= 30 && Same(z, m.superview.bounds.size) :
+    BOOL on = p == RGPartModule ? CCOn() && z.width >= 30 && z.height >= 30 && (Same(z, m.superview.bounds.size) || [m.accessibilityIdentifier isEqualToString:@"reglass.tile"]) :   // or one of the tiles of the opened Wi-Fi block
               p == RGPartNote || p == RGPartStack ? NotesOn() && z.width >= 20 && z.height >= 20 :
               p == RGPartBack   ? CCOn() :
               p == RGPartDock || p == RGPartPill   ? RG.enabled && RG.dock && z.width >= 20 && z.height >= 20 :

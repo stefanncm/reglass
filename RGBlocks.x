@@ -12,7 +12,6 @@
 
 static NSString *sFailed;
 #define TRY(...) @try { __VA_ARGS__; } @catch (NSException *e) { sFailed = [NSString stringWithFormat:@"%@ %@", e.name, e.reason]; }
-typedef struct { unsigned long long x, y, w, h; } RGBox;
 
 static id Ask(id o, NSString *getter) { SEL s = NSSelectorFromString(getter); return [o respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(o, s) : nil; }
 static BOOL Yes(id o, NSString *getter) { SEL s = NSSelectorFromString(getter); return [o respondsToSelector:s] && ((BOOL (*)(id, SEL))objc_msgSend)(o, s); }
@@ -49,19 +48,26 @@ static CGFloat Step(void) { return sEdge + sGap; }
 CGFloat RGBlockSide(void) { return sEdge > 0 && fabs(4 * sEdge + 3 * sGap - Wide()) < 1.5 ? 46 : 0; }
 static CGFloat Cells(int n) { return n * sEdge + (n - 1) * sGap; }
 
+static const CGFloat kBeside = 46;
+static BOOL Upright(void) { CGSize z = UIScreen.mainScreen.bounds.size; return z.width < z.height; }
+static UIEdgeInsets Sides(UIEdgeInsets i, CGFloat to, BOOL set) { if (On() && sEdge && RGBlockSide() > 0 && Upright() && fabs(i.left - i.right) < 1 && (!set || (i.left > 8 && i.left < 80))) { i.left = set ? to : i.left + to; i.right = set ? to : i.right + to; } return i; }
+static __weak UIView *sGrid;
+static void Margins(UIView *grid) {   // also when iOS sets them where it can't be seen
+    SEL has = NSSelectorFromString(@"edgeInsets"), set = NSSelectorFromString(@"setEdgeInsets:"); if (![grid respondsToSelector:has] || ![grid respondsToSelector:set]) return;
+    sGrid = grid; UIEdgeInsets i = ((UIEdgeInsets (*)(id, SEL))objc_msgSend)(grid, has), n = Sides(i, kBeside, YES); if (fabs(i.left - n.left) > .1) ((void (*)(id, SEL, UIEdgeInsets))objc_msgSend)(grid, set, n);
+}
+
 %group Size
+%hook CCUIModuleCollectionView
+- (void)didMoveToWindow { %orig; TRY(Margins((UIView *)self)); }
+%end
 %hook CCUIModuleCollectionViewController
 - (id)_currentLayoutOptions { id o = %orig; if (On()) TRY(o = Smaller(o)); return o; }
 %end
 %hook CCUILayoutView
-- (id)initWithFrame:(CGRect)f layoutOptions:(id)o { if (On()) TRY(o = Smaller(o)); return %orig(f, o); }
-- (CGRect)frameForLayoutRect:(RGBox)r {
-    CGRect f = %orig; UIView *me = (UIView *)self, *in = me.superview;
-    if (!sEdge || !in || in.bounds.size.width > 500) return f;
-    CGFloat left = (in.bounds.size.width - Cells(4)) / 2 - me.frame.origin.x;
-    if (left > 8 && left < 80) f.origin.x = left + r.x * Step();
-    return f;
-}
+- (id)initWithFrame:(CGRect)f layoutOptions:(id)o { if (On()) TRY(o = Smaller(o)); id me = %orig(f, o); TRY(Margins(me)); return me; }
+// The area is as wide as the controls and these margins together. With iOS's 30 it became smaller with them and stood at the left (0.3.33).
+- (void)setEdgeInsets:(UIEdgeInsets)i { %orig(Sides(i, kBeside, YES)); }
 %end
 %end
 
@@ -158,7 +164,7 @@ static UIView *Glass(void) {
     for (Class k in @[ m ?: UIView.class, c ?: UIView.class ]) if (!v) v = Ask(k, @"controlCenterModuleBackgroundMaterial");
     if (!v) v = Ask(c, @"_moduleBackgroundMaterialView");
     if (![v isKindOfClass:UIView.class]) { v = [UIView new]; v.backgroundColor = [UIColor colorWithWhite:.5 alpha:.3]; }
-    v.userInteractionEnabled = NO; v.clipsToBounds = YES; return v;
+    v.accessibilityIdentifier = @"reglass.tile"; v.userInteractionEnabled = NO; v.clipsToBounds = YES; return v;
 }
 static void Corners(UIView *v, CGFloat r) {
     SEL s = NSSelectorFromString(@"_setContinuousCornerRadius:");
@@ -198,7 +204,7 @@ static UIControl *Round(UIView *button) { UIView *v = Ask(button, @"buttonView")
     UIImage *i = nil; UIImageSymbolConfiguration *z = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightMedium];
     for (NSString *n in @[ @"network.connected.to.line.below", @"network" ]) if (!i) i = [UIImage systemImageNamed:n withConfiguration:z];
     UIColor *on = Ask(like, @"highlightColor") ?: UIColor.systemBlueColor;
-    _vpn = ((id (*)(id, SEL, id, id, BOOL))objc_msgSend)([c alloc], make, i, on, NO);
+    _vpn = ((id (*)(id, SEL, id, id, BOOL))objc_msgSend)([c alloc], make, i, on, Yes([self controller:RGWifi], @"useLightStyle"));
     SEL has = NSSelectorFromString(@"visualStylingProviderForCategory:"), set = NSSelectorFromString(@"setVisualStylingProvider:forCategory:");
     if ([like respondsToSelector:has] && [_vpn respondsToSelector:set]) for (NSNumber *k in Ask(_vpn, @"requiredVisualStyleCategories")) {
         id p = ((id (*)(id, SEL, long long))objc_msgSend)(like, has, k.longLongValue); if (p) ((void (*)(id, SEL, id, long long))objc_msgSend)(_vpn, set, p, k.longLongValue);
@@ -316,6 +322,7 @@ static UIView *Part(UIView *v, NSString *name) { UIView *p = Ask(v, name); retur
 static void Show(UIView *v, int k) {   // which parts are to be seen
     Part(v, @"artworkView").alpha = 1; Part(v, @"headerView").alpha = 1; Part(v, @"transportControlsView").alpha = 1;
     Part(v, @"timeControlsView").alpha = k >= 2 ? 1 : 0; Part(v, @"volumeControlsView").alpha = k >= 3 ? 1 : 0;
+    UIView *empty = Part(Part(v, @"artworkView"), @"placeholderBackground"); if (empty.alpha > .16) empty.alpha = .15;
     BOOL seen = Yes(v, @"isOnScreen");
     if (k >= 2) { UIView *t = Part(v, @"timeControlsView"); if (Yes(t, @"isOnScreen") != seen) SetYes(t, @"setOnScreen:", seen); }
     if (k >= 3) { UIView *t = Part(v, @"volumeControlsView"); if (Yes(t, @"isOnScreen") != seen) SetYes(t, @"setOnScreen:", seen); }
@@ -351,7 +358,10 @@ static void Arrange(UIView *v) {
     UIView *rows = Part(v, @"containerView"); if (rows) Put(rows, CGRectMake(0, h + 30, w, rows.frame.size.height));   // the list of speakers, only for the opened one
     Show(v, k);
 }
-static void Head(UIView *v) { int k = Was(v); if (!k) return; Part(v, @"labelView").frame = v.bounds; for (NSString *n in @[ @"transportButton", @"routingButton" ]) Part(v, n).alpha = 0; }
+static void Left(UIView *labels) {   // each of its lines is told by itself
+    SEL s = NSSelectorFromString(@"setTextAlignment:"); for (NSString *n in @[ @"placeholderMarqueeView", @"titleMarqueeView", @"subtitleMarqueeView" ]) { UIView *l = Part(labels, n); if ([l respondsToSelector:s] && [[l valueForKey:@"textAlignment"] integerValue] != NSTextAlignmentLeft) ((void (*)(id, SEL, long long))objc_msgSend)(l, s, NSTextAlignmentLeft); }
+}
+static void Head(UIView *v) { int k = Was(v); if (!k) return; UIView *l = Part(v, @"labelView"); l.frame = v.bounds; Left(l); for (NSString *n in @[ @"transportButton", @"routingButton" ]) Part(v, n).alpha = 0; }
 static void Straight(UIView *v) { if (Was(v)) for (NSString *n in @[ @"leftButton", @"centerButton", @"rightButton" ]) { UIView *p = Part(v, n); if (p && !CGAffineTransformIsIdentity(p.transform)) p.transform = CGAffineTransformIdentity; } }
 // Back, play and forward; what else iOS has beside them stays away.
 static void Buttons(UIView *v) {
@@ -405,6 +415,9 @@ static void Route(UIView *v) {   // v: all of the block. The button for AirPlay:
 %hook MRUNowPlayingHeaderView
 - (void)layoutSubviews { %orig; TRY(Head((UIView *)self)); }
 %end
+%hook MRUNowPlayingLabelView
+- (void)updatePlaceholderTextAlignment { %orig; UIView *v = (UIView *)self; if (Was(v.superview)) TRY(Left(v)); }
+%end
 %hook MRUNowPlayingTimeControlsView
 - (void)layoutSubviews { %orig; TRY(Times((UIView *)self)); }
 %end
@@ -415,7 +428,7 @@ static void Route(UIView *v) {   // v: all of the block. The button for AirPlay:
 static BOOL Has(NSString *c, NSArray *all) { Class k = NSClassFromString(c); for (NSString *s in all) if (!class_getInstanceMethod(k, NSSelectorFromString(s))) return NO; return k != nil; }
 static void HookMusic(void) {
     static BOOL done; if (done || !NSClassFromString(@"MRUNowPlayingView")) return; done = YES;
-    BOOL ok = Has(@"MRUNowPlayingView", @[ @"layoutSubviews", @"updateVisibility", @"updateOnScreen", @"headerView", @"artworkView", @"transportControlsView", @"timeControlsView", @"volumeControlsView" ]) && Has(@"MRUNowPlayingTransportControlsView", @[ @"layoutSubviews", @"updateVisibility", @"leftButton", @"centerButton", @"rightButton" ]) && Has(@"MRUNowPlayingHeaderView", @[ @"layoutSubviews", @"labelView" ]) && Has(@"MRUNowPlayingTimeControlsView", @[ @"layoutSubviews", @"slider" ]) && Has(@"MRUControlCenterView", @[ @"layoutSubviews", @"routingButton", @"contentView" ]);
+    BOOL ok = Has(@"MRUNowPlayingView", @[ @"layoutSubviews", @"updateVisibility", @"updateOnScreen", @"headerView", @"artworkView", @"transportControlsView", @"timeControlsView", @"volumeControlsView" ]) && Has(@"MRUNowPlayingTransportControlsView", @[ @"layoutSubviews", @"updateVisibility", @"leftButton", @"centerButton", @"rightButton" ]) && Has(@"MRUNowPlayingHeaderView", @[ @"layoutSubviews", @"labelView" ]) && Has(@"MRUNowPlayingLabelView", @[ @"updatePlaceholderTextAlignment" ]) && Has(@"MRUNowPlayingTimeControlsView", @[ @"layoutSubviews", @"slider" ]) && Has(@"MRUControlCenterView", @[ @"layoutSubviews", @"routingButton", @"contentView" ]);
     if (ok) %init(Music);
     sHooked = [sHooked stringByAppendingFormat:@" music %d", ok];
 }
@@ -428,6 +441,13 @@ static void Again(UIView *v, int depth) {
 
 // ------------------------------------------------------------------ start ---
 
+// The line above the controls stands in as far as they do.
+%group Line
+%hook CCUIStatusBar
+- (void)setExpandedEdgeInsets:(UIEdgeInsets)i { %orig(Sides(i, kBeside - 30, NO)); }
+%end
+%end
+
 %group Late
 %hook CCUIContentModuleContainerViewController
 - (id)initWithModuleIdentifier:(NSString *)n contentModule:(id)m presentationContext:(id)p { if (On()) TRY({ if (IsLinks(n)) HookLinks(); if (IsMusic(n)) HookMusic(); }); return %orig; }
@@ -439,7 +459,8 @@ NSString *RGBlocksNote(void) { return [NSString stringWithFormat:@"blocks %.2f +
 
 void RGStartBlocks(void) {
     if (!RG.controlCenter || UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return;
-    if (!Has(@"CCUIModuleCollectionViewController", @[ @"_currentLayoutOptions" ]) || !Has(@"CCUILayoutView", @[ @"initWithFrame:layoutOptions:", @"frameForLayoutRect:" ]) || !Has(@"CCUIMutableLayoutOptions", @[ @"setItemEdgeSize:", @"setItemSpacing:" ])) return;
+    if (!Has(@"CCUIModuleCollectionViewController", @[ @"_currentLayoutOptions" ]) || !Has(@"CCUILayoutView", @[ @"initWithFrame:layoutOptions:", @"edgeInsets", @"setEdgeInsets:" ]) || !Has(@"CCUIMutableLayoutOptions", @[ @"setItemEdgeSize:", @"setItemSpacing:" ])) return;
     if (!Has(@"CCUIContentModuleContainerViewController", @[ @"initWithModuleIdentifier:contentModule:presentationContext:", @"moduleIdentifier", @"isExpanded", @"expandModule", @"transitionToExpandedMode:" ])) return;
     %init(Size); %init(Late);
+    if (Has(@"CCUIStatusBar", @[ @"setExpandedEdgeInsets:" ])) %init(Line);
 }
