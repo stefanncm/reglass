@@ -3309,6 +3309,19 @@ static BOOL CanRemoveUs(void) {
     return [@[ @"org.coolstar.SileoStore", @"xyz.willy.Zebra", @"me.apptapp.installer", @"com.tigisoftware.Filza" ] containsObject:NSBundle.mainBundle.bundleIdentifier ?: @""];
 }
 
+// On a package's page Sileo moves the page to its top (or below the header) by itself as soon as the finger is gone. When the page
+// still slides, iOS goes on with that underneath, and after .3 seconds the page jumped to where iOS had it: 12 to 88 points, measured
+// on a recording; without any tweaks too. So Sileo only does it when the page stands still.
+static void CalmSileo(void) {
+    SEL s = @selector(scrollViewDidEndDragging:willDecelerate:);
+    for (NSString *n in @[ @"Sileo.PackageViewController", @"Sileo.NativePackageViewController" ]) {
+        Class c = NSClassFromString(n); Method m = c ? class_getInstanceMethod(c, s) : NULL;
+        if (!m || m == class_getInstanceMethod(class_getSuperclass(c), s)) continue;
+        void (*was)(id, SEL, UIScrollView *, BOOL) = (void (*)(id, SEL, UIScrollView *, BOOL))method_getImplementation(m);
+        method_setImplementation(m, imp_implementationWithBlock(^(id me, UIScrollView *v, BOOL slides) { if (!slides) was(me, s, v, slides); }));
+    }
+}
+
 static BOOL WantedHere(void) {
     NSBundle *b = NSBundle.mainBundle;
     NSString *app = b.bundleIdentifier;
@@ -3397,6 +3410,7 @@ static void StartHelperPages(void) {
         StartTurnCounter();
 
         RGStartTaps();
+        if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"org.coolstar.SileoStore"]) TRY(CalmSileo());
         RGStartDisplay();
         if (RG.lightBlue) RGStartBlue();
         if (RG.tabBars) %init(TabBars);
