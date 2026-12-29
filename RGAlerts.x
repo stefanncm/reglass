@@ -184,20 +184,45 @@ static void DressField(UIView *field) {
 // a moment ago. When that isn't known, there is no Cancel to stand in for, or no room, it stays the card at the bottom.
 static __weak UIView *gFrom; static CGPoint gPoint; static CFTimeInterval gWhen;   // the last tap
 static __weak UIAlertController *gLast;
-static char kBubbleKey, kPointKey;
+static char kBubbleKey, kPointKey, kBarKey;
 static const CGFloat kArrow = 13, kArrowWide = 30, kNarrow = 240, kOutside = 8;
 
+// A window's own `window` is nil: asking it for that made every list a card until 0.3.30.
+static UIWindow *Home(UIView *v) { return [v isKindOfClass:UIWindow.class] ? (UIWindow *)v : v.window; }
+
+// The glass around a button of the bar at the bottom, on the screen; null: something else was tapped.
+static void Around(UIView *v, CGPoint p, int depth, CGRect *best) {
+    for (UIView *k in v.subviews) {
+        if (k.hidden || k.alpha < .02) continue;
+        if ([k isKindOfClass:RGGlassView.class]) {
+            CGRect r = [k.window convertRect:[k convertRect:k.bounds toView:nil] toWindow:nil];
+            if (r.size.height > 36 && r.size.height < 64 && r.size.width < 300 && CGRectContainsPoint(CGRectInset(r, -6, -6), p) && (CGRectIsNull(*best) || r.size.width < best->size.width)) *best = r;
+        } else if (depth) Around(k, p, depth - 1, best);
+    }
+}
+static CGRect InBar(void) {
+    UIView *v = gFrom, *bar = nil; CGRect best = CGRectNull;
+    for (UIView *u = v; u; u = u.superview) if ([u isKindOfClass:UIToolbar.class]) { bar = u; break; }
+    if (!bar.window || gPoint.y < UIScreen.mainScreen.bounds.size.height * .7) return best;
+    CGPoint p = gPoint; UIView *b = nil;
+    for (UIView *u = v; u && u != bar; u = u.superview) if ([u isKindOfClass:UIControl.class]) { b = u; break; }
+    if (b) { CGRect r = [b.window convertRect:[b convertRect:b.bounds toView:nil] toWindow:nil]; if (r.size.width < 120) p = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)); }
+    Around(bar.superview ?: bar, p, 5, &best);
+    return CGRectIsNull(best) ? CGRectMake(p.x - 24, p.y - 24, 48, 48) : best;
+}
+static BOOL OverBar(UIAlertController *c) { return c && objc_getAssociatedObject(c, &kBarKey) != nil; }
+
 static CGRect Source(UIView *in) {   // what was tapped, in `in`; null: gone
-    UIView *v = gFrom;
-    if (!v.window || !in.window || v.window.screen != in.window.screen) return CGRectNull;
+    UIView *v = gFrom; UIWindow *home = Home(in);
+    if (!v.window || !home || v.window.screen != home.screen) return CGRectNull;
     UIView *hit = nil;
     int i = 0;
     for (UIView *u = v; u && i < 9; u = u.superview, i++)
         if ([u isKindOfClass:UIControl.class] || [u isKindOfClass:UITableViewCell.class] || [u isKindOfClass:UICollectionViewCell.class]) { hit = u; break; }
-    CGPoint p = [in convertPoint:[in.window convertPoint:gPoint fromWindow:nil] fromView:nil];
+    CGPoint p = [in convertPoint:[home convertPoint:gPoint fromWindow:nil] fromView:nil];
     CGRect at = CGRectMake(p.x - 20, p.y - 20, 40, 40);
     if (hit) {
-        CGRect r = [in convertRect:[in.window convertRect:[hit convertRect:hit.bounds toView:nil] fromWindow:hit.window] fromView:nil];
+        CGRect r = [in convertRect:[home convertRect:[hit convertRect:hit.bounds toView:nil] fromWindow:hit.window] fromView:nil];
         if (r.size.width > 4 && r.size.height > 4 && r.size.height < 160 && CGRectContainsPoint(CGRectInset(r, -20, -20), p)) at = r;
     }
     return at;
@@ -219,10 +244,15 @@ static BOOL Bubble(UIAlertController *c) {
     if (yes) {
         CGRect s = Source(w); UIEdgeInsets safe = w.safeAreaInsets;
         CGFloat need = rows * kRow * 1.1 + (c.title.length || c.message.length ? 90 : 0) + kArrow + kBelow + kOutside;
-        yes = !CGRectIsNull(s) && MAX(CGRectGetMinY(s) - safe.top, w.bounds.size.height - safe.bottom - CGRectGetMaxY(s)) > need;
+        CGRect bar = InBar();
+        if (!CGRectIsNull(bar)) {   // it covers the button there
+            for (NSString *t in @[ c.title ?: @"", c.message ?: @"" ]) if (t.length) need += [t boundingRectWithSize:CGSizeMake(kNarrow - 2 * kText, 2000) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{ NSFontAttributeName: [UIFont preferredFontForTextStyle:UIFontTextStyleBody] } context:nil].size.height;
+            yes = CGRectGetMaxY(bar) - safe.top > need;
+            if (yes) objc_setAssociatedObject(c, &kBarKey, [NSValue valueWithCGRect:bar], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        } else yes = !CGRectIsNull(s) && MAX(CGRectGetMinY(s) - safe.top, w.bounds.size.height - safe.bottom - CGRectGetMaxY(s)) > need;
     }
     objc_setAssociatedObject(c, &kBubbleKey, @(yes), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (RGRecording) RGRec([NSString stringWithFormat:@"choices %@: rows %d cancel %d tapped %@ %.2f s ago at %@ shown %d", yes ? @"bubble" : @"card", rows, cancel, gFrom ? NSStringFromClass(gFrom.class) : @"-", CACurrentMediaTime() - gWhen, w ? NSStringFromCGRect(Source(w)) : @"no window", c.presentingViewController != nil]);
+    if (RGRecording) RGRec([NSString stringWithFormat:@"choices %@: rows %d cancel %d tapped %@ %.2f s ago at %@ shown %d", yes ? OverBar(c) ? @"over the bar" : @"bubble" : @"card", rows, cancel, gFrom ? NSStringFromClass(gFrom.class) : @"-", CACurrentMediaTime() - gWhen, w ? NSStringFromCGRect(Source(w)) : @"no window", c.presentingViewController != nil]);
     return yes;
 }
 
@@ -246,6 +276,16 @@ static void Aim(UIView *alert, RGGlassView *glass, UIView *panel) {
     UIView *room = alert.superview, *tip = objc_getAssociatedObject(alert, &kPointKey);
     if (!room || !c || !Bubble(c)) { if (tip) tip.hidden = YES; return; }
     static char kAt;
+    NSValue *button = objc_getAssociatedObject(c, &kBarKey);
+    if (button) {   // measured on iOS 27.0.1: its bottom is the button's, 10 points from the side of the screen, no point
+        CGRect b = [room convertRect:[room.window convertRect:button.CGRectValue fromWindow:nil] fromView:nil], g = [glass.superview convertRect:glass.frame toView:alert];
+        CGSize z = alert.bounds.size; CGFloat wide = room.bounds.size.width;
+        CGFloat x = MIN(MAX(CGRectGetMidX(b) - g.size.width / 2, 10), wide - 10 - g.size.width), y = CGRectGetMaxY(b) - g.size.height;
+        CGAffineTransform t = CGAffineTransformMakeTranslation(x - g.origin.x - (alert.center.x - z.width / 2), y - g.origin.y - (alert.center.y - z.height / 2));
+        if (fabs(t.tx - alert.transform.tx) > .2 || fabs(t.ty - alert.transform.ty) > .2) alert.transform = t;
+        if (tip) tip.hidden = YES;
+        return;
+    }
     NSValue *kept = objc_getAssociatedObject(alert, &kAt);   // what was tapped may go away meanwhile
     CGRect s = kept ? kept.CGRectValue : Source(room);
     if (CGRectIsNull(s)) return;
@@ -296,14 +336,15 @@ static void Grow(UIView *alert, BOOL opens, void (^done)(BOOL)) {
     small = CATransform3DTranslate(CATransform3DScale(small, s, s, 1), -p.x, -p.y, 0);
     v = [NSValue valueWithCATransform3D:small];
     CGFloat time = opens ? .35 : .2;
-    if (!UIAccessibilityIsReduceMotionEnabled()) {
+    BOOL bar = OverBar(ControllerOf(alert));   // that one only fades, in a fifth of a second
+    if (!bar && !UIAccessibilityIsReduceMotionEnabled()) {
         CABasicAnimation *a;
         if (opens) { CASpringAnimation *k = [CASpringAnimation animationWithKeyPath:@"transform"]; k.mass = 1; k.stiffness = 420; k.damping = 34; k.duration = k.settlingDuration; k.fromValue = v; a = k; }
         else { a = [CABasicAnimation animationWithKeyPath:@"transform"]; a.toValue = v; a.duration = time; a.fillMode = kCAFillModeForwards; a.removedOnCompletion = NO; a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn]; }
         [l addAnimation:a forKey:@"RGBubble"];
     }
     CABasicAnimation *o = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    o.fromValue = @(opens ? 0 : 1); o.toValue = @(opens ? 1 : 0); o.duration = opens ? .15 : time;
+    o.fromValue = @(opens ? 0 : 1); o.toValue = @(opens ? 1 : 0); o.duration = opens && !bar ? .15 : .2;
     if (!opens) { o.fillMode = kCAFillModeForwards; o.removedOnCompletion = NO; }
     [l addAnimation:o forKey:@"RGBubbleFade"];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(time * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (done) done(YES); });
@@ -359,11 +400,11 @@ static void DressAlert(UIView *alert) {
         }
         if (!CGRectEqualToRect(glass.frame, f)) { glass.frame = f; [glass layoutIfNeeded]; }
         Aim(alert, glass, panel);
-        BOOL middle = Bubble(ControllerOf(alert));   // the words over the choices: in the middle and black there
+        BOOL middle = Bubble(ControllerOf(alert)), bar = OverBar(ControllerOf(alert));   // the words over the choices: in the middle and black there
         for (NSString *k in @[ @"_titleLabel", @"_messageLabel", @"_detailMessageLabel" ]) {
             UILabel *l = Value(alert, k);
             if (![l isKindOfClass:UILabel.class] || !l.superview) continue;
-            if (middle) { if (l.textAlignment != NSTextAlignmentCenter) l.textAlignment = NSTextAlignmentCenter; if (![l.textColor isEqual:UIColor.labelColor]) l.textColor = UIColor.labelColor; }
+            if (middle) { NSTextAlignment how = bar ? NSTextAlignmentNatural : NSTextAlignmentCenter; if (l.textAlignment != how) l.textAlignment = how; if (![l.textColor isEqual:UIColor.labelColor]) l.textColor = UIColor.labelColor; }
             else if (l.textAlignment == NSTextAlignmentCenter) l.textAlignment = NSTextAlignmentNatural;
             // iOS works out how high the text is for a narrower pop-up, and leaves room for one line more.
             CGFloat w = l.bounds.size.width;
@@ -470,8 +511,8 @@ static BOOL OnlyTitle(id style) { return Without(style, @"hasMessage"); }
 - (double)marginAboveTitleLabelFirstBaseline { return On() ? 37.5 : %orig; }
 - (double)marginAboveMessageLabelFirstBaseline { return On() ? 26.5 : %orig; }
 - (double)marginBelowLastLabelLastBaseline { return On() ? 23.5 - kGap / 2 : %orig; }
-- (id)titleLabelFont { return !On() ? %orig : OnlyTitle(self) ? Scaled(15, UIFontWeightRegular, UIFontTextStyleSubheadline) : Scaled(17, UIFontWeightSemibold, UIFontTextStyleHeadline); }
-- (id)messageLabelFont { return On() ? Scaled(15, UIFontWeightRegular, UIFontTextStyleSubheadline) : %orig; }
+- (id)titleLabelFont { return !On() ? %orig : OnlyTitle(self) && Bubble(gLast) && OverBar(gLast) ? Scaled(17, UIFontWeightRegular, UIFontTextStyleBody) : OnlyTitle(self) ? Scaled(15, UIFontWeightRegular, UIFontTextStyleSubheadline) : Scaled(17, UIFontWeightSemibold, UIFontTextStyleHeadline); }
+- (id)messageLabelFont { return !On() ? %orig : Bubble(gLast) && OverBar(gLast) ? Scaled(17, UIFontWeightRegular, UIFontTextStyleBody) : Scaled(15, UIFontWeightRegular, UIFontTextStyleSubheadline); }
 - (id)titleLabelColor { return !On() ? %orig : OnlyTitle(self) ? UIColor.secondaryLabelColor : UIColor.labelColor; }
 - (id)messageLabelColor { return On() ? UIColor.secondaryLabelColor : %orig; }
 - (id)vibrancyEffectForTitleAndMessageLabel { return On() ? nil : %orig; }
@@ -492,7 +533,7 @@ static BOOL OnlyTitle(id style) { return Without(style, @"hasMessage"); }
     return c;
 }
 - (void)viewWillAppear:(BOOL)a { if (self.preferredStyle == UIAlertControllerStyleActionSheet) gLast = self; %orig; }
-- (void)viewDidDisappear:(BOOL)a { %orig; objc_setAssociatedObject(self, &kBubbleKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }   // the app may show it again, from elsewhere
+- (void)viewDidDisappear:(BOOL)a { %orig; objc_setAssociatedObject(self, &kBubbleKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); objc_setAssociatedObject(self, &kBarKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }   // the app may show it again, from elsewhere
 %end
 %hook UIAlertControllerVisualStyleActionSheet
 - (BOOL)hideCancelAction:(id)a inAlertController:(UIAlertController *)c {
@@ -504,7 +545,7 @@ static BOOL OnlyTitle(id style) { return Without(style, @"hasMessage"); }
     BOOL ours = NO;
     @try {
         ours = [c isKindOfClass:UIAlertController.class] && Bubble(c) && Named(v, @"_UIAlertControllerPhoneTVMacView") && v.window;
-        if (ours) { if (opens) { [in layoutIfNeeded]; DressAlert(v); } ours = objc_getAssociatedObject(v, &kPointKey) != nil; }
+        if (ours) { if (opens) { [in layoutIfNeeded]; DressAlert(v); } ours = OverBar(c) || objc_getAssociatedObject(v, &kPointKey) != nil; }
     } @catch (NSException *e) { ours = NO; }
     if (ours) Grow(v, opens, done); else %orig;
 }
