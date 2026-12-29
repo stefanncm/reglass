@@ -1154,8 +1154,12 @@ static void TintButton(UIView *v, UIView *bar, BOOL on) {
     BOOL was = objc_getAssociatedObject(v, &kTintKey) != nil, text = [v isKindOfClass:UILabel.class];
     UIColor *now = text ? ((UILabel *)v).textColor : v.tintColor;
     if (on ? Accent(now, app, bar.traitCollection) : was) {
-        if (text) ((UILabel *)v).textColor = on ? mine : app; else v.tintColor = on ? mine : app;
-        objc_setAssociatedObject(v, &kTintKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        // Going back: never the colour the bar shows now. Behind a page that slides up iOS greys everything, and
+        // that grey stayed on Photos' buttons after the share sheet was closed (0.3.15).
+        id old = objc_getAssociatedObject(v, &kTintKey);
+        if (text) ((UILabel *)v).textColor = on ? mine : [old isKindOfClass:UIColor.class] ? old : app;
+        else v.tintColor = on ? mine : nil;
+        objc_setAssociatedObject(v, &kTintKey, on ? (text ? now : @YES) : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (on && [v isKindOfClass:UIImageView.class]) {
         // Some apps put the picture back on every layout; after a few times they win.
@@ -2394,6 +2398,12 @@ static void Scrolled(UIScrollView *v) {
 %end
 %hook _UIButtonBarStackView
 - (void)layoutSubviews { %orig; Work((UIView *)self, ^{ LayoutStack((UIStackView *)self); }); }
+// The page above has gone and the colours are back: the buttons that were laid out while they were grey get theirs now.
+- (void)tintColorDidChange {
+    %orig;
+    UIView *me = (UIView *)self;
+    if (me.window && me.tintAdjustmentMode == UIViewTintAdjustmentModeNormal) dispatch_async(dispatch_get_main_queue(), ^{ [me setNeedsLayout]; });
+}
 - (UIView *)snapshotViewAfterScreenUpdates:(BOOL)after { return Picture((UIView *)self, after) ?: %orig; }
 %end
 %end
