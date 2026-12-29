@@ -7,7 +7,7 @@
 #define kRGState   "com.stefanncm.reglass.state"
 
 typedef struct {
-    BOOL  clockSolid, enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, lockClock, diagnostics, showTaps;
+    BOOL  clockSolid, enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, lightBlue, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, lockClock, diagnostics, showTaps;
     float clockTint, clockAlpha;   // the slider under iOS's colours (0 light - 1 full, -1: this colour has none), and what iOS's colour looked like then
     float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
     float noteGlass, clockGlass, clockTall, clockWide, clockBold;    // notifications: 1 = as `glass` says, 0 = much clearer than that
@@ -54,6 +54,7 @@ void RGStartPower(void);     // in SpringBoard, RGPower.x
 NSString *RGPowerNote(void);
 // Control Center: which controls there are (RGHomeGlass.x), and editing them (RGEdit.x)
 UIViewController *RGModules(void);
+void RGStartBlue(void);      // iOS's blue, lighter
 void RGStartPhotoInfo(void); // the page under a photo
 void RGStartPhoto(void);     // Edit at the bottom of a photo
 void RGStartDisplay(void);   // the slider in Settings > Display & Brightness

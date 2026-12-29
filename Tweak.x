@@ -94,7 +94,7 @@ static UIColor *SEBlue(void) { static UIColor *c; if (!c) c = [UIColor colorWith
 static BOOL PlainBlue(UIColor *c, UITraitCollection *t) {
     if (!c || t.userInterfaceStyle != UIUserInterfaceStyleDark) return NO;
     static NSArray<UIColor *> *all;   // in the dark, in light mode, and in the dark with more contrast
-    if (!all) all = @[ [UIColor colorWithRed:10 / 255. green:132 / 255. blue:1 alpha:1], [UIColor colorWithRed:0 green:122 / 255. blue:1 alpha:1], [UIColor colorWithRed:64 / 255. green:156 / 255. blue:1 alpha:1] ];
+    if (!all) all = @[ [UIColor colorWithRed:10 / 255. green:132 / 255. blue:1 alpha:1], [UIColor colorWithRed:0 green:122 / 255. blue:1 alpha:1], [UIColor colorWithRed:64 / 255. green:156 / 255. blue:1 alpha:1], SEBlue() ];
     for (UIColor *k in all) if (SameColour(c, k, t)) return YES;
     return NO;
 }
@@ -3398,6 +3398,7 @@ static void StartHelperPages(void) {
 
         RGStartTaps();
         RGStartDisplay();
+        if (RG.lightBlue) RGStartBlue();
         if (RG.tabBars) %init(TabBars);
         if ((RG.tabBars || RG.toolbars) && RG.shrink) %init(Shrink);
         if (RG.tabBars && NSClassFromString(@"YTPivotBarView")) { %init(Pivot); WatchPivot(); }

@@ -10,7 +10,7 @@ include $(THEOS)/makefiles/common.mk
 RG_VERSION := $(shell sed -n 's/^Version: //p' control)
 
 TWEAK_NAME = Reglass
-Reglass_FILES = Tweak.x RGPrefs.m RGGuard.m RGHome.m RGRecord.m RGTaps.m RGHomeGlass.x RGGlass.m RGControls.x RGMenus.x RGTextMenu.x RGKeyboard.x RGAlerts.x RGText.x RGChoices.x RGShare.x RGSearch.x RGLockClock.x RGPoster.x RGHomePops.x RGPower.x RGEdit.x RGPlaces.c RGGlyph.c RGDisplay.x RGPhoto.x RGIcons.m RGIconSize.m RGStretch.c RGDigits.c RGIconArt.c
+Reglass_FILES = Tweak.x RGPrefs.m RGGuard.m RGHome.m RGRecord.m RGTaps.m RGHomeGlass.x RGGlass.m RGControls.x RGMenus.x RGTextMenu.x RGKeyboard.x RGAlerts.x RGText.x RGChoices.x RGShare.x RGSearch.x RGLockClock.x RGPoster.x RGHomePops.x RGPower.x RGEdit.x RGPlaces.c RGGlyph.c RGDisplay.x RGPhoto.x RGBlue.x RGIcons.m RGIconSize.m RGStretch.c RGDigits.c RGIconArt.c
 Reglass_CFLAGS = -fobjc-arc -O2 -DRG_VERSION='"$(RG_VERSION)"'
 Reglass_FRAMEWORKS = UIKit QuartzCore CoreGraphics
 

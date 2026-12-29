@@ -597,6 +597,20 @@
 			<string>White Text Instead of Blue</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.stefanncm.reglass.changed</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.stefanncm.reglass.prefs</string>
+			<key>key</key>
+			<string>lightBlue</string>
+			<key>label</key>
+			<string>Lighter Blue in Dark Mode</string>
+		</dict>
+		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
