@@ -89,7 +89,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)setBounds:(CGRect)b { [super setBounds:b]; self.maskView.frame = self.bounds; }
 @end
 
-@implementation RGPane { RGRim *_rim; UIView *_soft, *_line; CGFloat _r; }
+@implementation RGPane { RGRim *_rim, *_glow; UIView *_soft, *_line; CGFloat _r; }
 
 - (instancetype)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) {
@@ -143,7 +143,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)round:(CGFloat)r {
     if (fabs(r - _r) < .1) return;
     _r = r;
-    self.layer.cornerRadius = _soft.layer.cornerRadius = _line.layer.cornerRadius = r;   // follows iOS's animation when set inside one
+    self.layer.cornerRadius = _soft.layer.cornerRadius = _line.layer.cornerRadius = _glow.layer.cornerRadius = r;   // follows iOS's animation when set inside one
     [self setNeedsLayout];
 }
 
@@ -153,6 +153,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
     _rim.hidden = _low || _part == RGPartBack || _part == RGPartPlate || _r < 6 || b.size.height < 20;
     if (_rim.hidden) return;
     CGFloat r = MIN(_r, MIN(b.size.width, b.size.height) / 2), q = r / b.size.height;
+    if (_part == RGPartModule) { [self moduleEdge:r]; return; }
     // Bright at the top and bottom, almost nothing along the sides.
     float s = (float)MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote || _part == RGPartStack ? .32f + .18f * (1 - RG.noteGlass) : _part == RGPartIcon ? .28f : _part >= RGPartDock ? .32f : 1);
     id (^w)(float) = ^id(float a) { return (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(a * s, 1)].CGColor; };
@@ -161,6 +162,30 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
     [CATransaction setDisableActions:YES];
     g.colors = @[ w(.98), w(.55), w(.28), w(.16), w(.16), w(.26), w(.5), w(.85) ];
     g.locations = @[ @0, @(q * .14), @(q * .5), @(q), @(1 - q), @(1 - q * .5), @(1 - q * .14), @1 ];
+    [CATransaction commit];
+}
+
+// The controls of Control Center, measured on the SE: one line of a point, which gets weaker quickly on its way down the round corner,
+// and a soft light under it that is gone after 6 points. (Until 0.3.23 there was a grey band with a hard end instead of the light.)
+- (void)moduleEdge:(CGFloat)r {
+    CGFloat h = self.bounds.size.height; float s = (float)MIN(RG.highlights / .7f, 1.2f);
+    id (^w)(float) = ^id(float a) { return (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(a * s, 1)].CGColor; };
+    if (!_glow) {
+        _glow = [[RGRim alloc] initWithFrame:self.bounds]; _glow.userInteractionEnabled = NO; _glow.accessibilityElementsHidden = YES; Untouchable(_glow.layer);
+        _glow.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight; _glow.layer.cornerCurve = kCACornerCurveContinuous; _glow.layer.masksToBounds = YES; _glow.layer.cornerRadius = _r;
+        [self insertSubview:_glow belowSubview:_rim];
+        _soft.layer.borderWidth = 0; _line.layer.borderWidth = 1;
+    }
+    static const float at[] = { 0, .034f, .134f, .29f, .5f, 1 }, line[] = { .92f, .62f, .38f, .24f, .15f, .10f };   // of the corner's height
+    static const float deep[] = { 0, 1, 2, 3, 4, 6, 9 }, light[] = { .34f, .24f, .15f, .095f, .06f, .025f, 0 };     // points
+    NSMutableArray *c = [NSMutableArray new], *l = [NSMutableArray new], *c2 = [NSMutableArray new], *l2 = [NSMutableArray new];
+    for (int i = 0; i < 6; i++) { [c addObject:w(line[i])]; [l addObject:@(MIN(at[i] * r / h, .5))]; }
+    for (int i = 5; i >= 0; i--) { [c addObject:w(line[i])]; [l addObject:@(MAX(1 - at[i] * r / h, .5))]; }
+    for (int i = 0; i < 7; i++) { [c2 addObject:w(light[i])]; [l2 addObject:@(MIN(deep[i] / h, .5))]; }
+    for (int i = 6; i >= 0; i--) { [c2 addObject:w(light[i])]; [l2 addObject:@(MAX(1 - deep[i] / h, .5))]; }
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    CAGradientLayer *g = (CAGradientLayer *)_rim.layer, *k = (CAGradientLayer *)_glow.layer;
+    g.colors = c; g.locations = l; k.colors = c2; k.locations = l2;
     [CATransaction commit];
 }
 @end
@@ -363,6 +388,7 @@ static void Blur(UIView *m, RGPart p, CGFloat radius) {   // RGPartNone: away wi
 }
 
 static void Round(UIView *v, CGFloat r);
+static CGFloat TileRadius(UIView *tile);
 static BOOL Differs(UIView *v, CGFloat r);
 
 // The Dock's material under a notification.
@@ -438,6 +464,10 @@ static void Dress(UIView *m) {
     if (!CGRectEqualToRect(pane.frame, m.bounds)) pane.frame = m.bounds;
     if (p == RGPartSearch) Capsule(m);
     CGFloat r = MIN(RadiusOf(m), MIN(z.width, z.height) / 2);
+    if (p == RGPartModule) {   // the music block's own material keeps iOS's corners; the control is cut rounder, and its line was cut off with it (0.3.23)
+        UIView *t = TileOf(m); CGFloat own = t && Same(t.bounds.size, m.bounds.size) ? TileRadius(t) : -1;
+        if (own > 0) r = own;
+    }
     [pane round:r];
     Dock(m, p, r, DarkMaterial(m));
     Blur(m, p, r);
