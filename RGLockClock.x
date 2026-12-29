@@ -762,22 +762,12 @@ static void Widgets(UIView *screen) {
 // The highest of all that is to be seen in the list, in points of the sheet. Animated layers count as they are on the
 // screen at this moment, all others as they were just set: so the clock isn't a frame behind the finger.
 // zero: where the layer's own y = 0 lies.
-static BOOL sRest;   // asked for where things will come to rest instead
-static CALayer *Seen(CALayer *k) { return !sRest && k.animationKeys.count ? k.presentationLayer ?: k : k; }
-// A list that flies past its end comes back to it: what counts for the clock is the end, or it would shrink too far
-// and grow again (seen in 0.2.96, up to 27 points).
+static CALayer *Seen(CALayer *k) { return k.animationKeys.count ? k.presentationLayer ?: k : k; }
 static BOOL sTouch;   // a finger moves the list
 static CGFloat sEnd;   // the lower end of the lowest notification seen
-static CGFloat Beyond(id v) {
-    if (![v isKindOfClass:UIScrollView.class]) return 0;
-    UIScrollView *s = v; if (s.tracking) sTouch = YES;
-    if (!s.decelerating || s.tracking) return 0;
-    UIEdgeInsets i = s.adjustedContentInset;
-    return MAX(s.contentOffset.y - MAX(-i.top, s.contentSize.height + i.bottom - s.bounds.size.height), 0);
-}
+static void Touched(id v) { if ([v isKindOfClass:UIScrollView.class] && ((UIScrollView *)v).tracking) sTouch = YES; }
 // What is inside a notification can still be on its way while the notification itself is at its end already.
 static CGFloat Lag(CALayer *l) {
-    if (sRest) return 0;
     CGFloat y = 0;
     for (int i = 0; l && i < 4; i++) {
         CALayer *big = nil; for (CALayer *k in l.sublayers) if (!k.hidden && k.bounds.size.height > big.bounds.size.height) big = k;
@@ -799,15 +789,16 @@ static void Look(CALayer *l, CGFloat zero, float alpha, int deep, CGFloat high, 
             NSString *is = NSStringFromClass([v class]);
             if (([is hasPrefix:@"NCNotificationList"] && [is hasSuffix:@"Cell"]) || [is isEqualToString:@"NCNotificationListSectionHeaderView"] || [is hasPrefix:@"CSAdjunctItem"]) {
                 CGFloat lag = Lag(k); y += lag;
-                if (!sRest && y < high) sEnd = MAX(sEnd, y + f.size.height);
+                if (y < high) sEnd = MAX(sEnd, y + f.size.height);
                 if (f.size.height >= 4 && y + f.size.height > 0 && y < high && y < *top) {
                     *top = y;
-                    if (!sRest) sFirstOne = [NSString stringWithFormat:@"%@ %.0f %.0f %d", [is hasPrefix:@"NCNotificationList"] ? [is substringFromIndex:18] : is, y - lag - p.frame.origin.y + k.frame.origin.y, lag, (int)k.animationKeys.count];
+                    sFirstOne = [NSString stringWithFormat:@"%@ %.0f %.0f %d", [is hasPrefix:@"NCNotificationList"] ? [is substringFromIndex:18] : is, y - lag - p.frame.origin.y + k.frame.origin.y, lag, (int)k.animationKeys.count];
                 }
                 continue;
             }
         }
-        if (deep < 14) Look(k, y - p.bounds.origin.y + Beyond(v), a, deep + 1, high, top);
+        Touched(v);
+        if (deep < 14) Look(k, y - p.bounds.origin.y, a, deep + 1, high, top);
     }
 }
 
@@ -828,11 +819,42 @@ static CGFloat HighOf(CALayer *l, CALayer *sheet) {
 // The clock that is to be seen and the height it should have now. NO: there is none.
 static CGFloat sPush;   // how far the notifications push the clock up
 static double sBare;    // the height wanted, also below the lowest
-static __weak UIView *sPushed, *sSheet;   // what is pushed, and the sheet it is measured in
+static __weak UIView *sPushed, *sSheet, *sShown;   // what is pushed, the sheet it is measured in, and the time itself
 static CGFloat sPlace, sTopNow;   // where the clock is with that, 0: at its own place; and where the list begins
 static BOOL sHeld;      // iOS has taken the clock and the date away, and they are kept
-static CGFloat sRestTop = 1e6, sLowest;   // where the list came to rest last, 1e6: it is away; and its lower end
-static BOOL sLong;                        // it is longer than the screen
+static CGFloat sLowest, sAt = 1e6;   // the lower end of the list; and where the clock takes the title to be
+static BOOL sChase;                  // the list has jumped, the clock is on its way there
+// How far the digits stay above the title (or the first notification) while they get shorter, and how much more it is once
+// they are at their lowest. From then on the clock goes up and down together with the list.
+static const CGFloat kGap = 12, kMore = 14.5;
+
+// iOS 27.0.1, read off a recording frame by frame: the only thing that counts is where the title is. Not how many
+// notifications there are, nor whether a finger is there, nor which way it goes. (0.2.97 to 0.3.2 tried to know better.)
+// iOS 17 now and then puts its list somewhere else for a frame or two, and when a finger takes it, 150 points lower than it
+// was, until the finger has caught up. The clock doesn't go along with a jump: it waits, then walks there.
+static void FollowTitle(CGFloat top, CGFloat most) {
+    static CFTimeInterval asked, since; static CGFloat lowest; static BOOL leapt;
+    CFTimeInterval n = CACurrentMediaTime(); CGFloat dt = MIN(MAX(n - asked, 0), 1 / 30.);
+    BOOL late = n - asked > .5; asked = n;
+    top = MAX(MIN(top, most), 0);   // further away it makes no difference
+    if (sAt > 1e5 || late) { sAt = top; sChase = leapt = NO; since = 0; return; }
+    if (sAt > most) sAt = most;
+    CGFloat off = top - sAt;
+    if (!sChase && !since && fabs(off) <= MAX(40, 6000 * dt)) { sAt = top; leapt = NO; return; }   // the rule: exactly along with it
+    if (!sChase) {
+        if (!since) { since = n; leapt = sTouch && off > 0; lowest = top; }
+        if (fabs(off) < 3) { sAt = top; since = 0; leapt = NO; return; }   // back again, or caught up with
+        if (leapt && sTouch) {
+            if (off < 0) { sAt = top; since = 0; leapt = NO; return; }     // the finger has gone past where the clock waits
+            lowest = MIN(lowest, top);
+            if (top < lowest + 10) return;       // on its way up under the finger
+        } else if (leapt) { leapt = NO; since = n; return; }
+        else if (n - since < (sTouch ? .025 : .05)) return;
+        sChase = YES; since = 0; leapt = NO;
+    }
+    sAt += off * (1 - exp(-dt / .045));
+    if (fabs(top - sAt) < 1.5) { sAt = top; sChase = NO; }
+}
 static BOOL Wanted(UIView **time, UIView **screen, double *want) {
     UIView *t = nil; for (UIView *k in sTimes.allObjects) if (k.window && Sheet(k)) t = k;
     UIView *d = t; while (d && ![NSStringFromClass(d.class) isEqualToString:@"CSProminentDisplayView"]) d = d.superview;
@@ -847,72 +869,43 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
         CALayer *l = list.layer;
         Look(l, HighOf(l, sheet.layer) - Seen(l).bounds.origin.y, 1, 0, high, &top);
         sLowest = sEnd;
-        // A list that is let go flies a little too far and comes back; the clock went with it, down and up again. It
-        // doesn't get much smaller than it will have to be at the end.
-        if (top < 1e5) {
-            CGFloat end = 1e6;
-            sRest = YES;
-            @try { Look(l, HighOf(l, sheet.layer) - l.bounds.origin.y, 1, 0, high, &end); } @finally { sRest = NO; }
-            CGFloat over = end - top;
-            if (end < 1e5 && over > 0 && over < 28) { CGFloat x = 1 - over / 28; top += over * MIN(1, x * 1.5); }
-        }
     }
-    // The clock doesn't mind the finger. A list can be pulled up far and come back: the clock went along, down to a third,
-    // and leapt back (0.2.99). Where the list will stay can't be known before, for iOS makes its scroll view longer with
-    // each pull (0.3.0 worked it out from that: 298, 444, 133, 87). So until it has come to rest somewhere it slides under
-    // the clock, which then moves once. Only of a list too long for the screen the clock gives way to the finger, as before.
-    static CFTimeInterval still, gone; static CGFloat before = -1e4, first = 1e6; CFTimeInterval at_ = CACurrentMediaTime();
-    BOOL none = top > 1e5;
-    if (!none) {
-        // Taken by a finger so soon that nobody had seen it at rest: where it was taken counts, if that's lower. It was at
-        // 442 but still counted as 281, and the clock went up with the first swipe (0.3.1). Higher up it's only flying by.
-        static BOOL held; if (sTouch && !held && sRestTop < 1e5 && before > sRestTop) sRestTop = before;
-        held = sTouch;
-        if (fabs(top - before) > .3 || sTouch) still = at_;
-        before = top; gone = 0;
-        if (at_ - still > .07) {
-            if (sRestTop > 1e5) first = top;
-            sRestTop = top; sLong = sLowest > high - 92;   // as low as the torch and the camera
-        }
-        if (!sLong) top = MAX(top, sRestTop < 1e5 ? sRestTop : first < 1e5 ? first : high);
-    } else if (!gone) gone = at_;
-    else if (at_ - gone > .2) { sRestTop = 1e6; before = -1e4; }   // swiped away; it will come back to where it came first
     double w = Taller(); sBare = w;
     RGClock *g = objc_getAssociatedObject(t, &kClock);
     if (g && !g.hidden && !CGRectIsNull(g.ink) && top < 1e5) {
         CGFloat one = g.ink.size.height / sNow;
-        // Measured from where the clock rests, not from where it has scrolled to: it comes back low and then grows.
+        // Measured from where the clock rests, not from where it has scrolled to.
         if (one > 10) {
-            double full = w, room = (top - 14 - sBelow - sTop) / one, soft = MIN(.4, (full - 1) * .7), near = soft - fabs(room - full);
-            w = MIN(room, full);
-            // It gives way a little before the notifications touch it, slowly at first: waiting for the touch looked like a push.
-            // Only a little: with three notifications and room to spare it moved 3 points each time they came (0.2.98).
-            if (soft > .05 && near > 0) w -= near * near / (4 * soft);
-            sBare = w; w = MAX(w, 1);
+            double full = w, more = kMore / one;
+            FollowTitle(top, sTop + full * one + sBelow + kGap + 30);
+            double room = (sAt - kGap - sBelow - sTop) / one;
+            // Close to its lowest it gets there a little earlier: the space under it grows by `more`.
+            if (room < 1 + 2 * more) { double x = MAX((room - 1 - more) / more, 0); room = 1 + more * x * (3 - x); }
+            sBare = MIN(room, full); w = MAX(sBare, 1);
+        }
+    } else if (g && !g.hidden && !CGRectIsNull(g.ink)) {   // the list is gone: back to its full height
+        CGFloat one = g.ink.size.height / sNow, most = sTop + w * one + sBelow + kGap + 30;
+        if (one > 10) {
+            FollowTitle(1e6, most);
+            sBare = MIN((sAt - kGap - sBelow - sTop) / one, w); w = MAX(sBare, 1);
         }
     }
     // iOS can put the clock back in its place while the list still slides down over it: then it's held above the list.
     // And when older notifications are pulled up it moves the clock off the screen and fades it, whether there is room
     // for it or not (0.2.94: 261 points up, with the list at 258). As on iOS 27 it stays until the list pushes it.
-    sPush = 0; sHeld = NO; sTopNow = top;
+    sPush = 0; sTopNow = top;
     CGFloat own = HighOf(d.layer, sheet.layer);   // where iOS has it
-    if (g && !g.hidden && sBottom > 0 && top < 1e5) {
-        CGFloat one = (sBottom - sTop) / MAX(sNow, 1), needs = sTop + one + sBelow + 10, at = own;
-        if (at < -.5 && !Dim(d)) {
-            sHeld = YES;
-            sPush = MAX(MIN(top - needs, 0), -needs - 20) - at;
-        } else if (top < at + needs) sPush = MAX(top - at - needs, -needs - 10);
+    static CFTimeInterval touched; CFTimeInterval n = CACurrentMediaTime();
+    if (sTouch) touched = n;
+    BOOL ours = g && !g.hidden && sBottom > 0 && top < 1e5;
+    // iOS also fades it as soon as a finger takes the list, before anything has moved.
+    sHeld = ours && !Dim(d) && fabs(y) < 1 && (own < -.5 || n - touched < 1);
+    sPlace = own;   // without a list iOS moves the whole clock itself
+    if (ours) {
+        CGFloat needs = sTop + (sBottom - sTop) / MAX(sNow, 1) + sBelow + kGap + kMore;
+        sPlace = MAX(MIN(sAt - needs, 0), -needs - 20);
     }
-    // The list is put high above its end for one frame before it is animated, and the whole clock jumped over the date and
-    // back (0.2.96). Nothing pushes that fast: a sudden push has to last, and is walked then.
-    static CFTimeInterval asked, since; CFTimeInterval n = CACurrentMediaTime();
-    CGFloat goal = own + sPush, dt = MIN(MAX(n - asked, 0), 1 / 30.);
-    if (sTopNow > 1e5 && own < -.5) sPlace = goal;   // no list: iOS moves the whole clock itself
-    else if (goal < sPlace - 6) {
-        if (!since || n - asked > .3) since = n;
-        if (n - since > (sTouch ? .025 : .06)) sPlace += (goal - sPlace) * (1 - exp(-dt / (sTouch ? .02 : .05)));
-    } else { since = 0; sPlace = goal; }
-    asked = n; sPush = sPlace - own; sPushed = d; sSheet = sheet;
+    sPush = sPlace - own; sPushed = d; sSheet = sheet; sShown = t;
     *time = t; *screen = d; *want = w;
     return YES;
 }
@@ -951,6 +944,19 @@ static BOOL FitAfter(NSString *method) {   // methods with a rectangle, a point 
     if (own) { method_setImplementation(m, now); return YES; }
     return class_addMethod(c, s, now, method_getTypeEncoding(m));
 }
+static void Unfade(UIView *time, UIView *screen) {   // also the date and the widgets, which are iOS's own
+    NSMutableArray<UIView *> *all = [NSMutableArray arrayWithArray:time.superview.subviews ?: @[]];
+    for (UIView *v = time; v && v != screen; v = v.superview) [all addObject:v];
+    for (UIView *v in all) if (v.layer.opacity < 1 || [v.layer animationForKey:@"opacity"]) { [v.layer removeAnimationForKey:@"opacity"]; v.layer.opacity = 1; }
+}
+static void LastLook(void) {   // whatever iOS did after our look at this frame
+    Fit();
+    UIView *t = sShown, *d = sPushed;
+    if (!sHeld || !t.window || !d) return;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    Unfade(t, d);
+    [CATransaction commit];
+}
 // The push from above, and the glass fades together with iOS's own digits.
 static void Hold(UIView *time, UIView *screen) {
     RGClock *g = objc_getAssociatedObject(time, &kClock);
@@ -959,11 +965,7 @@ static void Hold(UIView *time, UIView *screen) {
     if (holder != screen && screen.layer.sublayerTransform.m42 != 0) screen.layer.sublayerTransform = CATransform3DIdentity;
     if (fabs(holder.layer.sublayerTransform.m42 - sPush) > .05) holder.layer.sublayerTransform = CATransform3DMakeTranslation(0, sPush, 0);
     UIView *part = time; while (part.superview && part.superview != screen) part = part.superview;
-    if (sHeld) {   // also the date and the widgets, which are iOS's own
-        NSMutableArray<UIView *> *all = [NSMutableArray arrayWithArray:time.superview.subviews ?: @[]];
-        for (UIView *v = time; v && v != screen; v = v.superview) [all addObject:v];
-        for (UIView *v in all) if (v.layer.opacity < 1 || [v.layer animationForKey:@"opacity"]) { [v.layer removeAnimationForKey:@"opacity"]; v.layer.opacity = 1; }
-    }
+    if (sHeld) Unfade(time, screen);
     float a = 1;
     for (CALayer *l in part == time ? @[ part.layer ] : @[ part.layer, time.layer ]) a *= (l.animationKeys.count ? l.presentationLayer ?: l : l).opacity;
     if (g && fabs(g.alpha - a) > .005) [UIView performWithoutAnimation:^{ g.alpha = a; }];
@@ -975,7 +977,7 @@ static NSMutableArray<NSString *> *sTrack, *sKept;   // kept: the last one in wh
 static void Track(double want) {
     static CFTimeInterval began, last; CFTimeInterval t = CACurrentMediaTime();
     static NSString *was;
-    NSString *s = [NSString stringWithFormat:@"%.0f %.2f %.2f %.0f%@%@", sTopNow > 1e5 ? -1 : sTopNow, sBare, sNow, sPush, sTouch ? @" t" : @"", [NSString stringWithFormat:@" rest %.0f end %.0f%@", sRestTop > 1e5 ? -1 : sRestTop, sLowest, sLong ? @" long" : @""]];
+    NSString *s = [NSString stringWithFormat:@"%.0f %.2f %.2f %.0f%@%@", sTopNow > 1e5 ? -1 : sTopNow, sBare, sNow, sPush, sTouch ? @" t" : @"", [NSString stringWithFormat:@" at %.0f%@ end %.0f", sAt > 1e5 ? -1 : sAt, sChase ? @" chase" : @"", sLowest]];
     if ([s isEqualToString:was]) return;
     if (RGRecording) RGRec([NSString stringWithFormat:@"clock %@ (%@)", s, sFirstOne]);
     if (!sTrack || t - last > .7) { sTrack = [NSMutableArray new]; began = t; }
@@ -988,67 +990,13 @@ static void Step(void) {
         UIView *time = nil, *screen = nil; double want = 1;
         if (!Wanted(&time, &screen, &want)) { sUntil = 0; return; }
         Track(want);
-        // The finger lets go: iOS sets the list past its end and lets it come back, the more so the faster it was. The clock
-        // went with it, 10 points down and up again, though the list to be seen was far below (0.2.97). So where it will
-        // stop is worked out from how fast it comes back, and the clock goes there and no further.
-        static BOOL thrown; static double was, ends[3]; static int known; static CFTimeInterval before, since, still;
-        CFTimeInterval at = CACurrentMediaTime(); double gone = MIN(MAX(at - before, .004), .05), bare = sBare;
-        BOOL list = sTopNow < 1e5;
-        if (sTouch || !list) thrown = NO;
-        else if (!thrown && at - before < .3 && bare < was - .04) { thrown = YES; since = still = at; known = 0; sKept = sTrack; }
-        else if (thrown) {
-            ends[known++ % 3] = MIN(Taller(), bare + MAX((bare - was) / gone, 0) * .071);
-            if (fabs(bare - was) > .003) still = at;
-            if (at - still > .09 || at - since > .8) thrown = NO;
-        }
-        static double prev; prev = was;
-        before = at; was = bare;
-        // From below, iOS begins a pull anew: the list leaps down 150 points under the finger and comes up again. Under a
-        // finger the clock only grows along with a list that goes down, not with one that leaps.
-        static BOOL leapt; static int down; double step = bare - prev;
-        if (!sTouch) leapt = NO; else if (step > .9) { leapt = YES; down = 0; }
-        else if (leapt && step > .002 && ++down > 3) leapt = NO; else if (step < -.002) down = 0;
-        if (leapt && want > sNow) { sUntil = MAX(sUntil, at + .3); Widgets(screen); Hold(time, screen); return; }
-        if (thrown) {
-            double end = 0; int n = MIN(known, 3); for (int i = 0; i < n; i++) end += ends[i] / n;
-            end = MAX(end, 1);
-            if (n && end < sNow - .001) { sNow += (end - sNow) * (1 - exp(-gone / .1)); Clock(time); }
-            sUntil = MAX(sUntil, at + .3);
-        } else if (fabs(want - sNow) > .002) {   // a jump is walked, a finger is followed
-            static BOOL walk, fall; static CFTimeInterval last, free, drop, fell;
-            CFTimeInterval t = CACurrentMediaTime(); double d = want - sNow, dt = MIN(MAX(t - last, 0), 1 / 30.);
-            if (t - last > .1) free = drop = 0;   // left over from an earlier time: it didn't wait then
-            last = t;
-            sUntil = MAX(sUntil, t + .2);
-            // The list is put at its end for a moment, then its animation starts far below that: the clock had begun to
-            // shrink, jumped back to its full height for one frame and shrank again (0.2.93). It waits for the list.
-            if (d > .04 && t - fell < .14) { Widgets(screen); Hold(time, screen); return; }
-            // Suddenly much more room: iOS has only just set where things will go, they aren't there yet. Growing at
-            // once would push the widgets into them, so wait until they are seen on their way. Once it grows it goes on:
-            // it had jumped a bit, stopped for five frames and gone on (0.2.96).
-            if (d > .06 && d <= .25) walk = YES;
-            if (d <= .25 || walk || sTouch) free = 0;   // down with a finger at once
-            else if (!free) free = t;
-            if (free && t - free < .06) { Widgets(screen); Hold(time, screen); return; }
-            free = 0;
-            // The same the other way: the list is put at its end a moment before its animation is there to be asked.
-            if (d >= -.5 || fall) drop = 0; else if (!drop) drop = t;
-            if (drop && t - drop < .03) { Widgets(screen); Hold(time, screen); return; }
-            if (fabs(d) > .25) walk = YES; else if (fabs(d) < .005) walk = NO; else if (d > .008 && !sTouch) walk = YES;
-            BOOL finger = d < 0 && d > -.5 && t - sScroll < .15 && sTouch && !fall;
-            if (finger) walk = d < -.2;   // under a finger there is nothing to smooth, but for a sudden step
-            else if (d < -.008 && !sTouch) walk = YES;   // let go slowly it snapped the last bit (0.2.98)
-            // The finger lets go: iOS sets the list to its end and lets it slide there. The clock slides along instead of
-            // being there after three frames (0.2.96).
-            static BOOL set; if (sTouch || d > -.03) set = NO; else if (d < -.2) set = YES;
-            if (d < -.5) fall = walk = YES;   // but no finger is that fast: something was set, not moved
-            if (set) walk = YES;
-            if (!walk) fall = NO;
-            if (walk && d < -.2 && !sTouch) fell = t;   // after a finger there is nothing to wait for: it stood still for .2 s (0.2.98)
-            sNow = walk ? sNow + d * (1 - exp(-dt / (d < 0 ? fall || set ? .1 : finger ? .015 : .05 : .065))) : want;
-            sUntil = MAX(sUntil, CACurrentMediaTime() + .2);
-            Clock(time);
-        }
+        static CGFloat before; static BOOL touch;
+        CFTimeInterval t = CACurrentMediaTime();
+        if (touch && !sTouch) sKept = sTrack;
+        touch = sTouch;
+        if (sTouch || sChase || fabs(sTopNow - before) > .05) sUntil = MAX(sUntil, t + .4);
+        before = sTopNow;
+        if (fabs(want - sNow) > .0005) { sNow = want; Clock(time); }
         Widgets(screen);
         Hold(time, screen);
     });
@@ -1071,7 +1019,7 @@ static void Beat(void) {
         UIView *time = nil, *screen = nil; double want = sNow; BOOL there = NO;
         @try { there = RG.lockClock && RG.enabled && RG.clockTall > .02 && Wanted(&time, &screen, &want) && !Dim(screen); } @catch (NSException *e) {}
         if (!there) { [t invalidate]; sHeart = nil; }
-        else if (fabs(want - sNow) > .002 || fabs(sPush - Holder(screen).layer.sublayerTransform.m42) > .5 || (sHeld && time.superview.layer.opacity * time.layer.opacity < .99)) { sBeats++; Follow(); }   // the last: faded again at rest
+        else if (sChase || fabs(want - sNow) > .002 || fabs(sPush - Holder(screen).layer.sublayerTransform.m42) > .5 || (sHeld && time.superview.layer.opacity * time.layer.opacity < .99)) { sBeats++; Follow(); }   // the last: faded again at rest
     }];
     sHeart.tolerance = .04;
     [NSRunLoop.mainRunLoop addTimer:sHeart forMode:NSRunLoopCommonModes];
@@ -1223,7 +1171,7 @@ void RGStartLockClock(void) {
     for (NSString *c in @[ @"NCNotificationListView", @"CSCoverSheetView" ]) if (After(c, @"layoutSubviews", ^(UIView *v) { Fit(); Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", c];
     for (NSString *m in @[ @"setFrame:", @"setCenter:", @"setTransform:" ]) if (FitAfter(m)) sHooks = [sHooks stringByAppendingFormat:@" fit %@", m];
     // And whatever else moved it: the last look before the frame goes out (Core Animation's own comes at 2000000).
-    CFRunLoopObserverRef last = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1999000, ^(CFRunLoopObserverRef o, CFRunLoopActivity a) { if (sLink) @try { Fit(); } @catch (NSException *e) {} });
+    CFRunLoopObserverRef last = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1999000, ^(CFRunLoopObserverRef o, CFRunLoopActivity a) { if (sLink) @try { LastLook(); } @catch (NSException *e) {} });
     CFRunLoopAddObserver(CFRunLoopGetMain(), last, kCFRunLoopCommonModes); CFRelease(last);
     [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { if ([NSStringFromClass([n.object class]) isEqualToString:@"SBCoverSheetWindow"]) Follow(); }];
     if (Insets()) sHooks = [sHooks stringByAppendingString:@" insets"];
