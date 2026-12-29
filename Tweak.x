@@ -877,7 +877,8 @@ static BOOL ToolbarOn(UIToolbar *b) {
     if (!b || !RG.enabled || !RG.appOn || !RG.toolbars) return NO;
     // A navigation controller's own toolbar, or one along the bottom of the screen that nobody
     // types in; not Safari's.
-    if (![b.superview.nextResponder isKindOfClass:UINavigationController.class] && (!AtBottom(b) || HasTextInput(b))) return NO;
+    UIView *place = [b.superview isKindOfClass:UIToolbar.class] ? b.superview : b;   // Photos moves the outer bar first, and the inner one was "not at the bottom" for that moment
+    if (![b.superview.nextResponder isKindOfClass:UINavigationController.class] && (!AtBottom(place) || HasTextInput(b))) return NO;
     if ([NSStringFromClass(b.class) hasPrefix:@"_SF"] || b.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact) return NO;
     return !HasOwnColour(b.standardAppearance, b.barTintColor, b);
 }
@@ -1510,7 +1511,8 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 UIView *v = group[i]; BOOL t = NO;
                 CGRect q = RowGlyphs(v, host, (spread || (tool && group.count > 3)), &t);
                 CGFloat dy = t || CGRectIsNull(q) ? 0 : CGRectGetMidY(v.bounds) - CGRectGetMidY(q);
-                if (fabs(dy) < 2.5 || fabs(dy) > 14) dy = 0;
+                if (spread && !t && !CGRectIsNull(q) && fabs(dy) < 14) { if (q.size.height > 29) dy -= 1; }   // a row of circles: each symbol in the middle, the tall ones (share, the bin) a point higher, as on the SE
+                else if (fabs(dy) < 2.5 || fabs(dy) > 14) dy = 0;
                 Move(v, dx + closer[i], dy - lift + drop);
             }
             RGGlassView *g = used < pool.count ? pool[used] : nil;
@@ -3410,6 +3412,7 @@ static void StartHelperPages(void) {
         if (gPhotos) { %init(PhotosPills); WatchLoose(); }
         if (gPhotos && NSClassFromString(@"PUOneUpViewController")) %init(PhotosViewer);
         if (gPhotos && RG.toolbars) RGStartPhoto();
+        if (gPhotos && RG.lists) RGStartPhotoInfo();
         if (gPhotos && NSClassFromString(@"PXCuratedLibraryOverlayButton") && NSClassFromString(@"_UISystemBackgroundView")) %init(PhotosButtons);
         if (RG.navBars && Has(@"UIVisualEffectView", @"setBackgroundEffects:")) %init(BackEffectsGroup);
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.google.ios.youtube"]) { %init(Headers); WatchHeader(); }

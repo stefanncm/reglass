@@ -54,6 +54,7 @@ void RGStartPower(void);     // in SpringBoard, RGPower.x
 NSString *RGPowerNote(void);
 // Control Center: which controls there are (RGHomeGlass.x), and editing them (RGEdit.x)
 UIViewController *RGModules(void);
+void RGStartPhotoInfo(void); // the page under a photo
 void RGStartPhoto(void);     // Edit at the bottom of a photo
 void RGStartDisplay(void);   // the slider in Settings > Display & Brightness
 BOOL RGForCalls(NSString *identifier);

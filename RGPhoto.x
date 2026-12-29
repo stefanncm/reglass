@@ -127,3 +127,176 @@ void RGStartPhoto(void) {
     %init(PhotoEdit);
     if ([UINavigationItem instancesRespondToSelector:NSSelectorFromString(@"pu_shouldUpdateRightBarButtonItems:")]) %init(PhotoEditAsk);
 }
+
+// ----------------------------------------------------------- the info page ---
+
+// Under a photo ("i"). Measured on iOS 27.0.1 (SE): a caption in a box of its own; date, file and camera together in one with lines
+// from side to side; the place in the next. iOS 17 has the same things without boxes. The texts stay iOS's own: they get room and
+// move in, the boxes are drawn behind them.
+static const CGFloat kEdgeIn = 16, kBoxRound = 26, kCaptionBox = 48, kDatePart = 71, kGapDown = 16;
+static UIColor *Two(CGFloat dr, CGFloat dg, CGFloat db, CGFloat lr, CGFloat lg, CGFloat lb) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) { return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithRed:dr / 255 green:dg / 255 blue:db / 255 alpha:1] : [UIColor colorWithRed:lr / 255 green:lg / 255 blue:lb / 255 alpha:1]; }];
+}
+static UIColor *BoxColour(void) { static UIColor *c; if (!c) c = Two(36, 36, 38, 232, 231, 237); return c; }
+static UIColor *LineColour(void) { static UIColor *c; if (!c) c = Two(60, 60, 63, 208, 207, 213); return c; }
+static UIColor *TagColour(void) { static UIColor *c; if (!c) c = Two(62, 62, 67, 206, 205, 211); return c; }
+static UIColor *PageColour(void) { static UIColor *c; if (!c) c = Two(0, 0, 0, 255, 255, 255); return c; }
+static BOOL Upright(CGFloat width) { return RG.enabled && RG.appOn && width > 200 && width < 500; }
+
+@interface RGInfoBox : UIView   // a box with its lines and tags
+@end
+@implementation RGInfoBox { NSMutableArray<UIView *> *_parts; }
+- (instancetype)initWithFrame:(CGRect)f {
+    if ((self = [super initWithFrame:f])) { self.userInteractionEnabled = NO; self.backgroundColor = BoxColour(); self.layer.cornerCurve = kCACornerCurveContinuous; self.clipsToBounds = YES; _parts = [NSMutableArray new]; }
+    return self;
+}
+- (void)place:(CGRect)f lines:(NSArray<NSNumber *> *)ys tags:(NSArray<NSValue *> *)tags {
+    [UIView performWithoutAnimation:^{
+        if (!CGRectEqualToRect(self.frame, f)) self.frame = f;
+        CGFloat r = MIN(kBoxRound, f.size.height / 2); if (self.layer.cornerRadius != r) self.layer.cornerRadius = r;
+        NSUInteger n = ys.count + tags.count;
+        while (self->_parts.count < n) { UIView *v = [UIView new]; [self addSubview:v]; [self->_parts addObject:v]; }
+        for (NSUInteger i = 0; i < self->_parts.count; i++) {
+            UIView *v = self->_parts[i]; v.hidden = i >= n; if (i >= n) continue;
+            BOOL line = i < ys.count; CGRect at = line ? CGRectMake(0, ys[i].doubleValue, f.size.width, 1) : tags[i - ys.count].CGRectValue;
+            if (!CGRectEqualToRect(v.frame, at)) v.frame = at;
+            v.backgroundColor = line ? LineColour() : TagColour(); v.layer.cornerRadius = line ? 0 : at.size.height / 2;
+        }
+    }];
+}
+@end
+
+static UIView *HostIn(UIView *tile, NSString *what) {
+    UIView *h = tile.subviews.firstObject;
+    return h && [NSStringFromClass(h.class) containsString:what] ? h : nil;
+}
+static void Unseen(UIView *v) {   // gone from sight, but still iOS's to move about
+    if ([v.layer.mask.name isEqualToString:@"RGHide"]) return;
+    CALayer *m = [CALayer layer]; m.name = @"RGHide"; v.layer.mask = m;
+}
+static void SetFrame(UIView *v, CGRect f) { if (fabs(v.frame.origin.x - f.origin.x) > .2 || fabs(v.frame.origin.y - f.origin.y) > .2 || fabs(v.frame.size.width - f.size.width) > .2 || fabs(v.frame.size.height - f.size.height) > .2) [UIView performWithoutAnimation:^{ v.frame = f; }]; }
+
+static char kIsInfo, kInfoBox;
+static void WatchHosts(UIView *time, UIView *exif);
+static void ArrangePlace(UIView *tile) {   // the map, or "Add a location"
+    UIView *in = tile.subviews.firstObject.subviews.firstObject; if (!in.clipsToBounds || in.subviews.count < 2 || in.bounds.size.height < 20) return;
+    UIVisualEffectView *foot = nil; for (UIView *k in in.subviews) if ([k isKindOfClass:UIVisualEffectView.class]) foot = (UIVisualEffectView *)k;
+    if (!foot) return;
+    CGFloat r = MIN(kBoxRound, in.bounds.size.height / 2); if (in.layer.cornerRadius != r) { in.layer.cornerRadius = r; in.layer.cornerCurve = kCACornerCurveContinuous; }
+    if (![foot.backgroundColor isEqual:BoxColour()]) foot.backgroundColor = BoxColour();
+    for (UIButton *b in foot.contentView.subviews) {
+        if (![b isKindOfClass:UIButton.class] || b.hidden || b.bounds.size.width < in.bounds.size.width - 2) continue;   // only the one over the whole width
+        if (b.backgroundColor && CGColorGetAlpha(b.backgroundColor.CGColor) > 0) b.backgroundColor = UIColor.clearColor;
+        if (b.contentHorizontalAlignment != UIControlContentHorizontalAlignmentLeading) b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        UIEdgeInsets e = UIEdgeInsetsMake(0, kEdgeIn, 0, kEdgeIn); if (!UIEdgeInsetsEqualToEdgeInsets(b.contentEdgeInsets, e)) b.contentEdgeInsets = e;
+#pragma clang diagnostic pop
+    }
+}
+static void Arrange(UIScrollView *list) {
+    static BOOL busy; if (busy || !Upright(list.bounds.size.width)) return;
+    busy = YES;
+    @try {
+        CGFloat w = list.bounds.size.width; UIView *time = nil, *exif = nil, *th = nil, *eh = nil;
+        for (UIView *t in list.subviews) {
+            if (t.class != UIView.class || t.hidden || t.bounds.size.height < 10 || t.subviews.count != 1) continue;
+            UIView *h = HostIn(t, @"PhotosDetailsTimeWidgetView"); if (h) { time = t; th = h; continue; }
+            if ((h = HostIn(t, @"PhotosDetailsEXIFWidgetView"))) { exif = t; eh = h; continue; }
+            if (t.subviews.firstObject.class == UIView.class) ArrangePlace(t);
+        }
+        for (UIView *t in list.subviews) if (t.class == UIView.class && !t.subviews.count && t.bounds.size.height > 1000 && t.backgroundColor && ![t.backgroundColor isEqual:PageColour()]) t.backgroundColor = PageColour();   // the grey page
+        NSMutableArray<RGInfoBox *> *boxes = objc_getAssociatedObject(list, &kInfoBox);
+        if (!boxes) { boxes = [NSMutableArray new]; for (int i = 0; i < 2; i++) { RGInfoBox *b = [RGInfoBox new]; b.hidden = YES; [boxes addObject:b]; } objc_setAssociatedObject(list, &kInfoBox, boxes, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        for (RGInfoBox *b in boxes) if (b.superview != list) [list insertSubview:b atIndex:MIN(list.subviews.count, 1)];
+        if (th) SetFrame(th, CGRectMake(kEdgeIn, 15, w - 2 * kEdgeIn, MAX(time.bounds.size.height - 6, 10)));
+        if (eh) SetFrame(eh, CGRectMake(10, 0, w - 20, MAX(exif.bounds.size.height - 4, 10)));   // its texts stand 22 from the side
+        NSMutableArray *lines = [NSMutableArray new], *tags = [NSMutableArray new];
+        BOOL joined = time && exif && exif.frame.origin.y > time.frame.origin.y && exif.frame.origin.y - CGRectGetMaxY(time.frame) < kGapDown + 2;
+        CGFloat top = joined ? exif.frame.origin.y - time.frame.origin.y : 0; if (joined) [lines addObject:@(top)];
+        if (eh) for (UIView *k in eh.subviews) {
+            CGRect f = k.frame; NSString *n = NSStringFromClass(k.class); BOOL was = [k.layer.mask.name isEqualToString:@"RGHide"]; NSUInteger before = lines.count + tags.count; BOOL box = NO;
+            if ([n containsString:@"ShapeHitTestingView"]) {
+                if (f.size.width > w * .7 && f.size.height > 20) { Unseen(k); box = YES; }   // its box, and the darker top of it
+                else if (f.size.height > 14 && f.size.height < 34 && f.size.width > 20 && k.layer.cornerRadius > 0) { Unseen(k); [tags addObject:[NSValue valueWithCGRect:CGRectMake(eh.frame.origin.x + f.origin.x - kEdgeIn - 4, top + f.origin.y - 1, f.size.width + 8, f.size.height + 2)]]; }
+            } else if ([n containsString:@"GraphicsView"] && f.size.width > w * .7 && f.size.height < 2) { Unseen(k); [lines addObject:@(top + f.origin.y)]; }
+            if (was && !box && lines.count + tags.count == before) k.layer.mask = nil;   // SwiftUI uses it for something else now
+        }
+        RGInfoBox *a = boxes[0], *b = boxes[1]; UIView *first = time ?: exif;
+        a.hidden = !first; b.hidden = joined || !time || !exif;
+        if (first) {
+            CGFloat h = joined ? CGRectGetMaxY(exif.frame) - time.frame.origin.y : time ? time.bounds.size.height + 16 : exif.bounds.size.height;
+            [a place:CGRectMake(kEdgeIn, first.frame.origin.y, w - 2 * kEdgeIn, h) lines:joined || !time ? lines : @[] tags:joined || !time ? tags : @[]]; a.alpha = first.alpha;
+        }
+        if (!b.hidden) { [b place:CGRectMake(kEdgeIn, exif.frame.origin.y, w - 2 * kEdgeIn, exif.bounds.size.height) lines:lines tags:tags]; b.alpha = exif.alpha; }
+        WatchHosts(th, eh);
+    } @catch (NSException *e) {}
+    busy = NO;
+}
+static BOOL IsInfo(UIView *list) {
+    NSNumber *is = objc_getAssociatedObject(list, &kIsInfo); if (is) return is.boolValue;
+    if (!list.superview) return NO;
+    BOOL y = [list.superview.nextResponder isKindOfClass:NSClassFromString(@"PUPhotosDetailsViewController")];
+    objc_setAssociatedObject(list, &kIsInfo, @(y), OBJC_ASSOCIATION_RETAIN_NONATOMIC); return y;
+}
+static void HostLaid(UIView *h) { UIView *l = h.superview.superview; if ([l isKindOfClass:UIScrollView.class] && IsInfo(l)) Arrange((UIScrollView *)l); }
+
+%group InfoTime
+%hook RGTimeHost
+- (void)layoutSubviews { %orig; TRY(HostLaid((UIView *)self)); }
+%end
+%end
+%group InfoExif
+%hook RGExifHost
+- (void)layoutSubviews { %orig; TRY(HostLaid((UIView *)self)); }
+%end
+%end
+static void WatchHosts(UIView *time, UIView *exif) {   // their classes are made when the first one is shown
+    static BOOL t, e;
+    if (time && !t) { t = YES; %init(InfoTime, RGTimeHost = object_getClass(time)); }
+    if (exif && !e) { e = YES; %init(InfoExif, RGExifHost = object_getClass(exif)); }
+}
+
+@interface PXPhotosDetailsCaptionHashtagsWidget : NSObject
+- (UIView *)textViewContainer;
+- (UIView *)separatorView;
+@end
+%group Info
+%hook _PXUIScrollView
+- (void)layoutSubviews { %orig; TRY(if (IsInfo((UIView *)self)) Arrange((UIScrollView *)self)); }
+%end
+%hook PXPhotosDetailsCaptionHashtagsWidget
+- (double)preferredContentHeightForWidth:(double)w { if (!Upright(w)) return %orig; double h = %orig(w - 30); return h > 1 ? h + kGapDown + kCaptionBox - 55 : h; }
+- (CGRect)_textEntryViewFrameForSize:(CGSize)z {
+    CGRect f = %orig; if (!Upright(z.width) || z.height < kGapDown + 20) return f;
+    f = CGRectMake(31, kGapDown + 4.5, z.width - 62, z.height - kGapDown - 9);
+    TRY({
+        static char box; UIView *v = self.textViewContainer; RGInfoBox *b = objc_getAssociatedObject(v, &box);
+        if (v && !b) { b = [RGInfoBox new]; objc_setAssociatedObject(v, &box, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        if (v) { if (b.superview != v) [v insertSubview:b atIndex:0]; [b place:CGRectMake(kEdgeIn, kGapDown, z.width - 2 * kEdgeIn, z.height - kGapDown) lines:@[] tags:@[]]; }
+        UIView *line = self.separatorView; if (line) line.alpha = 0;
+    });
+    return f;
+}
+- (void)setSeparatorView:(UIView *)v { %orig; if (Upright(v.superview.bounds.size.width) || !v.superview) v.alpha = 0; }
+%end
+%hook PXUIMapWidget
+- (double)preferredContentHeightForWidth:(double)w { double h = %orig; return Upright(w) && h > 20 && h < 52 ? 52 : h; }
+%end
+%end
+%group InfoSwift
+%hook RGDetailsWidget
+- (double)preferredContentHeightForWidth:(double)w {
+    NSString *n = NSStringFromClass(object_getClass(self)); BOOL time = [n containsString:@"PhotosDetailsTimeWidget"], exif = [n containsString:@"PhotosDetailsEXIFWidget"];
+    if (!Upright(w) || !(time || exif)) return %orig;
+    double h = %orig(time ? w - 2 * kEdgeIn : w - 20); return h > 10 ? h + (time ? kDatePart - kGapDown - 49 : 4) : h;
+}
+%end
+%end
+
+void RGStartPhotoInfo(void) {
+    Class s = NSClassFromString(@"_PXUIScrollView"), c = NSClassFromString(@"PXPhotosDetailsCaptionHashtagsWidget"), m = NSClassFromString(@"PXUIMapWidget"), d = NSClassFromString(@"PhotosUICore.PhotosDetailsWidget"); SEL high = @selector(preferredContentHeightForWidth:);
+    if (!s || !NSClassFromString(@"PUPhotosDetailsViewController") || ![d instancesRespondToSelector:high] || ![c instancesRespondToSelector:high] || ![m instancesRespondToSelector:high]
+        || ![c instancesRespondToSelector:@selector(_textEntryViewFrameForSize:)] || ![c instancesRespondToSelector:@selector(textViewContainer)] || ![c instancesRespondToSelector:@selector(separatorView)] || ![c instancesRespondToSelector:@selector(setSeparatorView:)]) return;   // another iOS builds it in another way
+    %init(Info); %init(InfoSwift, RGDetailsWidget = d);
+}
