@@ -221,21 +221,20 @@ static void Keep(void) {
     if (n.count) sPlaces = n;
 }
 
-@interface RGFrame : UIView   // around one control: a faint rim, and the minus
+@interface RGFrame : UIView   // over one control: the minus. (The rim that it had until 0.3.22 was not wanted.)
 @property (nonatomic, copy) NSString *ident;
 @property (nonatomic, strong) UIButton *minus;
 @end
 @implementation RGFrame
 - (instancetype)initWithFrame:(CGRect)f {
     if (!(self = [super initWithFrame:f])) return nil;
-    self.layer.borderColor = [UIColor colorWithWhite:1 alpha:.32].CGColor; self.layer.borderWidth = 3; self.layer.cornerCurve = kCACornerCurveContinuous;
     _minus = [UIButton buttonWithType:UIButtonTypeCustom]; _minus.backgroundColor = [UIColor colorWithWhite:.72 alpha:1]; _minus.layer.cornerRadius = 13; _minus.tintColor = UIColor.whiteColor; _minus.accessibilityLabel = @"Remove";
     _minus.layer.shadowOpacity = .25; _minus.layer.shadowRadius = 2; _minus.layer.shadowOffset = CGSizeZero;
     [_minus setImage:[UIImage systemImageNamed:@"minus" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightBold]] forState:UIControlStateNormal];
     _minus.bounds = CGRectMake(0, 0, 26, 26); [self addSubview:_minus];
     return self;
 }
-- (void)layoutSubviews { [super layoutSubviews]; CGSize z = self.bounds.size; CGFloat m = MIN(z.width, z.height); self.layer.cornerRadius = m > 100 ? m * .187 + 2 : m / 2; _minus.center = CGPointMake(m > 100 ? 9 : 10, m > 100 ? 9 : 10); }
+- (void)layoutSubviews { [super layoutSubviews]; CGSize z = self.bounds.size; CGFloat m = MIN(z.width, z.height); _minus.center = CGPointMake(m > 100 ? 9 : 10, m > 100 ? 9 : 10); }
 @end
 
 @implementation RGEditView {
