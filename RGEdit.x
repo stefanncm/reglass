@@ -144,8 +144,7 @@ static NSBundle *BundleOf(NSString *n) {
 }
 static NSString *TitleOf(NSString *n) {
     static NSMutableDictionary *known; if (!known) known = [NSMutableDictionary new]; if (known[n]) return known[n];
-    NSBundle *b = BundleOf(n); NSString *t = [b objectForInfoDictionaryKey:@"CFBundleDisplayName"];
-    if (!([t isKindOfClass:NSString.class] && t.length) && ![n hasPrefix:@"com.apple."]) t = [b objectForInfoDictionaryKey:@"CFBundleName"];   // some tweaks have only this one
+    NSString *t = [BundleOf(n) objectForInfoDictionaryKey:@"CFBundleDisplayName"];
     return known[n] = [t isKindOfClass:NSString.class] && t.length ? t : Plain(n);
 }
 static NSArray<RGControl *> *Others(void) {
