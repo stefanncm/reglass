@@ -861,7 +861,8 @@ static void FollowTitle(CGFloat top, CGFloat most) {
 }
 // When the finger lets go iOS puts the list where it will end at once, and what is seen goes there on a spring that none of
 // the layers tells about (0.3.5 took it for a jump: the clock bounced, and came back sooner than the title). Measured on a
-// recording frame by frame: a spring without any bounce, 15 a second, that starts as fast as the finger was. Only the place
+// recording frame by frame: a spring without any bounce that takes .4 s
+// (nine of them in four recordings, never more than 2 points off), and starts as fast as the finger was. Only the place
 // in the list does that; what is scrolled is where it says.
 static UIView *Scroller(UIView *v, int depth) {
     if ([NSStringFromClass(v.class) isEqualToString:@"NCNotificationListView"]) return v;
@@ -871,7 +872,7 @@ static UIView *Scroller(UIView *v, int depth) {
 static CGFloat sSpring;   // what is still to go, for the report
 static CGFloat Settle(CGFloat top, CGFloat scrolled) {
     static CFTimeInterval last, speedAt; static CGFloat was, speedWas, speed, off, rush; static BOOL held;
-    const double w = 15;
+    const double w = 2 * M_PI / .4;
     CFTimeInterval n = CACurrentMediaTime(); double dt = n - last; last = n;
     CGFloat place = top + scrolled;
     if (top > 1e5 || dt > .3) { off = rush = speed = 0; was = speedWas = place; speedAt = n; held = sTouch; sSpring = 0; return top; }
