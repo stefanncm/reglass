@@ -777,6 +777,7 @@ static CGFloat Lag(CALayer *l) {
     }
     return y;
 }
+static const CGFloat kCard = 16;
 static NSString *sFirstOne = @"-";   // the notification at the top: what it is and what moves it, for the report
 static void Look(CALayer *l, CGFloat zero, float alpha, int deep, CGFloat high, CGFloat *top) {
     for (CALayer *k in l.sublayers.copy) {
@@ -789,9 +790,10 @@ static void Look(CALayer *l, CGFloat zero, float alpha, int deep, CGFloat high, 
             NSString *is = NSStringFromClass([v class]);
             if (([is hasPrefix:@"NCNotificationList"] && [is hasSuffix:@"Cell"]) || [is isEqualToString:@"NCNotificationListSectionHeaderView"] || [is hasPrefix:@"CSAdjunctItem"]) {
                 CGFloat lag = Lag(k); y += lag;
+                CGFloat from = [is isEqualToString:@"NCNotificationListSectionHeaderView"] ? y : y - kCard;
                 if (y < high) sEnd = MAX(sEnd, y + f.size.height);
-                if (f.size.height >= 4 && y + f.size.height > 0 && y < high && y < *top) {
-                    *top = y;
+                if (f.size.height >= 4 && y + f.size.height > 0 && y < high && from < *top) {
+                    *top = from;
                     sFirstOne = [NSString stringWithFormat:@"%@ %.0f %.0f %d", [is hasPrefix:@"NCNotificationList"] ? [is substringFromIndex:18] : is, y - lag - p.frame.origin.y + k.frame.origin.y, lag, (int)k.animationKeys.count];
                 }
                 continue;
@@ -826,7 +828,9 @@ static CGFloat sLowest, sAt = 1e6;   // the lower end of the list; and where the
 static BOOL sChase;                  // the list has jumped, the clock is on its way there
 // How far the digits stay above the title (or the first notification) while they get shorter, and how much more it is once
 // they are at their lowest. From then on the clock goes up and down together with the list.
-static const CGFloat kGap = 12, kMore = 14.5;
+// 0.3.6: closer, and the same everywhere (up to 0.3.5: 12, and 14.5 more at the lowest, as on iOS 27). The title's own view
+// begins 23 points above its letters; a notification without a title is kept as far away as it should look.
+static const CGFloat kGap = -4, kMore = 0;
 
 // iOS 27.0.1, read off a recording frame by frame: the only thing that counts is where the title is. Not how many
 // notifications there are, nor whether a finger is there, nor which way it goes. (0.2.97 to 0.3.2 tried to know better.)
@@ -852,8 +856,38 @@ static void FollowTitle(CGFloat top, CGFloat most) {
         else if (n - since < (sTouch ? .025 : .05)) return;
         sChase = YES; since = 0; leapt = NO;
     }
-    sAt += off * (1 - exp(-dt / .045));
+    sAt += off * (1 - exp(-dt / .08));
     if (fabs(top - sAt) < 1.5) { sAt = top; sChase = NO; }
+}
+// When the finger lets go iOS puts the list where it will end at once, and what is seen goes there on a spring that none of
+// the layers tells about (0.3.5 took it for a jump: the clock bounced, and came back sooner than the title). Measured on a
+// recording frame by frame: a spring without any bounce, 15 a second, that starts as fast as the finger was. Only the place
+// in the list does that; what is scrolled is where it says.
+static UIView *Scroller(UIView *v, int depth) {
+    if ([NSStringFromClass(v.class) isEqualToString:@"NCNotificationListView"]) return v;
+    for (UIView *k in depth > 0 ? v.subviews : @[]) { UIView *f = Scroller(k, depth - 1); if (f) return f; }
+    return nil;
+}
+static CGFloat sSpring;   // what is still to go, for the report
+static CGFloat Settle(CGFloat top, CGFloat scrolled) {
+    static CFTimeInterval last, speedAt; static CGFloat was, speedWas, speed, off, rush; static BOOL held;
+    const double w = 15;
+    CFTimeInterval n = CACurrentMediaTime(); double dt = n - last; last = n;
+    CGFloat place = top + scrolled;
+    if (top > 1e5 || dt > .3) { off = rush = speed = 0; was = speedWas = place; speedAt = n; held = sTouch; sSpring = 0; return top; }
+    double c = rush + w * off, e = exp(-w * dt);
+    off = (off + c * dt) * e; rush = (rush - w * c * dt) * e;
+    CGFloat step = place - was; was = place;
+    if (!sTouch && fabs(step) > 25) { off -= step; if (held) rush += speed; }
+    if (sTouch) {
+        if (!held) { speed = 0; speedWas = place; speedAt = n; }
+        else if (n - speedAt > .006) { speed = .4 * speed + .6 * MIN(MAX((place - speedWas) / (n - speedAt), -6000), 6000); speedWas = place; speedAt = n; }
+    }
+    held = sTouch;
+    if (fabs(off) > 900) off = rush = 0;
+    if (fabs(off) < .3 && fabs(rush) < 6) off = rush = 0;
+    sSpring = off;
+    return top + off;
 }
 static BOOL Wanted(UIView **time, UIView **screen, double *want) {
     UIView *t = nil; for (UIView *k in sTimes.allObjects) if (k.window && Sheet(k)) t = k;
@@ -869,6 +903,8 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
         CALayer *l = list.layer;
         Look(l, HighOf(l, sheet.layer) - Seen(l).bounds.origin.y, 1, 0, high, &top);
         sLowest = sEnd;
+        static __weak UIView *scroller; if (!scroller || ![scroller isDescendantOfView:list]) scroller = Scroller(list, 4);
+        top = Settle(top, scroller ? Seen(scroller.layer).bounds.origin.y : 0);
     }
     double w = Taller(); sBare = w;
     RGClock *g = objc_getAssociatedObject(t, &kClock);
@@ -876,11 +912,9 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
         CGFloat one = g.ink.size.height / sNow;
         // Measured from where the clock rests, not from where it has scrolled to.
         if (one > 10) {
-            double full = w, more = kMore / one;
+            double full = w;
             FollowTitle(top, sTop + full * one + sBelow + kGap + 30);
             double room = (sAt - kGap - sBelow - sTop) / one;
-            // Close to its lowest it gets there a little earlier: the space under it grows by `more`.
-            if (room < 1 + 2 * more) { double x = MAX((room - 1 - more) / more, 0); room = 1 + more * x * (3 - x); }
             sBare = MIN(room, full); w = MAX(sBare, 1);
         }
     } else if (g && !g.hidden && !CGRectIsNull(g.ink)) {   // the list is gone: back to its full height
@@ -977,7 +1011,7 @@ static NSMutableArray<NSString *> *sTrack, *sKept;   // kept: the last one in wh
 static void Track(double want) {
     static CFTimeInterval began, last; CFTimeInterval t = CACurrentMediaTime();
     static NSString *was;
-    NSString *s = [NSString stringWithFormat:@"%.0f %.2f %.2f %.0f%@%@", sTopNow > 1e5 ? -1 : sTopNow, sBare, sNow, sPush, sTouch ? @" t" : @"", [NSString stringWithFormat:@" at %.0f%@ end %.0f", sAt > 1e5 ? -1 : sAt, sChase ? @" chase" : @"", sLowest]];
+    NSString *s = [NSString stringWithFormat:@"%.0f %.2f %.2f %.0f%@%@", sTopNow > 1e5 ? -1 : sTopNow, sBare, sNow, sPush, sTouch ? @" t" : @"", [NSString stringWithFormat:@" at %.0f%@ end %.0f spring %.0f", sAt > 1e5 ? -1 : sAt, sChase ? @" chase" : @"", sLowest, sSpring]];
     if ([s isEqualToString:was]) return;
     if (RGRecording) RGRec([NSString stringWithFormat:@"clock %@ (%@)", s, sFirstOne]);
     if (!sTrack || t - last > .7) { sTrack = [NSMutableArray new]; began = t; }
