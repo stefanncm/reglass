@@ -44,7 +44,8 @@ static CGFloat Growth(UIView *v) {
     CGSize z = Inner(v).bounds.size; CGFloat w = MAX(z.width, z.height);
     return w > 100 ? 1 + 8 / w : Widget(v) ? 1.05 : kGrow;
 }
-static BOOL Grows(UIView *v) { return sLarge && !sPlain && Here(v); }
+static __weak UIView *sFlat;   // the widget that turns round to its settings, see HookFlip()
+static BOOL Grows(UIView *v) { return sLarge && !sPlain && v != sFlat && Here(v); }
 
 static char kState, kName, kPlain, kHome, kOff, kNow, kTries, kShift;   // kPlain, kHome: how wide it was and where; kOff: how far iOS thinks the picture is from there; kNow: how it was left; kShift: how far it was put from its old place
 
@@ -193,7 +194,7 @@ static void LookNow(void) {
     if (CACurrentMediaTime() - sZoomAt < 3) { Look(); return; }
     NSMutableDictionary<NSString *, NSCountedSet *> *sizes = [NSMutableDictionary new];   // icons in the same place were all as large
     NSMutableArray<UIView *> *all = [NSMutableArray new];
-    for (UIView *v in sViews.allObjects) if (v.window && Here(v) && v != sZoomed) {
+    for (UIView *v in sViews.allObjects) if (v.window && Here(v) && v != sZoomed && v != sFlat) {
         [all addObject:v];
         NSNumber *p = objc_getAssociatedObject(v, &kPlain); if (!p) continue;
         NSString *k = Place(v); if (!sizes[k]) sizes[k] = [NSCountedSet new];
@@ -242,6 +243,7 @@ static void Shrunk(UIView *v) {
 }
 static int sReused;
 static void Forget(UIView *v) {   // about to be another icon
+    if (sFlat == v) sFlat = nil;
     if (!objc_getAssociatedObject(v, &kState)) return;
     sReused++; if (RGRecording) RGRec(@"icon reused");
     for (int i = 0; i < 6; i++) objc_setAssociatedObject(v, (char *[]){ &kState, &kNow, &kShift, &kOff, &kHome, &kTries }[i], nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -258,7 +260,7 @@ static void Seen(UIView *v) {
     objc_setAssociatedObject(v, &inside, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     TRY([UIView performWithoutAnimation:^{ Fit(v, NO); Shrunk(v); }]);
     if (!sFading) TRY(Name(v, sLarge && Here(v)));
-    if (sLarge && !sFitting && Here(v) && Wrong(v)) Look();
+    if (sLarge && !sFitting && v != sFlat && Here(v) && Wrong(v)) Look();
     objc_setAssociatedObject(v, &inside, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
@@ -407,6 +409,44 @@ static void HookInner(void) {
     sHooks = [sHooks stringByAppendingString:@"inner "];
 }
 
+// "Edit Widget": iOS turns a copy of the widget round and lets it grow to the size of the settings on its back. The copy is
+// an icon too and a little larger than iOS thinks, so the settings came out as much too large (354 points instead of 337),
+// fell back when they stood, and jumped again at the first moment of closing (0.3.9). So the copy loses what it is larger
+// on the way there, and gets it back on the way home.
+static int sFlips;
+static void Flip(UIView *v, BOOL there, int tries) {
+    if (!sLarge || ![v isKindOfClass:UIView.class] || !Here(v)) return;
+    if (!v.window || CGRectIsNull(Picture(v))) {   // not ready yet
+        if (tries < 3) dispatch_async(dispatch_get_main_queue(), ^{ TRY(Flip(v, there, tries + 1)); });
+        else if (!there) sFlat = nil;
+        return;
+    }
+    if (there) { if (!Grown(v)) [UIView performWithoutAnimation:^{ Fit(v, NO); }]; sFlat = v; }   // it starts as large as the one it stands for
+    else {
+        if (Grown(v)) { sFlat = v; [UIView performWithoutAnimation:^{ Fit(v, NO); }]; }   // a new copy
+        sFlat = nil;
+    }
+    if (Grown(v) == Grows(v)) return;
+    sFlips++; if (RGRecording) RGRec(there ? @"widget turns to its settings" : @"widget turns back");
+    UISpringTimingParameters *spring = [[UISpringTimingParameters alloc] initWithMass:1 stiffness:125 damping:22.4 initialVelocity:CGVectorMake(0, 0)];   // as measured on the turn itself
+    UIViewPropertyAnimator *a = [[UIViewPropertyAnimator alloc] initWithDuration:0 timingParameters:spring];
+    [a addAnimations:^{ TRY(Fit(v, YES)); }];
+    [a startAnimation];
+}
+static BOOL HookTurn(NSString *name, BOOL there) {
+    Class c = NSClassFromString(@"SBHWidgetConfigurationInteraction"); SEL s = NSSelectorFromString(name);
+    Method m = c ? class_getInstanceMethod(c, s) : NULL;
+    if (!Gives(m, "v") || method_getNumberOfArguments(m) != 3 || !Takes(m, 2, "@") || ![c instancesRespondToSelector:NSSelectorFromString(@"sourceView")]) return NO;
+    void (*was)(id, SEL, id) = (void *)method_getImplementation(m);
+    IMP now = imp_implementationWithBlock(^(id me, id x) { was(me, s, x); TRY(Flip(Ask(me, @"sourceView"), there, 0)); });
+    if (!class_addMethod(c, s, now, method_getTypeEncoding(m))) method_setImplementation(m, now);
+    return YES;
+}
+static void HookFlip(void) {
+    if (HookTurn(@"transitionWillProgressToEndState:", YES) && HookTurn(@"transitionWillReturnToBeginningState:", NO)) sHooks = [sHooks stringByAppendingString:@"flip "];
+    for (NSString *m in @[ @"popConfiguration", @"endConfigurationImmediately" ]) RGAfter(@"SBHWidgetConfigurationInteraction", m, ^(id me) { sFlat = nil; Look(); });   // gone without turning back
+}
+
 // An app flies back to where iOS takes the icon to be, which was 1.4 points above its place: it landed there and dropped.
 static int sLands; static CGRect sLand;
 static int sAsked;
@@ -462,6 +502,7 @@ BOOL RGStartIconSize(void) {
     if (Swap(c, d, 'B', ^BOOL(UIView *me) { BOOL b = dot(me, d); @try { if (b && sLarge && !sFading && Here(me)) b = NO; } @catch (NSException *e) {} return b; }, (void **)&dot)) sHooks = [sHooks stringByAppendingString:@"dot "];
     sViews = [NSHashTable weakObjectsHashTable];
     HookZoom();
+    HookFlip();
     HookInner();
     HookLanding();
     if (RGAfter(@"SBIconView", @"_updateIconContentScale", ^(UIView *v) { if (sLarge && !sFitting && v.window) { TRY(Seen(v)); Look(); } })) sHooks = [sHooks stringByAppendingString:@"rescale "];
@@ -498,7 +539,7 @@ NSString *RGIconSizeNote(void) {
         if ([objc_getAssociatedObject(v, &kState) boolValue]) large++;
         UIView *l = Ask(v, @"labelView"); if (l && !l.hidden && Here(v)) names++;
     }
-    NSMutableString *s = [NSMutableString stringWithFormat:@"icon size large %d hooks %@ enlarged %d names left %d corrected %d last %@ folder zooms %d (late %d) %@ from %@ told %@ off %@ (%d, says %@) inner %d %@ %@ landings %d of %d %@ follows %d reused %d quick %d again %d %@ error %@", sLarge, sHooks, large, names, sFixed, NSStringFromCGRect(sGot), sZooms, sLate, NSStringFromCGPoint(sZoom), NSStringFromCGRect(sZoomFull), NSStringFromCGRect(sZoomTold), NSStringFromCGPoint(sZoomOff), sFrom, NSStringFromCGPoint(sSays), sInner, NSStringFromCGPoint(sInnerZoom), NSStringFromCGPoint(sInnerSize), sLands, sAsked, NSStringFromCGRect(sLand), sFollows, sReused, sQuick, sAgain, sWhy, sFailed];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"icon size large %d hooks %@ enlarged %d names left %d corrected %d last %@ folder zooms %d (late %d) %@ from %@ told %@ off %@ (%d, says %@) inner %d %@ %@ landings %d of %d %@ flips %d follows %d reused %d quick %d again %d %@ error %@", sLarge, sHooks, large, names, sFixed, NSStringFromCGRect(sGot), sZooms, sLate, NSStringFromCGPoint(sZoom), NSStringFromCGRect(sZoomFull), NSStringFromCGRect(sZoomTold), NSStringFromCGPoint(sZoomOff), sFrom, NSStringFromCGPoint(sSays), sInner, NSStringFromCGPoint(sInnerZoom), NSStringFromCGPoint(sInnerSize), sLands, sAsked, NSStringFromCGRect(sLand), sFlips, sFollows, sReused, sQuick, sAgain, sWhy, sFailed];
     for (NSString *k in sPlaces) [s appendFormat:@"\n   %d in %@", (int)[sPlaces countForObject:k], k];
     return s;
 }
