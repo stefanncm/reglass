@@ -152,6 +152,16 @@ static BOOL InPreview(UIView *bar) {
     return NO;
 }
 
+// One photo in Photos. On iOS 27.0.1 (SE and 16 Pro Max) nothing but glass stands over it: the date has a piece of its own, and at
+// the bottom what is between the first and the last button shares one.
+static BOOL InPhoto(UIView *bar) {
+    if ([bar isKindOfClass:UIToolbar.class]) return IsClass(bar.superview, @"PUExtendedToolbar");
+    static Class bg; if (!bg) bg = UINavigationController.class;
+    UIResponder *n = bar;
+    for (int i = 0; n && i < 14; i++, n = n.nextResponder) if ([n isKindOfClass:bg]) return IsClass(((UINavigationController *)n).topViewController, @"PUOneUpViewController");
+    return [((UINavigationBar *)bar).delegate isKindOfClass:bg] && IsClass(((UINavigationController *)((UINavigationBar *)bar).delegate).topViewController, @"PUOneUpViewController");
+}
+
 static void HideBackground(UIView *bar, BOOL hide) {
     for (UIView *s in bar.subviews)
         if (IsClass(s, @"_UIBarBackground") && s.hidden != hide) s.hidden = hide;
@@ -1364,6 +1374,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             if (even && b - a > bar.bounds.size.width * .5) {
                 spread = (bar.bounds.size.width - 2 * kBarMargin - kToolCircle) / (one.count - 1) >= kToolCircle + 8 && !objc_getAssociatedObject(bar, &kMiniKey);
                 if (!spread) runs = [NSMutableArray arrayWithObject:one];
+                else if (InPhoto(bar)) runs = [NSMutableArray arrayWithObjects:runs.firstObject, [one subarrayWithRange:NSMakeRange(1, one.count - 2)].mutableCopy, runs.lastObject, nil];
             }
         }
         // Symbols with a word under each (Filza, while files are picked) are one bar too, like tabs: a piece of glass for
@@ -1416,7 +1427,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 }
                 u = CGRectMake(middle - slot * count / 2, u.origin.y, slot * count, u.size.height);
             }
-            if (!title && !text && count > 2) {
+            if (!title && !text && (count > 2 || (spread && count == 2))) {
                 CGFloat at[count], half[count], widest = 0; BOOL known = YES;
                 for (NSUInteger i = 0; i < count; i++) {
                     UIView *v = group[i]; BOOL t = NO;
@@ -1509,6 +1520,30 @@ static void SetTitleShift(UIView *v, CGFloat dx) {
     objc_setAssociatedObject(v, &kTitleKey, fabs(dx) > .1 ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+static UIView *DateTitle(UIView *v, int depth) {
+    if (IsClass(v, @"PXNavigationTitleView")) return v;
+    if (depth > 0) for (UIView *k in v.subviews) { UIView *t = DateTitle(k, depth - 1); if (t) return t; }
+    return nil;
+}
+// The glass behind a photo's date. It sits in the title, so it comes and goes with it. 161 points wide on the SE, about as wide on
+// the 16 Pro Max; less here, as iOS 17 has "Edit" beside it.
+static void DateGlass(UIView *t, UIView *content, UINavigationBar *bar, BOOL on, CGFloat end, CGFloat limit) {
+    static char key; RGGlassView *g = objc_getAssociatedObject(t, &key);
+    if (!on || (!g && !InPhoto(bar))) { if (g) Hide(g, YES); return; }
+    CGFloat from = CGFLOAT_MAX, to = 0;   // the words
+    for (UILabel *l in t.subviews) if ([l isKindOfClass:UILabel.class] && !l.hidden && !Blank(l.text)) { CGFloat w = MIN([l sizeThatFits:CGSizeMake(400, 60)].width, l.bounds.size.width), m = l.center.x; from = MIN(from, m - w / 2); to = MAX(to, m + w / 2); }
+    if (to - from < 4) { if (g) Hide(g, YES); return; }
+    CGFloat mid = (from + to) / 2, x = [t convertPoint:CGPointMake(mid, 0) toView:content].x;
+    CGFloat room = 2 * MIN(x - end, limit - x), w = MAX(MIN(160, room), to - from + 24), h = MIN(42, MAX(content.bounds.size.height, 32));
+    if (!g) {
+        g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; g.userInteractionEnabled = NO;
+        objc_setAssociatedObject(t, &key, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (g.superview != t) [t insertSubview:g atIndex:0];
+    Hide(g, NO);
+    [UIView performWithoutAnimation:^{ Place(g, CGRectMake(mid - w / 2, (t.bounds.size.height - h) / 2, w, h)); [g layoutIfNeeded]; }];
+}
+
 static void ShiftTitle(UIView *content, UINavigationBar *bar) {
     if (!content || !IsClass(content, @"_UINavigationBarContentView")) return;
     BOOL on = NavOn(bar) && content.effectiveUserInterfaceLayoutDirection != UIUserInterfaceLayoutDirectionRightToLeft;
@@ -1554,6 +1589,7 @@ static void ShiftTitle(UIView *content, UINavigationBar *bar) {
             if (need > 0 && need < 60 && left > 0) dx = MAX(0, MIN(need, limit - left - g.size.width));
         }
         if (dx || moved) SetTitleShift(v, dx);
+        if (gPhotos && IsClass(v, @"_UINavigationBarTitleControl")) { UIView *t = DateTitle(v, 3); if (t) DateGlass(t, content, bar, on, end > 0 ? end + 8 : kBarMargin, limit); }
     }
 }
 
@@ -2315,6 +2351,23 @@ static void ButtonWasBuilt(UIView *v) {
     if (StackIsLate((UIStackView *)stack)) Work(stack, ^{ LayoutStack((UIStackView *)stack); });
 }
 
+// The title bar is the same one as on the page before, with a strip there and none over a photo.
+static void LookAtBar(UIViewController *photo) {
+    static __weak UINavigationBar *last;
+    UINavigationBar *b = photo.navigationController.navigationBar ?: last; if (!b) return;
+    last = b;
+    for (UIView *k in b.subviews) if (IsClass(k, @"_UIBarBackground") || IsClass(k, @"_UINavigationBarContentView")) [k setNeedsLayout];
+}
+
+%group PhotosViewer
+%hook PUOneUpViewController
+- (void)viewWillAppear:(BOOL)a { %orig; TRY(LookAtBar((UIViewController *)self)); }
+- (void)viewDidAppear:(BOOL)a { %orig; TRY(LookAtBar((UIViewController *)self)); }
+- (void)viewWillDisappear:(BOOL)a { %orig; TRY(LookAtBar((UIViewController *)self)); }
+- (void)viewDidDisappear:(BOOL)a { %orig; TRY(LookAtBar((UIViewController *)self)); }
+%end
+%end
+
 %group PhotosButtons
 %hook PXCuratedLibraryOverlayButton
 - (void)layoutSubviews { %orig; TRY(ButtonWasBuilt((UIView *)self)); }
@@ -2513,7 +2566,7 @@ static void LayoutStrip(UIView *background) {
     if (!bar) return;
     BOOL on = NavOn(bar);
     static char solid;
-    BOOL clear = on && InPreview(bar);
+    BOOL clear = on && (InPreview(bar) || InPhoto(bar));
     if (clear || objc_getAssociatedObject(background, &solid)) {   // no colour, no line
         objc_setAssociatedObject(background, &solid, clear ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         float a = clear ? 0 : 1;
@@ -3301,6 +3354,7 @@ static void StartHelperPages(void) {
         if (gMap) WatchMap();
         gPhotos = RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"];
         if (gPhotos) { %init(PhotosPills); WatchLoose(); }
+        if (gPhotos && NSClassFromString(@"PUOneUpViewController")) %init(PhotosViewer);
         if (gPhotos && NSClassFromString(@"PXCuratedLibraryOverlayButton") && NSClassFromString(@"_UISystemBackgroundView")) %init(PhotosButtons);
         if (RG.navBars && Has(@"UIVisualEffectView", @"setBackgroundEffects:")) %init(BackEffectsGroup);
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.google.ios.youtube"]) { %init(Headers); WatchHeader(); }
