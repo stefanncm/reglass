@@ -921,6 +921,22 @@ static CGFloat HighOf(CALayer *l, CALayer *sheet) {
     return y;
 }
 
+// How a movement ends on iOS 27, measured on a 16 Pro Max frame by frame: the clock doesn't stop dead with the title. It goes on getting
+// shorter for a moment, slower and slower, until there are 7.7 points more between them. When the title comes down again it first
+// takes back what was more, and from then on both go together as before.
+static CGFloat sMore; static BOOL sEases;
+static void Ease(CGFloat at, BOOL free, CFTimeInterval n) {
+    static CGFloat was; static CFTimeInterval last; static double speed; const CGFloat most = 7.7;
+    double dt = n - last; if (dt > 0 && dt < .003) { if (at > was) { sMore = MAX(sMore - (at - was), 0); was = at; } return; }   // looked at once more for the same frame
+    last = n; CGFloat by = at - was; was = at;
+    if (dt > .5 || dt <= 0) { speed = 0; if (free) sMore = most; sEases = NO; return; }   // seen for the first time in a while: it has been standing like that
+    speed += (fabs(by) / dt - speed) * (1 - exp(-dt / .03));
+    if (by > 0) sMore = MAX(sMore - by, 0);
+    if (free) sMore += (most - sMore) * (1 - exp(-MIN(dt, .05) * MAX(1 - speed / 30, 0) / .25));
+    if (most - sMore < .1) sMore = most;
+    sEases = free && sMore < most;
+}
+
 // The clock that is to be seen and the height it should have now. NO: there is none.
 static CGFloat sPush;   // how far the notifications push the clock up
 static double sBare;    // the height wanted, also below the lowest
@@ -1120,10 +1136,12 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
             double full = w;
             CGFloat most = sTop + full * one + sBelow + kGap + 30;
             FollowTitle(Soft(top, sAt, most, Shown()), most, CACurrentMediaTime());
-            double room = (sAt - kGap - sBelow - sTop) / one;
+            Ease(sAt, !sTouch && !sChase && sAt < most - 38, CACurrentMediaTime());   // only while it is shorter than it could be
+            double room = (sAt - sMore - kGap - sBelow - sTop) / one;
             sBare = MIN(room, full); w = MAX(sBare, 1);
         }
     } else if (g && !g.hidden && !CGRectIsNull(g.ink)) {   // the list is gone: back to its full height
+        sMore = 0; sEases = NO;
         CGFloat one = g.ink.size.height / sNow, most = sTop + w * one + sBelow + kGap + 30;
         if (one > 10) {
             Grow(most - 30, CACurrentMediaTime());
@@ -1288,7 +1306,7 @@ static NSMutableArray<NSString *> *sTrack, *sKept;   // kept: the last one in wh
 static void Track(double want) {
     static CFTimeInterval began, last; CFTimeInterval t = CACurrentMediaTime();
     static NSString *was;
-    NSString *s = [NSString stringWithFormat:@"%.0f %.2f %.2f %.0f%@%@", sTopNow > 1e5 ? -1 : sTopNow, sBare, sNow, sPush, sTouch ? @" t" : @"", [NSString stringWithFormat:@" at %.0f%@ end %.0f spring %.0f%@", sAt > 1e5 ? -1 : sAt, sChase ? @" chase" : sGrows ? @" grows" : @"", sLowest, sSpring, sRead ? [NSString stringWithFormat:@" read %.0f of %d", sReadOff, sRead] : @""]];
+    NSString *s = [NSString stringWithFormat:@"%.0f %.2f %.2f %.0f%@%@", sTopNow > 1e5 ? -1 : sTopNow, sBare, sNow, sPush, sTouch ? @" t" : @"", [NSString stringWithFormat:@" at %.0f%@ end %.0f spring %.0f%@", sAt > 1e5 ? -1 : sAt, sChase ? @" chase" : sGrows ? @" grows" : sMore > .05 ? [NSString stringWithFormat:@" more %.1f", sMore] : @"", sLowest, sSpring, sRead ? [NSString stringWithFormat:@" read %.0f of %d", sReadOff, sRead] : @""]];
     if ([s isEqualToString:was]) return;
     if (RGRecording) RGRec([NSString stringWithFormat:@"clock %@ (%@)", s, sFirstOne]);
     if (!sTrack || t - last > .7) { sTrack = [NSMutableArray new]; began = t; }
@@ -1296,6 +1314,7 @@ static void Track(double want) {
     if (sTrack.count < 110) [sTrack addObject:[NSString stringWithFormat:@"%.0f %@ (%@)", (t - began) * 1000, s, sFirstOne]];
 }
 
+static int sDraws, sFrames, sMissed; static double sDrawn, sSlowest;   // what the drawing costs, for the report
 static void Step(void) {
     if (sSeenAt.count) { static CFTimeInterval since; CFTimeInterval n = CACurrentMediaTime(); if (n - since > .1) since = n; if (n - since < .05) return; }   // iOS is not done yet: Mend() asks again
     TRY({
@@ -1306,10 +1325,10 @@ static void Step(void) {
         CFTimeInterval t = CACurrentMediaTime();
         if (touch && !sTouch) sKept = sTrack;
         touch = sTouch;
-        if (sTouch || sChase || sGrows || fabs(sTopNow - before) > .05) sUntil = MAX(sUntil, t + .4);
+        if (sTouch || sChase || sGrows || sEases || fabs(sTopNow - before) > .05) sUntil = MAX(sUntil, t + .4);
         before = sTopNow;
         static CFTimeInterval drawn;   // drawn once for this frame: again only for what can be seen
-        if (fabs(want - sNow) > (drawn == sFrame ? .004 : .0005)) { sNow = want; drawn = sFrame; Clock(time); }
+        if (fabs(want - sNow) > (drawn == sFrame ? .004 : .0005)) { sNow = want; drawn = sFrame; CFTimeInterval b = CACurrentMediaTime(); Clock(time); b = CACurrentMediaTime() - b; sDraws++; sDrawn += b; sSlowest = MAX(sSlowest, b); }
         Widgets(screen);
         Hold(time, screen);
     });
@@ -1326,6 +1345,7 @@ static void OnCommit(void) {
 @implementation RGClockTick
 + (void)tick:(CADisplayLink *)l {
     sFrame = l.targetTimestamp;
+    static CFTimeInterval at; if (l.timestamp - at < .3) { sFrames++; if (l.timestamp - at > 1.6 * l.duration) sMissed++; } at = l.timestamp;
     Step();
     OnCommit();
     if (CACurrentMediaTime() < sUntil) return;
@@ -1343,7 +1363,7 @@ static void Beat(void) {
         UIView *time = nil, *screen = nil; double want = sNow; BOOL there = NO;
         @try { there = RG.lockClock && RG.enabled && RG.clockTall > .02 && Wanted(&time, &screen, &want) && !Dim(screen); } @catch (NSException *e) {}
         if (!there) { [t invalidate]; sHeart = nil; }
-        else if (sChase || sGrows || fabs(want - sNow) > .002 || fabs(sPush - Holder(screen).layer.sublayerTransform.m42) > .5 || (sHeld && time.superview.layer.opacity * time.layer.opacity < .99)) { sBeats++; Follow(); }   // the last: faded again at rest
+        else if (sChase || sGrows || sEases || fabs(want - sNow) > .002 || fabs(sPush - Holder(screen).layer.sublayerTransform.m42) > .5 || (sHeld && time.superview.layer.opacity * time.layer.opacity < .99)) { sBeats++; Follow(); }   // the last: faded again at rest
     }];
     sHeart.tolerance = .04;
     [NSRunLoop.mainRunLoop addTimer:sHeart forMode:NSRunLoopCommonModes];
@@ -1510,4 +1530,4 @@ static NSString *RGClockText(void) {   // its characters by number: digits only 
     return s;
 }
 
-NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"mends %d first font %@ %d clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d held %d push %.0f hooks %@ times %d %@ error %@\n   moved: %@", sMends, sFirstName, sFirst, RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHeld, sPush, sHooks, (int)sTimes.count, sLast, sFailed, [sKept ?: sTrack componentsJoinedByString:@" | "] ?: @"-"]; }
+NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"mends %d first font %@ %d clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d held %d push %.0f hooks %@ times %d %@ error %@ drawn %d of %d frames, %d late, %.1f ms each, slowest %.1f, more %.1f\n   moved: %@", sMends, sFirstName, sFirst, RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHeld, sPush, sHooks, (int)sTimes.count, sLast, sFailed, sDraws, sFrames, sMissed, sDraws ? sDrawn / sDraws * 1000 : 0, sSlowest * 1000, sMore, [sKept ?: sTrack componentsJoinedByString:@" | "] ?: @"-"]; }
