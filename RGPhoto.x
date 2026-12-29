@@ -184,6 +184,14 @@ static void ArrangePlace(UIView *tile) {   // the map, or "Add a location"
     if (!foot) return;
     CGFloat r = MIN(kBoxRound, in.bounds.size.height / 2); if (in.layer.cornerRadius != r) { in.layer.cornerRadius = r; in.layer.cornerCurve = kCACornerCurveContinuous; }
     if (![foot.backgroundColor isEqual:BoxColour()]) foot.backgroundColor = BoxColour();
+    // Under a map: the place and "Adjust" stand 9 from the sides, too close to the rounder corners.
+    CGFloat w = in.bounds.size.width; UIView *name = nil;
+    for (UIView *b in foot.contentView.subviews) {
+        if (b.hidden || b.bounds.size.width < 10 || b.bounds.size.width > w * .8) continue; CGRect f = b.frame;
+        if ([b isKindOfClass:UIButton.class] && fabs(f.origin.x - 9) < 1) { f.origin.x = kEdgeIn; SetFrame(b, f); name = b; }
+        else if ([b isKindOfClass:UIButton.class] && fabs(CGRectGetMaxX(f) - (w - 9)) < 1) { f.origin.x -= kEdgeIn - 9; SetFrame(b, f); }
+    }
+    if (name) for (UIView *b in foot.contentView.subviews) if ([b isKindOfClass:UIImageView.class] && !b.hidden) { CGRect f = b.frame; f.origin.x = CGRectGetMaxX(name.frame) + 2; SetFrame(b, f); }
     for (UIButton *b in foot.contentView.subviews) {
         if (![b isKindOfClass:UIButton.class] || b.hidden || b.bounds.size.width < in.bounds.size.width - 2) continue;   // only the one over the whole width
         if (b.backgroundColor && CGColorGetAlpha(b.backgroundColor.CGColor) > 0) b.backgroundColor = UIColor.clearColor;
@@ -205,10 +213,22 @@ static void Arrange(UIScrollView *list) {
             if ((h = HostIn(t, @"PhotosDetailsEXIFWidgetView"))) { exif = t; eh = h; continue; }
             if (t.subviews.firstObject.class == UIView.class) ArrangePlace(t);
         }
-        for (UIView *t in list.subviews) if (t.class == UIView.class && !t.subviews.count && t.bounds.size.height > 1000 && t.backgroundColor && ![t.backgroundColor isEqual:PageColour()]) t.backgroundColor = PageColour();   // the grey page
+        UIView *page = nil;
+        for (UIView *t in list.subviews) if (t.class == UIView.class && !t.subviews.count && t.bounds.size.height > 1000 && t.backgroundColor) { page = t; if (![t.backgroundColor isEqual:PageColour()]) t.backgroundColor = PageColour(); }   // the grey page
         NSMutableArray<RGInfoBox *> *boxes = objc_getAssociatedObject(list, &kInfoBox);
         if (!boxes) { boxes = [NSMutableArray new]; for (int i = 0; i < 2; i++) { RGInfoBox *b = [RGInfoBox new]; b.hidden = YES; [boxes addObject:b]; } objc_setAssociatedObject(list, &kInfoBox, boxes, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-        for (RGInfoBox *b in boxes) if (b.superview != list) [list insertSubview:b atIndex:MIN(list.subviews.count, 1)];
+        // Photos puts its parts in below what is there already, also later on: in 0.3.29 the boxes lay over the texts. So each time:
+        // the page, the boxes, and only then the date and the camera, wherever they are.
+        for (RGInfoBox *b in boxes) if (b.superview != list) [list insertSubview:b atIndex:0];
+        NSArray *order = list.subviews; UIView *low = time ?: exif; if (time && exif && [order indexOfObjectIdenticalTo:exif] < [order indexOfObjectIdenticalTo:time]) low = exif;
+        if (low) for (RGInfoBox *b in boxes) {
+            if ([list.subviews indexOfObjectIdenticalTo:b] > [list.subviews indexOfObjectIdenticalTo:low]) [list insertSubview:b belowSubview:low];
+            CGFloat z = MIN(low.layer.zPosition, exif ? exif.layer.zPosition : low.layer.zPosition); if (b.layer.zPosition != z) b.layer.zPosition = z;
+        }
+        if (page) {
+            NSUInteger first = MIN([list.subviews indexOfObjectIdenticalTo:boxes[0]], [list.subviews indexOfObjectIdenticalTo:boxes[1]]);
+            if ([list.subviews indexOfObjectIdenticalTo:page] > first) [list insertSubview:page atIndex:0];
+        }
         if (th) SetFrame(th, CGRectMake(kEdgeIn, 15, w - 2 * kEdgeIn, MAX(time.bounds.size.height - 6, 10)));
         if (eh) SetFrame(eh, CGRectMake(10, 0, w - 20, MAX(exif.bounds.size.height - 4, 10)));   // its texts stand 22 from the side
         NSMutableArray *lines = [NSMutableArray new], *tags = [NSMutableArray new];
