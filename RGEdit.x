@@ -4,6 +4,7 @@
 // edit everything is where iOS puts it.
 #import "RGShared.h"
 #import "RGPlaces.h"
+#import "RGGlyph.h"
 #import <notify.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -111,12 +112,30 @@ static NSString *Symbol(NSString *n) {
 }
 @interface RGControl : NSObject
 @property (nonatomic, copy) NSString *ident, *name;
-@property (nonatomic, strong) UIImage *icon;   // with its own colours, or
+@property (nonatomic, strong) UIImage *icon;   // its symbol in white, or
 @property (nonatomic, copy) NSString *symbol;
 @property (nonatomic) BOOL there;   // in Control Center already
 @end
 @implementation RGControl
 @end
+// As it looks in Control Center: white, without the coloured square.
+static UIImage *WhiteSymbol(UIImage *icon) {
+    enum { n = 120 }; CGImageRef from = icon.CGImage; if (!from) return nil;
+    uint8_t *px = calloc(n * n, 4), *a = calloc(n * n, 1); int box[4]; UIImage *out = nil;
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB(); CGContextRef c = px && a ? CGBitmapContextCreate(px, n, n, 8, n * 4, rgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast) : NULL;
+    if (c) {
+        CGContextSetInterpolationQuality(c, kCGInterpolationHigh); CGContextDrawImage(c, CGRectMake(0, 0, n, n), from);
+        if (RGGlyph(px, n, a, box)) {
+            for (int i = 0; i < n * n; i++) memset(px + 4 * i, a[i], 4);
+            CGImageRef all = CGBitmapContextCreateImage(c), cut = all ? CGImageCreateWithImageInRect(all, CGRectMake(box[0], box[1], box[2], box[3])) : NULL;
+            if (cut) out = [[UIImage imageWithCGImage:cut scale:MAX(box[2], box[3]) / 30. orientation:UIImageOrientationUp] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];   // 30 points, the longer side
+            CGImageRelease(all); CGImageRelease(cut);
+        }
+        CGContextRelease(c);
+    }
+    CGColorSpaceRelease(rgb); free(px); free(a);
+    return out;
+}
 static id Settings(void) { return Ask(NSClassFromString(@"CCSModuleSettingsProvider"), @"sharedProvider"); }
 static NSBundle *BundleOf(NSString *n) {
     id store = Of(Ask(NSClassFromString(@"CCUIModuleInstanceManager"), @"sharedInstance"), @"_repository"); SEL meta = NSSelectorFromString(@"moduleMetadataForModuleIdentifier:");
@@ -149,7 +168,7 @@ static NSArray<RGControl *> *Others(void) {
         RGControl *c = [RGControl new]; c.ident = n; c.there = ![sHidden containsObject:n] && ([on containsObject:n] || [seen containsObject:n]);
         NSBundle *b = BundleOf(n); c.name = TitleOf(n);
         c.icon = b ? [UIImage imageNamed:@"SettingsIcon" inBundle:b compatibleWithTraitCollection:nil] : nil; for (NSString *k in @[ @"Icon", @"icon", @"AppIcon", @"ModuleIcon" ]) if (b && !c.icon) c.icon = [UIImage imageNamed:k inBundle:b compatibleWithTraitCollection:nil];
-        c.symbol = Symbol(n);
+        c.icon = WhiteSymbol(c.icon); c.symbol = Symbol(n);
         [out addObject:c];
     }
     [out sortUsingComparator:^NSComparisonResult(RGControl *a, RGControl *b) { if (a.there != b.there) return a.there ? NSOrderedDescending : NSOrderedAscending; return [a.name localizedCaseInsensitiveCompare:b.name]; }];
@@ -268,8 +287,8 @@ static void CloseAdd(void) {
         UIControl *b = [[UIControl alloc] initWithFrame:CGRectMake(12 + step * (i % 4), 8 + more + tall * (i / 4), step, tall)]; b.tag = 1000 + k; i++;
         if (c.there) { b.alpha = .45; b.enabled = NO; }
         UIView *disc = [[UIView alloc] initWithFrame:CGRectMake(step / 2 - 32, 4, 64, 64)]; disc.backgroundColor = [UIColor colorWithWhite:1 alpha:.2]; disc.layer.cornerRadius = 32; disc.userInteractionEnabled = NO; [b addSubview:disc];
-        UIImageView *im = [[UIImageView alloc] initWithFrame:CGRectMake(15, 15, 34, 34)]; im.contentMode = UIViewContentModeScaleAspectFit; im.tintColor = UIColor.whiteColor;
-        im.image = c.icon ?: [UIImage systemImageNamed:c.symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:24 weight:UIImageSymbolWeightMedium]]; if (!c.icon) im.contentMode = UIViewContentModeCenter; else { im.layer.cornerRadius = 8; im.layer.cornerCurve = kCACornerCurveContinuous; im.clipsToBounds = YES; } [disc addSubview:im];
+        UIImageView *im = [[UIImageView alloc] initWithFrame:CGRectMake(15, 15, 34, 34)]; im.contentMode = UIViewContentModeCenter; im.tintColor = UIColor.whiteColor;
+        im.image = c.icon ?: [UIImage systemImageNamed:c.symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:24 weight:UIImageSymbolWeightMedium]]; [disc addSubview:im];
         UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(2, 72, step - 4, 32)]; l.numberOfLines = 2; l.textAlignment = NSTextAlignmentCenter; l.font = [UIFont systemFontOfSize:12]; l.textColor = [UIColor colorWithWhite:1 alpha:.75]; l.text = c.name; CGSize z = [l sizeThatFits:CGSizeMake(step - 4, 32)]; l.frame = CGRectMake(2, 72, step - 4, MIN(z.height, 32)); [b addSubview:l];
         b.isAccessibilityElement = YES; b.accessibilityLabel = c.name; b.accessibilityTraits = UIAccessibilityTraitButton | (c.there ? UIAccessibilityTraitNotEnabled : 0);
         [b addTarget:self action:@selector(take:) forControlEvents:UIControlEventTouchUpInside]; [_list addSubview:b];
