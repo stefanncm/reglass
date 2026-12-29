@@ -3185,6 +3185,30 @@ static BOOL Returns(NSString *cls, NSString *sel, const char *type) {
     return m && strncmp(method_getTypeEncoding(m), type, strlen(type)) == 0;
 }
 
+static void StartBars(void) {
+    if ((RG.navBars || RG.toolbars) && NSClassFromString(@"_UIButtonBarStackView")) %init(BarButtons);
+    if ((RG.navBars || RG.toolbars) && NSClassFromString(@"_UIButtonBarButton")) %init(Touches);
+    if (RG.navBars && NSClassFromString(@"_UINavigationBarContentView") && NSClassFromString(@"_UIBarBackground")) %init(NavBars);
+    if (RG.navBars && Has(@"_UIButtonBarButton", @"setBackButtonMaskEnabled:")) %init(BackMask);
+}
+static void StartRows(void) {
+    if (Has(@"UITableConstants_IOS", @"defaultCellCornerRadiusForTableViewStyle:isSidebarStyle:isHeaderFooter:traitCollection:")) %init(Lists);
+    if (Has(@"UITableViewCell", @"_roundedGroupCornerRadius")) %init(ListCells);
+    %init(ListLast);
+    if (Has(@"UITableConstants_IOS", @"defaultRowHeightForTableView:") && Has(@"UITableConstants_IOS", @"minimumContentViewHeightForFont:traitCollection:")) {
+        %init(RowHeights);
+        if (Has(@"UITableConstants_IOS", @"defaultRowHeightForTableView:cellStyle:")) %init(RowHeights2);
+    }
+}
+// The share sheet's helper has pages of its own too: Edit Actions, Options. (The share sheet's own bar is left out in BarOn's checks,
+// its rows have their corners from RGShare.x.)
+static void StartHelperPages(void) {
+    if (![NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqualToString:@"com.apple.sharinguiservice"]) return;
+    StartBars();
+    if (RG.controls) RGStartControls();
+    if (RG.lists) StartRows();
+}
+
 %ctor {
     @autoreleasepool {
         NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
@@ -3196,6 +3220,7 @@ static BOOL Returns(NSString *cls, NSString *sel, const char *type) {
             RGGuardStart();
             StartTurnCounter();
             RGStartShareHelper();
+            StartHelperPages();
             return;
         }
         if (RGIsKeyboardHelper()) { RGLoadSettings(); RGStartKeyboardHelper(); return; }
@@ -3222,10 +3247,7 @@ static BOOL Returns(NSString *cls, NSString *sel, const char *type) {
         if (RG.tabBars) %init(TabBars);
         if ((RG.tabBars || RG.toolbars) && RG.shrink) %init(Shrink);
         if (RG.tabBars && NSClassFromString(@"YTPivotBarView")) { %init(Pivot); WatchPivot(); }
-        if ((RG.navBars || RG.toolbars) && NSClassFromString(@"_UIButtonBarStackView")) %init(BarButtons);
-        if ((RG.navBars || RG.toolbars) && NSClassFromString(@"_UIButtonBarButton")) %init(Touches);
-        if (RG.navBars && NSClassFromString(@"_UINavigationBarContentView") && NSClassFromString(@"_UIBarBackground")) %init(NavBars);
-        if (RG.navBars && Has(@"_UIButtonBarButton", @"setBackButtonMaskEnabled:")) %init(BackMask);
+        StartBars();
         if (RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.MobileSMS"] && NSClassFromString(@"CKNavigationBarCanvasView")) %init(ChatBar);
         if (RG.toolbars) %init(Toolbars);
         gWeather = RG.toolbars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.weather"];
@@ -3248,14 +3270,8 @@ static BOOL Returns(NSString *cls, NSString *sel, const char *type) {
         if (RG.whiteText) RGStartText();
         if (RG.searchBars) { StartSearchFields(); if (Returns(@"_UISearchControllerAnimator", @"transitionDuration:", "d")) %init(SearchSpeed); }
         if (RG.lists) {
-            if (Has(@"UITableConstants_IOS", @"defaultCellCornerRadiusForTableViewStyle:isSidebarStyle:isHeaderFooter:traitCollection:")) %init(Lists);
-            if (Has(@"UITableViewCell", @"_roundedGroupCornerRadius")) %init(ListCells);
+            StartRows();
             if (Has(@"_UICollectionViewListLayoutSection", @"_effectiveCornerRadius")) %init(ListLayout);
-            %init(ListLast);
-            if (Has(@"UITableConstants_IOS", @"defaultRowHeightForTableView:") && Has(@"UITableConstants_IOS", @"minimumContentViewHeightForFont:traitCollection:")) {
-                %init(RowHeights);
-                if (Has(@"UITableConstants_IOS", @"defaultRowHeightForTableView:cellStyle:")) %init(RowHeights2);
-            }
             if (Returns(@"UITableViewCell", @"_separatorFrame", "{CGRect")) %init(Lines);
             if (Has(@"_UICollectionViewListSeparatorView", @"applyLayoutAttributes:")) %init(ListLines);
             if (Has(@"UITableConstants_IOS", @"defaultEditAndUpdateAnimationDuration")) %init(EditSpeed);

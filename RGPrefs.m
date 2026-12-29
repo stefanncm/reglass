@@ -154,7 +154,10 @@ static uint64_t GetState(NSString *name) {
     return s;
 }
 
-BOOL RGIsFilePicker(void) { return [NSBundle.mainBundle.bundlePath containsString:@"/DocumentManagerUICore.framework/PlugIns/com.apple.DocumentManager"]; }
+BOOL RGIsFilePicker(void) {   // and "Save to Files" in the share sheet, which is another one
+    NSString *at = NSBundle.mainBundle.bundlePath;
+    return [at containsString:@"/DocumentManagerUICore.framework/PlugIns/com.apple.DocumentManager"] || [at containsString:@"/DocumentManagerUICore.framework/PlugIns/SaveToFiles"];
+}
 
 void RGLoadSettings(void) {
     NSString *app = RGIsFilePicker() ? @"com.apple.DocumentsApp" : RGIsPhotoPicker() ? @"com.apple.mobileslideshow" : RGIsPoster() || [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.PosterBoard"] ? @"com.apple.springboard" : NSBundle.mainBundle.bundleIdentifier ?: @"";   // follow the switches of Files and Photos
