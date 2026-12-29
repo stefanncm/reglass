@@ -652,7 +652,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>A small circle floats over the screen. Tap it to start: iOS records the screen, and Reglass writes a report. Tap again to stop both; after 30 seconds they stop by themselves. The video goes to Photos. The report is copied: everything that moves or changes its colour or glass, on the system screens and in the open app. Drag it out of the way; hold it to come back here. Paste the text to the developer. It contains your swipes and what is written on buttons, tabs and menus. It leaves out messages, notifications, text fields, the keyboard and the passcode.</string>
+			<string>A small circle floats over the screen. Tap it to start: iOS records the screen, and Reglass writes a report. Tap again to stop both; after 30 seconds they stop by themselves. The video goes to Photos. The report is copied: everything that moves or changes its colour or glass, on the system screens and in the open app. Drag it out of the way; hold it to come back here. With CCSupport installed you can show and hide it from Control Center: add Reglass Recorder in Settings, Control Center. Paste the text to the developer. It contains your swipes and what is written on buttons, tabs and menus. It leaves out messages, notifications, text fields, the keyboard and the passcode.</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>

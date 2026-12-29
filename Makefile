@@ -16,5 +16,5 @@ Reglass_FRAMEWORKS = UIKit QuartzCore CoreGraphics
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
-SUBPROJECTS += reglassprefs
+SUBPROJECTS += reglassprefs reglasscc
 include $(THEOS_MAKE_PATH)/aggregate.mk
