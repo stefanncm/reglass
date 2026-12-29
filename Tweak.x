@@ -350,6 +350,7 @@ static void WhiteTab(UIView *v, UITraitCollection *t, BOOL any) {
     for (UIView *k in v.subviews) WhiteTab(k, t, any);
 }
 
+static char kCellKey;
 static void ResetTabBar(UITabBar *b, RGTabState *s) {
     if (!s.on) return;
     s.on = s.mini = NO; s.selected = -1;
@@ -362,6 +363,7 @@ static void ResetTabBar(UITabBar *b, RGTabState *s) {
         v.alpha = 1; v.transform = CGAffineTransformIdentity; FindLabel(v).alpha = 1;
         BlueTab(v, b.traitCollection, NO);
         objc_setAssociatedObject(v, &kWantKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(v, &kCellKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(v, &kDullKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [b setNeedsLayout];   // iOS's own places again
@@ -485,6 +487,12 @@ static void LayoutTabBar(UITabBar *b) {
         NSValue *before = objc_getAssociatedObject(v, &kWantKey);
         if (!before || fabs(before.CGRectValue.origin.x - f.origin.x) > .5 || fabs(before.CGRectValue.size.width - f.size.width) > .5) moved = YES;
         objc_setAssociatedObject(v, &kWantKey, [NSValue valueWithCGRect:f], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        // Where it takes touches: halfway to its neighbours, the outer ones to the end of the glass and a little beyond.
+        if (s.mini) objc_setAssociatedObject(v, &kCellKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        else {
+            CGFloat a = i ? (centre[i - 1] + centre[i]) / 2 : CGRectGetMinX(r) - 6, e = i < n - 1 ? (centre[i] + centre[i + 1]) / 2 : CGRectGetMaxX(r) + 6;
+            objc_setAssociatedObject(v, &kCellKey, [NSValue valueWithCGRect:CGRectMake(a, CGRectGetMinY(r) - 6, e - a, r.size.height + 12)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
         Place(v, f);
         if (s.own) {
             UIView *k = s.own[i]; BOOL t = NO;
@@ -585,6 +593,12 @@ static UIColor *TabColour(UIView *v, UIColor *c) {
 %end
 // Apps that place the tabs once more, later, would pull them off the glass.
 %hook UITabBarButton
+- (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
+    UIView *me = (UIView *)self, *bar = me.superview; NSValue *cell = objc_getAssociatedObject(me, &kCellKey);
+    if (!cell || ![bar isKindOfClass:UITabBar.class] || !TabState((UITabBar *)bar, NO).on) return %orig;
+    CGPoint at = [me convertPoint:p toView:bar]; CGRect c = cell.CGRectValue;
+    return at.x >= c.origin.x && at.x < CGRectGetMaxX(c) && at.y >= c.origin.y && at.y < CGRectGetMaxY(c);
+}
 - (void)layoutSubviews {   // iOS builds a tab anew when the page behind it changes
     %orig;
     UIView *me = (UIView *)self;
