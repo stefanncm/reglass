@@ -579,6 +579,51 @@ static NSString *NoDots(NSString *t) {
     for (NSString *d in @[ @"\u2026", @"..." ]) if ([t hasSuffix:d]) return [t substringToIndex:t.length - d.length];
     return t;
 }
+// Low, it opens all the way as soon as a finger starts to scroll its list up, instead of only following the finger. So that
+// iOS doesn't pull it too, its own way of doing that is off for as long as it is low. By its top it is still pulled freely.
+static UISheetPresentationController *SheetOf(UIView *list) {
+    UIViewController *v = nil;
+    for (UIResponder *r = list; r && !v; r = r.nextResponder) if ([r isKindOfClass:UIViewController.class]) v = (UIViewController *)r;
+    while (v.parentViewController) v = v.parentViewController;
+    if (!v.presentingViewController) return nil;
+    UIPresentationController *p = v.presentationController;
+    return [p isKindOfClass:UISheetPresentationController.class] ? (UISheetPresentationController *)p : nil;
+}
+static int sOpened;
+@interface RGSheetOpener : NSObject
+@end
+@implementation RGSheetOpener
++ (void)scrolls:(UIPanGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan || !On()) return;
+    UIView *list = g.view, *drop = nil;
+    for (UIView *u = list; u && !drop; u = u.superview) if ([gSheets containsObject:u]) drop = u;
+    CGPoint v = [g velocityInView:list], t = [g translationInView:list];
+    BOOL up = v.y < 0 || (v.y == 0 && t.y < 0);
+    if (!drop.superview || !up || fabs(v.x) > fabs(v.y) || drop.bounds.size.height > drop.superview.bounds.size.height * .88) return;
+    Safe(^{
+        UISheetPresentationController *s = SheetOf(list);
+        if (!s) return;
+        NSString *to = UISheetPresentationControllerDetentIdentifierLarge;
+        // The last one is the highest; ones of iOS's own may have another name. (iOS 15 has only its own two.)
+        NSString *(^name)(id) = ^NSString *(id d) { return [d respondsToSelector:NSSelectorFromString(@"identifier")] ? [d valueForKey:@"identifier"] : nil; };
+        BOOL large = NO; for (id d in s.detents) if ([name(d) isEqualToString:to]) large = YES;
+        if (!large && name(s.detents.lastObject)) to = name(s.detents.lastObject);
+        sOpened++; if (RGRecording) RGRec([NSString stringWithFormat:@"share sheet opens all the way, of %d heights to %@", (int)s.detents.count, to]);
+        [s animateChanges:^{ s.selectedDetentIdentifier = to; }];
+    });
+}
+@end
+static void OpensAtOnce(UIView *drop, UICollectionView *list) {
+    static char kDone;
+    UISheetPresentationController *s = SheetOf(list);
+    if (!s || s.detents.count < 2) return;
+    if (!objc_getAssociatedObject(list, &kDone)) {
+        objc_setAssociatedObject(list, &kDone, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [list.panGestureRecognizer addTarget:RGSheetOpener.class action:@selector(scrolls:)];
+    }
+    BOOL low = drop.bounds.size.height < drop.superview.bounds.size.height * .88;
+    if (s.prefersScrollingExpandsWhenScrolledToEdge == low) s.prefersScrollingExpandsWhenScrolledToEdge = !low;
+}
 static void SharePage(UIView *drop) {
     NSHashTable *found = objc_getAssociatedObject(drop, &kListKey);
     UICollectionView *list = found.anyObject;
@@ -588,6 +633,7 @@ static void SharePage(UIView *drop) {
         found = [NSHashTable weakObjectsHashTable]; [found addObject:list];
         objc_setAssociatedObject(drop, &kListKey, found, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    OpensAtOnce(drop, list);
     static Class line, foot, plain; if (!line) { line = NSClassFromString(@"_UICollectionViewListSeparatorView"); foot = NSClassFromString(@"_UIActivityContentFooterView"); plain = UICollectionReusableView.class; }
     BOOL ltr = list.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionLeftToRight;
     for (UIView *k in list.subviews) {
@@ -723,7 +769,7 @@ NSString *RGSheetNote(UIView *d) {
     if (Shares(d)) {
         UINavigationBar *bar = BarIn(d, 8);
         UIView *head = FindKind(bar, NSClassFromString(@"LPCaptionBarView"), 8), *pic = FindKind(head, NSClassFromString(@"LPImageView"), 6);
-        [s appendFormat:@"\nshare: floats %.2f safe %.0f scale %.3f header %d options %d picture {%.0f %.0f}\n%@", Floats(d, all), d.window.safeAreaInsets.top, d.layer.sublayerTransform.m11, head != nil,
+        [s appendFormat:@"\nshare: opened %d sheet %@ floats %.2f safe %.0f scale %.3f header %d options %d picture {%.0f %.0f}\n%@", sOpened, NSStringFromClass(SheetOf(((NSHashTable *)objc_getAssociatedObject(d, &kListKey)).anyObject).class), Floats(d, all), d.window.safeAreaInsets.top, d.layer.sublayerTransform.m11, head != nil,
             FindKind(head, NSClassFromString(@"LPCaptionBarButtonView"), 6) != nil, pic.bounds.size.width, pic.bounds.size.height, bar ? RGDescribeView(bar) : @"no bar"];   // first: the lists after it are long
     }
     [s appendString:@"\n"];
