@@ -763,6 +763,28 @@ static void Widgets(UIView *screen) {
 // screen at this moment, all others as they were just set: so the clock isn't a frame behind the finger.
 // zero: where the layer's own y = 0 lies.
 static CALayer *Seen(CALayer *k) { return k.animationKeys.count ? k.presentationLayer ?: k : k; }
+// iOS 17 can move a layer on the screen without an animation of the layer: a "presentation modifier", whose value UIKit
+// sets anew for each frame. The layer itself says it is at its end already. Here how far such ones have it from there.
+CGFloat RGModified(CALayer *l, int *count) {
+    static SEL all, on, key, value, adds; if (!all) { all = NSSelectorFromString(@"presentationModifiers"); on = NSSelectorFromString(@"isEnabled"); key = NSSelectorFromString(@"keyPath"); value = NSSelectorFromString(@"value"); adds = NSSelectorFromString(@"additive"); }
+    CGFloat y = 0;
+    if (![l respondsToSelector:all]) return 0;
+    @try {
+        NSArray *list = ((id (*)(id, SEL))objc_msgSend)(l, all);
+        for (id m in list) {
+            if (![m respondsToSelector:key] || ![m respondsToSelector:value] || ([m respondsToSelector:on] && !((BOOL (*)(id, SEL))objc_msgSend)(m, on))) continue;
+            NSString *k = ((id (*)(id, SEL))objc_msgSend)(m, key); id v = ((id (*)(id, SEL))objc_msgSend)(m, value);
+            CGFloat is, at;
+            if ([k isEqualToString:@"position"] && [v isKindOfClass:NSValue.class] && !strcmp([v objCType], @encode(CGPoint))) { is = [v CGPointValue].y; at = l.position.y; }
+            else if ([k isEqualToString:@"position.y"] && [v isKindOfClass:NSNumber.class]) { is = [v doubleValue]; at = l.position.y; }
+            else if ([k isEqualToString:@"transform.translation.y"] && [v isKindOfClass:NSNumber.class]) { is = [v doubleValue]; at = l.transform.m42; }
+            else continue;
+            BOOL add = [m respondsToSelector:adds] && ((BOOL (*)(id, SEL))objc_msgSend)(m, adds);
+            y += add ? is : is - at; if (count) (*count)++;
+        }
+    } @catch (NSException *e) {}
+    return y;
+}
 static BOOL sTouch;   // a finger moves the list
 static CGFloat sEnd;   // the lower end of the lowest notification seen
 static void Touched(id v) { if ([v isKindOfClass:UIScrollView.class] && ((UIScrollView *)v).tracking) sTouch = YES; }
@@ -778,6 +800,7 @@ static CGFloat Lag(CALayer *l) {
     return y;
 }
 static const CGFloat kCard = 16;
+static __weak CALayer *sFirstLayer;
 static NSString *sFirstOne = @"-";   // the notification at the top: what it is and what moves it, for the report
 static void Look(CALayer *l, CGFloat zero, float alpha, int deep, CGFloat high, CGFloat *top) {
     for (CALayer *k in l.sublayers.copy) {
@@ -793,7 +816,7 @@ static void Look(CALayer *l, CGFloat zero, float alpha, int deep, CGFloat high, 
                 CGFloat from = [is isEqualToString:@"NCNotificationListSectionHeaderView"] ? y : y - kCard;
                 if (y < high) sEnd = MAX(sEnd, y + f.size.height);
                 if (f.size.height >= 4 && y + f.size.height > 0 && y < high && from < *top) {
-                    *top = from;
+                    *top = from; sFirstLayer = k;
                     sFirstOne = [NSString stringWithFormat:@"%@ %.0f %.0f %d", [is hasPrefix:@"NCNotificationList"] ? [is substringFromIndex:18] : is, y - lag - p.frame.origin.y + k.frame.origin.y, lag, (int)k.animationKeys.count];
                 }
                 continue;
@@ -861,8 +884,8 @@ static void FollowTitle(CGFloat top, CGFloat most, CFTimeInterval n) {
 }
 // iOS puts the list where it belongs at once, and what is seen goes there on a spring that none of the layers tells about.
 // Not only when the finger lets go (0.3.6) but also under it: in a flick the title is up to 130 points behind. Measured on a
-// recording and a report of the same moment, frame by frame: always the same spring, .5 s without any bounce, about 1 point
-// off. Only two things are where they say: what is scrolled, and the list while it is pulled up from below.
+// recording and a report of the same moment, frame by frame: always the same spring. 0.3.8: fitted to ten swipes on two
+// recordings (up to 0.3.7 without any bounce, and too slow at the end), and what moves it is read where it can be. Only two things are where they say: what is scrolled, and the list while it is pulled up from below.
 static UIView *Scroller(UIView *v, int depth) {
     if ([NSStringFromClass(v.class) isEqualToString:@"NCNotificationListView"]) return v;
     for (UIView *k in depth > 0 ? v.subviews : @[]) { UIView *f = Scroller(k, depth - 1); if (f) return f; }
@@ -870,9 +893,15 @@ static UIView *Scroller(UIView *v, int depth) {
 }
 static CGFloat sSpring;   // how far it is from where iOS has put it, for the report
 #define kGone 1e6
+static double Glide(double off, double *v, double t) {   // how far it is from its place after `t`, and how fast
+    const double w = 12.3, z = .9, a = z * w, b = w * sqrt(1 - z * z);
+    double e = exp(-a * t), c = cos(b * t), s = sin(b * t), k = (*v + a * off) / b;
+    double o = e * (off * c + k * s);
+    *v = e * ((k * b - a * off) * c - (off * b + a * k) * s);
+    return o;
+}
 static CGFloat Settle(CGFloat top, CGFloat scrolled, CGFloat high, BOOL touch, CFTimeInterval n) {
     static CFTimeInterval last; static double x, v, goal; static BOOL live, pulled, gone;
-    const double w = 2 * M_PI / .5;
     double dt = n - last; last = n;
     BOOL away = top > 1e5;
     double place = away ? high * .466 : top + scrolled;   // swiped away: down there, while it fades
@@ -882,17 +911,26 @@ static CGFloat Settle(CGFloat top, CGFloat scrolled, CGFloat high, BOOL touch, C
         live = YES; pulled = touch; x = goal = place; v = 0; sSpring = 0;
         return top;
     }
-    double c = v + w * (x - goal), e = exp(-w * dt);
-    x = goal + (x - goal + c * dt) * e; v = (v - w * c * dt) * e;
+    x = goal + Glide(x - goal, &v, dt);
     if (gone && !away && touch) pulled = YES;
     if (!touch || away) pulled = NO;
     gone = away; goal = place;
     if (pulled) { x = place; v = 0; }
     if (away && fabs(x - goal) < 4) { live = NO; sSpring = 0; return kGone; }
-    const double lead = .005;   // the frame is shown a little later than it is made
-    c = v + w * (x - goal); double seen = goal + (x - goal + c * lead) * exp(-w * lead);
+    double u = v, seen = goal + Glide(x - goal, &u, .012);   // the frame is shown a little later than it is made
     sSpring = seen - place;
     return seen - scrolled;
+}
+// The same, read: what moves the title and all it is in. Taken when it is there and near what the spring says.
+static int sRead; static CGFloat sReadOff; static BOOL sByRead;
+static CGFloat Read(CGFloat place, CGFloat settled, CALayer *sheet) {
+    sRead = 0; sReadOff = 0; sByRead = NO;
+    if (place > 1e5 || settled > 1e5) return settled;
+    int i = 0;
+    for (CALayer *l = sFirstLayer; l && l != sheet && i < 24; l = l.superlayer, i++) sReadOff += RGModified(l, &sRead);
+    if (!sRead || fabs(place + sReadOff - settled) > 60) return settled;
+    sByRead = YES;
+    return place + sReadOff;
 }
 // iOS also animates the view the clock is in, the other way than the list. Made up for a frame late, that put the digits up to
 // 25 points too low after the finger was gone (0.3.6). While the clock goes by the list, that view is where it is put, at once.
@@ -925,8 +963,10 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
         Look(l, HighOf(l, sheet.layer) - Seen(l).bounds.origin.y, 1, 0, high, &top);
         sLowest = sEnd;
         static __weak UIView *scroller; if (!scroller || ![scroller isDescendantOfView:list]) scroller = Scroller(list, 4);
+        CGFloat place = top;
         top = Settle(top, scroller ? Seen(scroller.layer).bounds.origin.y : 0, high, sTouch, CACurrentMediaTime());
-    }
+        top = Read(place, top, sheet.layer);
+    } else sByRead = NO;
     double w = Taller(); sBare = w;
     RGClock *g = objc_getAssociatedObject(t, &kClock);
     if (g && !g.hidden && !CGRectIsNull(g.ink) && top < 1e5) {
@@ -1006,7 +1046,12 @@ static void Unfade(UIView *time, UIView *screen) {   // also the date and the wi
     for (UIView *v = time; v && v != screen; v = v.superview) [all addObject:v];
     for (UIView *v in all) if (v.layer.opacity < 1 || [v.layer animationForKey:@"opacity"]) { [v.layer removeAnimationForKey:@"opacity"]; v.layer.opacity = 1; }
 }
+static void Step(void);
 static void LastLook(void) {   // whatever iOS did after our look at this frame
+    if (sByRead && sFirstLayer) {   // UIKit may have moved the title on since
+        CGFloat y = 0; int i = 0; for (CALayer *l = sFirstLayer, *top = sSheet.layer; l && l != top && i < 24; l = l.superlayer, i++) y += RGModified(l, NULL);
+        if (fabs(y - sReadOff) > .2) Step();
+    }
     Fit();
     UIView *t = sShown, *d = sPushed;
     if (!sHeld || !t.window || !d) return;
@@ -1034,7 +1079,7 @@ static NSMutableArray<NSString *> *sTrack, *sKept;   // kept: the last one in wh
 static void Track(double want) {
     static CFTimeInterval began, last; CFTimeInterval t = CACurrentMediaTime();
     static NSString *was;
-    NSString *s = [NSString stringWithFormat:@"%.0f %.2f %.2f %.0f%@%@", sTopNow > 1e5 ? -1 : sTopNow, sBare, sNow, sPush, sTouch ? @" t" : @"", [NSString stringWithFormat:@" at %.0f%@ end %.0f spring %.0f", sAt > 1e5 ? -1 : sAt, sChase ? @" chase" : @"", sLowest, sSpring]];
+    NSString *s = [NSString stringWithFormat:@"%.0f %.2f %.2f %.0f%@%@", sTopNow > 1e5 ? -1 : sTopNow, sBare, sNow, sPush, sTouch ? @" t" : @"", [NSString stringWithFormat:@" at %.0f%@ end %.0f spring %.0f%@", sAt > 1e5 ? -1 : sAt, sChase ? @" chase" : @"", sLowest, sSpring, sRead ? [NSString stringWithFormat:@" read %.0f of %d%@", sReadOff, sRead, sByRead ? @"" : @" not used"] : @""]];
     if ([s isEqualToString:was]) return;
     if (RGRecording) RGRec([NSString stringWithFormat:@"clock %@ (%@)", s, sFirstOne]);
     if (!sTrack || t - last > .7) { sTrack = [NSMutableArray new]; began = t; }

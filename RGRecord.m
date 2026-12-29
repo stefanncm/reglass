@@ -21,7 +21,7 @@ void RGRec(NSString *line) {
 
 // ------------------------------------------------------------ what moves ---
 
-@interface RGSeen : NSObject { @public int number, scan; CGRect frame; CGPoint origin; float alpha, round, push; BOOL hidden, closed, live, named; NSString *kind, *text; uint32_t back, line, ink; float edge, shade, weight; const void *picture; NSString *way; }
+@interface RGSeen : NSObject { @public int number, scan; CGRect frame; CGPoint origin; float alpha, round, push, shift; BOOL hidden, closed, live, named; NSString *kind, *text; uint32_t back, line, ink; float edge, shade, weight; const void *picture; NSString *way; }
 @property (nonatomic, weak) RGSeen *parent;
 @end
 @implementation RGSeen
@@ -131,6 +131,8 @@ static void Look(UIView *v, RGSeen *parent, BOOL first, BOOL fresh, BOOL button,
         if (fabs(f.size.height - s->frame.size.height) >= .5) [c appendFormat:@" h%@", N(f.size.height)]; else f.size.height = s->frame.size.height;
         if (hypot(o.x - s->origin.x, o.y - s->origin.y) >= .5) [c appendFormat:@" scrolled %@,%@", N(o.x), N(o.y)]; else o = s->origin;
         if (fabsf(push - s->push) >= .5) [c appendFormat:@" pushed %@", N(push)]; else push = s->push;
+        int many = 0; float shift = RGModified(l, &many);
+        if (fabsf(shift - s->shift) >= .5) { [c appendFormat:@" shown lower by %@", N(shift)]; s->shift = shift; }
         if (fabsf(a - s->alpha) >= .03 || (a < .01) != (s->alpha < .01)) [c appendFormat:@" a%.2f", a]; else a = s->alpha;
         if (fabsf(r - s->round) >= .5) [c appendFormat:@" r%@", N(r)]; else r = s->round;
         if (h != s->hidden) [c appendString:h ? @" hidden" : @" shown"];

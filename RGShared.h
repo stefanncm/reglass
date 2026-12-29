@@ -36,6 +36,7 @@ BOOL RGGuardCounts(void);                      // it was written down, so a cras
 void RGGuardTurn(void);      // every turn of the run loop: the app isn't stuck
 void RGGuardWorking(void);   // called just before Reglass changes something on screen
 
+CGFloat RGModified(CALayer *l, int *count);   // RGLockClock.x: how far iOS shows a layer from its place without an animation
 extern BOOL RGRecording;     // RGRecord.m: what moves is being written down for the developer
 void RGRec(NSString *line);
 void RGRecordBegin(void);    // SpringBoard: also asks the open app
