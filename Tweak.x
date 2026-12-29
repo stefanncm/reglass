@@ -169,7 +169,12 @@ static void HideBackground(UIView *bar, BOOL hide) {
 
 // A photo in Photos has one toolbar inside another (PUExtendedToolbar, which holds the small pictures too). The inner one has the
 // buttons, the strip is the outer one's.
-static void HideOuter(UIView *bar, BOOL hide) { if ([bar.superview isKindOfClass:UIToolbar.class]) HideBackground(bar.superview, hide); }
+// iOS shows it again by itself, for one when the "i" is pressed (seen on 17.3.1); so it is remembered on the strip that it stays away.
+static char kAwayKey;
+static void HideStrip(UIView *outer, BOOL hide) {
+    for (UIView *k in outer.subviews) if (IsClass(k, @"_UIBarBackground")) { objc_setAssociatedObject(k, &kAwayKey, hide ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); if (k.hidden != hide) k.hidden = hide; }
+}
+static void HideOuter(UIView *bar, BOOL hide) { if ([bar.superview isKindOfClass:UIToolbar.class]) HideStrip(bar.superview, hide); }
 
 // ----------------------------------------------------------------- tab bar ---
 
@@ -2736,6 +2741,7 @@ static UIView *GlassTouch(UIView *bar, CGPoint p, UIEvent *e, UIView *found) {
 }
 %end
 %hook _UIBarBackground
+- (void)setHidden:(BOOL)h { %orig(h || objc_getAssociatedObject(self, &kAwayKey)); }
 - (void)layoutSubviews { %orig; Work((UIView *)self, ^{ LayoutStrip((UIView *)self); }); }
 %end
 // iOS 27 shows only the arrow on back buttons.
@@ -2758,7 +2764,7 @@ static UIView *GlassTouch(UIView *bar, CGPoint p, UIEvent *e, UIView *found) {
         BOOL on = ToolbarOn(self);
         if (!on && !objc_getAssociatedObject(self, &kStateKey)) return;
         objc_setAssociatedObject(self, &kStateKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        for (UIView *k in self.subviews) if ([k isKindOfClass:UIToolbar.class]) { HideBackground(self, ToolbarOn((UIToolbar *)k) && objc_getAssociatedObject(k, &kAllKey)); return; }   // it has no buttons of its own
+        for (UIView *k in self.subviews) if ([k isKindOfClass:UIToolbar.class]) { HideStrip(self, ToolbarOn((UIToolbar *)k) && objc_getAssociatedObject(k, &kAllKey)); return; }   // it has no buttons of its own
         HideBackground(self, on && (objc_getAssociatedObject(self, &kAllKey) || InPreview(self)));
     });
 }
@@ -3203,6 +3209,31 @@ static void CollectSheets(UIView *v, NSMutableString *out, int depth) {
     for (UIView *s in v.subviews) CollectSheets(s, out, depth + 1);
 }
 
+// The page under a photo ("i"). It is made with SwiftUI, whose boxes and lines are layers without a view.
+static void Layers(CALayer *l, int depth, NSMutableString *out) {
+    if (depth > 26 || out.length > 40000 || l.hidden) return;
+    NSString *(^colour)(CGColorRef) = ^(CGColorRef c) { size_t n = c ? CGColorGetNumberOfComponents(c) : 0; const CGFloat *k = c ? CGColorGetComponents(c) : NULL; return !n || !k || CGColorGetAlpha(c) < .001 ? @"-" : n < 4 ? [NSString stringWithFormat:@"%.3f/%.3f", k[0], k[n - 1]] : [NSString stringWithFormat:@"%.3f,%.3f,%.3f/%.3f", k[0], k[1], k[2], k[3]]; };
+    CGRect f = l.frame; UIView *v = [l.delegate isKindOfClass:UIView.class] ? (UIView *)l.delegate : nil; NSString *n = NSStringFromClass(v ? v.class : l.class);
+    if (n.length > 70) n = [n substringFromIndex:n.length - 70];
+    [out appendFormat:@"%*s%@%@ {%.1f %.1f %.1f %.1f} a%.2f r%.1f bg %@%@", depth, "", v ? @"" : @"~", n, f.origin.x, f.origin.y, f.size.width, f.size.height, l.opacity, l.cornerRadius, colour(l.backgroundColor), l.masksToBounds ? @" clips" : @""];
+    if ([l isKindOfClass:CAShapeLayer.class]) { CGRect b = CGPathGetBoundingBox(((CAShapeLayer *)l).path); [out appendFormat:@" fill %@ path %.1f %.1f %.1f %.1f", colour(((CAShapeLayer *)l).fillColor), b.origin.x, b.origin.y, b.size.width, b.size.height]; }
+    if (l.mask) [out appendFormat:@" mask %@ r%.1f", NSStringFromClass(l.mask.class), l.mask.cornerRadius];
+    if (l.contents) [out appendString:@" drawn"];
+    if (v.nextResponder && [v.nextResponder isKindOfClass:UIViewController.class]) [out appendFormat:@" of %@", NSStringFromClass(v.nextResponder.class)];
+    [out appendString:@"\n"];
+    for (CALayer *k in l.sublayers) Layers(k, depth + 1, out);
+}
+static BOOL CollectInfo(UIView *v, NSMutableString *out, int depth) {
+    if (v.hidden || v.alpha < .01 || depth > 24) return NO;
+    if ([v.nextResponder isKindOfClass:UIViewController.class] && [NSStringFromClass(v.nextResponder.class) containsString:@"PhotosDetailsViewController"]) {
+        CGRect r = [v convertRect:v.bounds toView:nil], w = v.window.bounds;
+        if (CGRectGetMidX(r) < 0 || CGRectGetMidX(r) > w.size.width) return NO;   // that of the photo beside
+        NSMutableString *all = [NSMutableString new]; Layers(v.layer, 0, all); [out appendFormat:@"\n-- info page at %.0f %.0f\n%@", r.origin.x, r.origin.y, all]; return YES;
+    }
+    for (UIView *k in v.subviews) if (CollectInfo(k, out, depth + 1)) return YES;
+    return NO;
+}
+
 static NSArray<UIWindow *> *Windows(void) {
     NSMutableArray *a = [NSMutableArray new];
     for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
@@ -3216,6 +3247,7 @@ NSString *RGAppText(void) {
         UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, RG.glass, RG.highlights, RG.shrink];
     for (NSString *e in gErrors) [out appendFormat:@"ERROR %@\n", e];
     if (gBraked.count) [out appendFormat:@"BRAKED: %@\n", [gBraked componentsJoinedByString:@", "]];
+    if (gPhotos) for (UIWindow *w in Windows()) if (!w.hidden && CollectInfo(w, out, 0)) break;
     for (UIWindow *w in Windows()) if (!w.hidden) CollectBars(w, out);
     if (gHeadGlass || [NSBundle.mainBundle.bundleIdentifier hasPrefix:@"com.google"]) {
         CALayer *t = gHeadGlass.layer; int up = 0; while (t && ![t.delegate isKindOfClass:UIWindow.class]) t = t.superlayer;
