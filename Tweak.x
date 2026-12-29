@@ -2400,6 +2400,13 @@ static void Scrolled(UIScrollView *v) {
 
 // --------------------------------------------------------- navigation bars ---
 
+// iOS 17 gives the blur of its bars as a list, and answers nil when asked for the effect: there the strip never came (0.3.1).
+static BOOL Effects(UIVisualEffectView *e) {
+    SEL s = NSSelectorFromString(@"backgroundEffects");
+    NSArray *a = [e respondsToSelector:s] ? ((id (*)(id, SEL))[e methodForSelector:s])(e, s) : nil;
+    return [a isKindOfClass:NSArray.class] && a.count > 0;
+}
+
 // The strip that appears under the title when the page is scrolled. It replaces the blur inside
 // iOS's own effect views, so iOS keeps deciding when it shows.
 static void LayoutStrip(UIView *background) {
@@ -2416,7 +2423,7 @@ static void LayoutStrip(UIView *background) {
     for (UIVisualEffectView *e in background.subviews) {
         if (![e isKindOfClass:UIVisualEffectView.class]) continue;
         RGGlassView *strip = objc_getAssociatedObject(e, &kStripKey);
-        BOOL here = on && e.effect;
+        BOOL here = on && (e.effect || Effects(e));
         if (!here && !strip) continue;
         if (here && !strip) {
             strip = [[RGGlassView alloc] initWithStyle:RGStyleStrip];
@@ -2635,6 +2642,23 @@ static CGFloat LayoutCancel(UISearchBar *bar, UITextField *f, BOOL on) {
     return ext;
 }
 
+static const CGFloat kFieldPad = 6;   // the lens and the words stand this much further in
+static BOOL gFieldAsks;
+static BOOL FieldOn(UITextField *f) { return RG.enabled && RG.appOn && RG.searchBars && f.bounds.size.height >= 28 && objc_getAssociatedObject(f, &kFieldKey) && Ancestor(f, UISearchBar.class, 6); }
+
+// The grey word in the field is a little heavier on iOS 27.
+static void Heavier(UITextField *f) {
+    UILabel *l = nil;
+    @try { l = [f valueForKey:@"_placeholderLabel"]; } @catch (NSException *e) {}
+    if (![l isKindOfClass:UILabel.class] || !l.text.length || !l.font) return;
+    UIFont *want = [UIFont systemFontOfSize:l.font.pointSize weight:UIFontWeightMedium];
+    if (![l.font.fontName hasPrefix:@".SFUI-Regular"] || [l.font isEqual:want]) return;
+    l.font = want;
+    CGFloat need = ceil([l sizeThatFits:CGSizeMake(CGFLOAT_MAX, l.bounds.size.height)].width);
+    CGRect r = l.frame;
+    if (need > r.size.width && r.origin.x + need < f.bounds.size.width - 30) { r.size.width = need; l.frame = r; }
+}
+
 static void LayoutSearchField(UITextField *f) {
     UIView *bar = Ancestor(f, UISearchBar.class, 6);
     UIView *mine = objc_getAssociatedObject(f, &kFieldKey), *theirs = nil;
@@ -2662,8 +2686,12 @@ static void LayoutSearchField(UITextField *f) {
     CGFloat top = inRow ? [f.superview.superview convertPoint:CGPointMake(0, f.superview.center.y - f.superview.bounds.size.height / 2) toView:bar].y : 0;
     CGFloat placed = at - row.transform.ty;   // where iOS put the field
     if (tall > 70 && placed > 14 && placed < 26) { tall = 52; top = 0; more = YES; }   // the choices share the field's row
-    CGFloat shift = row.transform.ty + top + tall / 2 + (more ? 0 : 2) - at;
-    Move(row, 0, shift > 0 && shift <= 24 ? shift : 0);
+    // Under a large title iOS 27 leaves 10 points below the field and next to nothing above it. Less and less of that
+    // while the row gets lower on scrolling.
+    BOOL titled = !more && inRow && tall <= 64 && Ancestor(bar, UINavigationBar.class, 8);
+    CGFloat up = titled ? 6.3 * MIN(MAX((tall - 44) / 11, 0), 1) : 0;
+    CGFloat shift = row.transform.ty + top + tall / 2 + (more ? 0 : 2) - up - at;
+    Move(row, 0, shift > (up > 0 ? -8 : 0) && shift <= 24 ? shift : 0);
     Hide(mine, NO);
     if (!Same(mine.alpha * 100, theirs.alpha * 100)) mine.alpha = theirs.alpha;
     CGFloat ext = LayoutCancel((UISearchBar *)bar, f, YES);
@@ -2685,11 +2713,33 @@ static void LayoutSearchField(UITextField *f) {
         }];
     } else if (glass) Hide(glass, YES);
     if (f.leftView && !objc_getAssociatedObject(f.leftView, &kTintKey)) SetTint(f.leftView, YES);
+    Heavier(f);
 }
 
 %group SearchFields
 %hook UISearchTextField
-- (void)layoutSubviews { %orig; Work(self, ^{ LayoutSearchField(self); }); }
+- (void)layoutSubviews {
+    BOOL had = objc_getAssociatedObject(self, &kFieldKey) != nil;
+    %orig;
+    Work(self, ^{ LayoutSearchField(self); });
+    if (!had && objc_getAssociatedObject(self, &kFieldKey)) [self setNeedsLayout];   // now with the room inside
+}
+// iOS works out the place of the words from the lens: that one is moved only when it is asked for by itself.
+- (CGRect)leftViewRectForBounds:(CGRect)b {
+    CGRect r = %orig;
+    if (!gFieldAsks && r.size.width > 0 && FieldOn(self)) r.origin.x += self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ? -kFieldPad : kFieldPad;
+    return r;
+}
+- (CGRect)textRectForBounds:(CGRect)b {
+    BOOL was = gFieldAsks; gFieldAsks = YES;
+    CGRect r = %orig;
+    gFieldAsks = was;
+    if (!was && r.size.width > 60 && FieldOn(self)) {
+        if (self.effectiveUserInterfaceLayoutDirection != UIUserInterfaceLayoutDirectionRightToLeft) r.origin.x += kFieldPad;
+        r.size.width -= kFieldPad;
+    }
+    return r;
+}
 %end
 // Files gives the bar its final height after the field was laid out.
 %hook UISearchBar
@@ -2741,12 +2791,88 @@ static void RoundCell(UITableViewCell *c) {
     if (!Same(r, want)) l.cornerRadius = want;
 }
 
+@interface UITableConstants_IOS : NSObject
+- (double)defaultRowHeightForTableView:(id)t;
+@end
+
 %group Lists
 %hook UITableConstants_IOS
 - (double)defaultCellCornerRadiusForTableViewStyle:(long long)style isSidebarStyle:(BOOL)sidebar isHeaderFooter:(BOOL)header traitCollection:(id)t {
     double r = %orig;
     return sidebar || style == 0 ? r : Rounder(r);
 }
+%end
+%end
+
+// Rows are 8 points higher on iOS 27: only where the app leaves the height to iOS.
+static double Higher(double h) { return RoundLists() && h > 30 && h < 90 ? h + 8 : h; }
+
+%group RowHeights
+%hook UITableConstants_IOS
+- (double)defaultRowHeightForTableView:(id)t { return Higher(%orig); }
+- (double)minimumContentViewHeightForFont:(id)f traitCollection:(id)t { return Higher(%orig); }
+%end
+%end
+%group RowHeights2
+%hook UITableConstants_IOS
+- (double)defaultRowHeightForTableView:(id)t cellStyle:(long long)s {
+    static BOOL inside;   // it may ask the one above, which has them already
+    if (inside) return %orig;
+    inside = YES;
+    double h = %orig, plain = [(UITableConstants_IOS *)self defaultRowHeightForTableView:t];
+    inside = NO;
+    return fabs(h - plain) < .1 ? h : Higher(h);
+}
+%end
+%end
+
+// On cards the line between two rows ends as far from the right as the text is from the left.
+static const CGFloat kLineEnd = 16;
+%group Lines
+%hook UITableViewCell
+- (CGRect)_separatorFrame {
+    CGRect r = %orig;
+    if (!RoundLists() || r.size.width < 120) return r;
+    UITableView *t = (UITableView *)Ancestor(self, UITableView.class, 4);
+    if (t.style != UITableViewStyleInsetGrouped) return r;
+    if (self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft) { if (r.origin.x < 1) { r.origin.x += kLineEnd; r.size.width -= kLineEnd; } }
+    else if (CGRectGetMaxX(r) > self.bounds.size.width - 1) r.size.width -= kLineEnd;
+    return r;
+}
+%end
+%end
+%group ListLines   // the newer kind of list, also SwiftUI's
+%hook _UICollectionViewListSeparatorView
+- (void)applyLayoutAttributes:(UICollectionViewLayoutAttributes *)a {
+    %orig;
+    UIView *me = (UIView *)self;
+    CGRect f = a.frame; CGFloat wide = UIScreen.mainScreen.bounds.size.width, right = wide - CGRectGetMaxX(f), left = f.origin.x;
+    BOOL turned = me.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    CGFloat end = turned ? left : right;
+    BOOL cut = RoundLists() && f.size.width > 120 && end > 10 && end < 24 && (turned ? right : left) > 24;   // at the edge of a card; not one that is cut already, nor across a plain page
+    if (!cut) { if ([me.layer.mask.name isEqualToString:@"RGLine"]) me.layer.mask = nil; return; }
+    CALayer *m = [me.layer.mask.name isEqualToString:@"RGLine"] ? me.layer.mask : nil;
+    if (!m) { if (me.layer.mask) return; m = [CALayer layer]; m.name = @"RGLine"; m.backgroundColor = UIColor.blackColor.CGColor; me.layer.mask = m; }
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    m.frame = CGRectMake(turned ? kLineEnd : 0, -2, f.size.width - kLineEnd, f.size.height + 4);
+    [CATransaction commit];
+}
+%end
+%end
+
+// Edit, and the search field going up and back: slower and softer on iOS 27.
+static BOOL gEdits;
+%group EditSpeed
+%hook UITableView
+- (void)setEditing:(BOOL)e animated:(BOOL)a { BOOL was = gEdits; gEdits = a; %orig; gEdits = was; }
+%end
+%hook UITableConstants_IOS
+- (double)defaultEditAndUpdateAnimationDuration { double d = %orig; return gEdits && RoundLists() && d > .2 && d < .45 ? .5 : d; }
+%end
+%end
+%group SearchSpeed
+%hook _UISearchControllerAnimator
+- (double)transitionDuration:(id)c { double d = %orig; return RG.enabled && RG.appOn && RG.searchBars && d > .15 && d < .5 ? .5 : d; }
 %end
 %end
 
@@ -2999,6 +3125,11 @@ static BOOL WantedHere(void) {
 
 static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(NSClassFromString(cls), NSSelectorFromString(sel)) != NULL; }
 
+static BOOL Returns(NSString *cls, NSString *sel, const char *type) {
+    Method m = class_getInstanceMethod(NSClassFromString(cls), NSSelectorFromString(sel));
+    return m && strncmp(method_getTypeEncoding(m), type, strlen(type)) == 0;
+}
+
 %ctor {
     @autoreleasepool {
         NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
@@ -3060,12 +3191,19 @@ static BOOL Has(NSString *cls, NSString *sel) { return class_getInstanceMethod(N
         if (RG.alerts) RGStartAlerts();
         if (RG.share || RG.sheets) RGStartShare();
         if (RG.whiteText) RGStartText();
-        if (RG.searchBars) StartSearchFields();
+        if (RG.searchBars) { StartSearchFields(); if (Returns(@"_UISearchControllerAnimator", @"transitionDuration:", "d")) %init(SearchSpeed); }
         if (RG.lists) {
             if (Has(@"UITableConstants_IOS", @"defaultCellCornerRadiusForTableViewStyle:isSidebarStyle:isHeaderFooter:traitCollection:")) %init(Lists);
             if (Has(@"UITableViewCell", @"_roundedGroupCornerRadius")) %init(ListCells);
             if (Has(@"_UICollectionViewListLayoutSection", @"_effectiveCornerRadius")) %init(ListLayout);
             %init(ListLast);
+            if (Has(@"UITableConstants_IOS", @"defaultRowHeightForTableView:") && Has(@"UITableConstants_IOS", @"minimumContentViewHeightForFont:traitCollection:")) {
+                %init(RowHeights);
+                if (Has(@"UITableConstants_IOS", @"defaultRowHeightForTableView:cellStyle:")) %init(RowHeights2);
+            }
+            if (Returns(@"UITableViewCell", @"_separatorFrame", "{CGRect")) %init(Lines);
+            if (Has(@"_UICollectionViewListSeparatorView", @"applyLayoutAttributes:")) %init(ListLines);
+            if (Has(@"UITableConstants_IOS", @"defaultEditAndUpdateAnimationDuration")) %init(EditSpeed);
         }
 
         if (RGIsPhotoPicker()) RGStartPicker();

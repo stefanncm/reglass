@@ -244,6 +244,30 @@ static void RoundTop(UIView *drop) {
     } @finally { busy = NO; }
 }
 
+// The page behind a sheet is darker on iOS 27: .20 instead of .12, in dark mode .48 instead of .29. Only those two.
+static UIColor *Darker(UIColor *c) {
+    if (!c || !AnySheet()) return c;
+    UIColor *(^one)(UIColor *) = ^UIColor *(UIColor *k) {
+        CGFloat w, a;
+        if (![k getWhite:&w alpha:&a] || w > .01) return k;
+        return fabs(a - .12) < .006 ? [UIColor colorWithWhite:0 alpha:.2] : fabs(a - .29) < .01 ? [UIColor colorWithWhite:0 alpha:.48] : k;
+    };
+    UITraitCollection *light = [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleLight], *dark = [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleDark];
+    UIColor *l = [c resolvedColorWithTraitCollection:light], *d = [c resolvedColorWithTraitCollection:dark], *nl = one(l), *nd = one(d);
+    if (nl == l && nd == d) return c;
+    if ([l isEqual:d]) return nl;
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) { return one([c resolvedColorWithTraitCollection:t]); }];
+}
+%group Dim
+%hook UIDimmingView
+- (void)setBackgroundColor:(UIColor *)c {
+    UIColor *n = c;
+    @try { n = Darker(c); } @catch (NSException *e) { n = c; }
+    %orig(n);
+}
+%end
+%end
+
 %group Sheet
 %hook UIDropShadowView
 - (void)layoutSubviews { %orig; Safe(^{ RoundTop((UIView *)self); }); }
@@ -444,6 +468,7 @@ static void StartSheet(void) {
     Class d = NSClassFromString(@"UIDropShadowView");
     if (!Owns(d, @"layoutSubviews") || !class_getInstanceMethod(d, NSSelectorFromString(@"contentView"))) return;
     %init(Sheet);
+    if (NSClassFromString(@"UIDimmingView")) %init(Dim);
     CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000008, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
         if (!gSheets.count) return;
         for (UIView *d in gSheets.allObjects) if (d.window) Safe(^{ HelperPage(d); });

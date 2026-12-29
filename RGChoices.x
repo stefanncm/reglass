@@ -40,6 +40,16 @@ static CGSize Taller(UISegmentedControl *s, CGSize z) {
     return z;
 }
 
+// No lines between the choices. iOS fades each line, a picture one point wide inside the picture of a choice: what
+// holds it is hidden, which iOS never touches. Lines an app made itself stay.
+static void NoLines(UISegmentedControl *s) {
+    BOOL on = On() && ![s dividerImageForLeftSegmentState:UIControlStateNormal rightSegmentState:UIControlStateNormal barMetrics:UIBarMetricsDefault];
+    for (UIView *k in s.subviews) {
+        if (![k isMemberOfClass:UIImageView.class]) continue;
+        for (UIView *l in k.subviews) if ([l isMemberOfClass:UIImageView.class] && l.bounds.size.width > 0 && l.bounds.size.width < 1.6 && l.hidden != on) l.hidden = on;
+    }
+}
+
 %group Pages
 %hook UISegmentedControl
 + (double)_cornerRadiusForTraitCollection:(UITraitCollection *)t size:(int)size {
@@ -48,7 +58,9 @@ static CGSize Taller(UISegmentedControl *s, CGSize z) {
 }
 + (double)_sectionIndicatorInsetForTraitCollection:(UITraitCollection *)t size:(int)size {
     double old = %orig;
-    return On() && old > .5 && old < 4 ? 4 : old;
+    static BOOL weather, asked;   // the pill is nearly as high as the bar on iOS 27; Weather's own is lower
+    if (!asked) { asked = YES; weather = [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.weather"]; }
+    return On() && old > .5 && old < 4 ? (weather ? 4 : 2) : old;
 }
 // One picture is made for every size of bar: never rounder than this one is high.
 + (id)_modernBackgroundSelected:(BOOL)selected shadow:(long long)shadow maximumSize:(CGSize)most highlighted:(BOOL)h traitCollection:(UITraitCollection *)t tintColor:(UIColor *)c size:(int)size {
@@ -66,7 +78,14 @@ static CGSize Taller(UISegmentedControl *s, CGSize z) {
     // An app's bar may be lower than iOS's: never rounder than a half circle.
     CGFloat half = self.bounds.size.height / 2;
     if (On() && half > 5 && self.layer.cornerRadius > half + .1) self.layer.cornerRadius = half;
+    Safe(^{ NoLines(self); });
 }
+%end
+%end
+
+%group PillShadow
+%hook UISegment
+- (BOOL)_effectiveDisableShadow { return On() ? YES : %orig; }
 %end
 %end
 
@@ -303,6 +322,7 @@ void RGStartChoices(void) {
     if (Asks(any, radius) && Asks(any, inset) && Owns(any, @"layoutSubviews") && Owns(any, @"sizeThatFits:") && Owns(any, @"_intrinsicSizeWithinSize:") && Takes(any, @"_intrinsicSizeWithinSize:", 2, "{CGSize=dd}")
         && Takes(kinds, picture, 3, "q") && Takes(kinds, picture, 4, "{CGSize=dd}") && Takes(kinds, picture, 8, "i")) %init(Pages);
     if (class_getInstanceMethod(NSClassFromString(@"UIStepperHorizontalVisualElement"), @selector(layoutSubviews))) %init(Steppers);
+    if (class_getInstanceMethod(NSClassFromString(@"UISegment"), NSSelectorFromString(@"_effectiveDisableShadow"))) %init(PillShadow);
     if (class_getInstanceVariable(bar, "_segmentedControl") && class_getInstanceVariable(bar, "_backgroundEffectView") && Owns(bar, @"sizeThatFits:") && Owns(bar, @"layoutSubviews")
         && Asks(seg, radius) && Owns(object_getClass(seg), radius) && Owns(any, @"setTitleTextAttributes:forState:") && Owns(any, @"setSelectedSegmentTintColor:") && Owns(any, @"setWidth:forSegmentAtIndex:")) { %init(Photos); if (Owns(any, @"_setSelectedSegmentVibrancyEffect:")) %init(PhotosMix); WiderTouches(bar); WatchBars(); }
 }

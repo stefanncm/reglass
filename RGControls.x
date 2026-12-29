@@ -307,16 +307,34 @@ static UIButtonConfiguration *Capsule(UIButtonConfiguration *c) {
     return n;
 }
 
+// Grey buttons have black or white words and symbols on iOS 27, no longer blue ones. What is grey only iOS knows: the
+// finished colour behind the button is compared with that of its own grey kind. Colours an app chose stay.
+static UIButtonConfiguration *Grey(UIButtonConfiguration *c, BOOL danger) {
+    if (!c || danger || !ControlsOn() || !NSThread.isMainThread || c.baseForegroundColor || c.baseBackgroundColor || c.background.customView || c.background.image) return c;
+    static UIButton *probe; static CGFloat grey[4]; static BOOL known;
+    BOOL (^fill)(UIButtonConfiguration *, CGFloat *) = ^BOOL(UIButtonConfiguration *k, CGFloat *q) {
+        UIColor *b = [k updatedConfigurationForButton:probe].background.backgroundColor;
+        return b && [[b resolvedColorWithTraitCollection:probe.traitCollection] getRed:q green:q + 1 blue:q + 2 alpha:q + 3];
+    };
+    if (!probe) { probe = [UIButton new]; probe.overrideUserInterfaceStyle = UIUserInterfaceStyleLight; probe.tintColor = UIColor.magentaColor; known = fill([UIButtonConfiguration grayButtonConfiguration], grey); }
+    CGFloat q[4];
+    if (!known || !fill(c, q)) return c;
+    for (int i = 0; i < 4; i++) if (fabs(q[i] - grey[i]) > .02) return c;
+    UIButtonConfiguration *n = [c copy];
+    n.baseForegroundColor = UIColor.labelColor;
+    return n;
+}
+
 %group Buttons
 %hook UIButton
 - (void)setConfiguration:(UIButtonConfiguration *)c {
     UIButtonConfiguration *n = c;
-    @try { n = Capsule(c); } @catch (NSException *e) { n = c; }
+    @try { n = Grey(Capsule(c), self.role == UIButtonRoleDestructive); } @catch (NSException *e) { n = c; }
     %orig(n);
 }
 + (instancetype)buttonWithConfiguration:(UIButtonConfiguration *)c primaryAction:(UIAction *)a {
     UIButtonConfiguration *n = c;
-    @try { n = Capsule(c); } @catch (NSException *e) { n = c; }
+    @try { n = Grey(Capsule(c), (a.attributes & UIMenuElementAttributesDestructive) != 0); } @catch (NSException *e) { n = c; }
     return %orig(n, a);
 }
 %end
