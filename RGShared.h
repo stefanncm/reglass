@@ -63,6 +63,8 @@ BOOL RGForCalls(NSString *identifier);
 void RGRebuildModules(void);
 void RGStartEditor(void);
 BOOL RGTileHidden(NSString *identifier);
+int  RGTileOnly(NSString *identifier);   // a single one of the connectivity buttons: which (0 airplane mode, Wi-Fi, AirDrop, cellular data, Bluetooth, hotspot, 6 VPN); -1: anything else
+NSArray *RGWithCopies(NSArray *all, NSArray *shown);   // a second music player and so on; all: what iOS has, shown: what is left of it
 BOOL RGEditing(void);
 CGFloat RGTileSeen(BOOL right, CGFloat otherwise);   // how much of the control in that upper corner can be seen right now
 void RGStartEdit(UIViewController *over);

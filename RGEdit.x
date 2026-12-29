@@ -13,6 +13,7 @@
 #define kPlaces @"ccPlaces"   // identifier -> [column, row]
 #define kSizes @"ccSizes"     // identifier -> [columns, rows], only of those that were made larger
 #define kHidden @"ccHidden"   // the ones that iOS has no switch for (sound, brightness ...)
+#define kCopies @"ccCopies"   // identifiers of the second, third ... one of the same control
 static NSString *sFailed;
 
 typedef struct { unsigned long long x, y; } RGPoint2;
@@ -24,11 +25,25 @@ static id Of(id o, NSString *ivar) { Ivar v = o ? class_getInstanceVariable(obje
 
 // ----------------------------------------------------------- what is kept ---
 
-static NSMutableDictionary<NSString *, NSArray *> *sPlaces, *sSizes; static NSMutableOrderedSet<NSString *> *sHidden;
+static NSMutableDictionary<NSString *, NSArray *> *sPlaces, *sSizes; static NSMutableOrderedSet<NSString *> *sHidden, *sCopies;
 static id Stored(NSString *k) { return CFBridgingRelease(CFPreferencesCopyValue((__bridge CFStringRef)k, (__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)); }
+// iOS 17 has one of each. The others are named "reglass2." and so on, and then as the first one, so whoever looks at the end of the name knows what it is.
+static NSString *BaseOf(NSString *n) {
+    if (![n hasPrefix:@"reglass"] || n.length < 10 || [n characterAtIndex:8] != '.' || [n characterAtIndex:7] < '2' || [n characterAtIndex:7] > '9') return n;
+    n = [n substringFromIndex:9]; return [n hasPrefix:@"only"] && n.length > 6 && [n characterAtIndex:5] == '.' ? [n substringFromIndex:6] : n;
+}
+// "reglass2.only1.": of the connectivity block only its button for Wi-Fi.
+int RGTileOnly(NSString *n) {
+    if (n.length < 16 || ![n hasPrefix:@"reglass"] || ![[n substringFromIndex:9] hasPrefix:@"only"] || [n characterAtIndex:14] != '.') return -1;
+    int i = [n characterAtIndex:13] - '0'; return i >= 0 && i <= 6 ? i : -1;
+}
+static NSArray<NSString *> *OnlyNames(void) { return @[ @"Airplane Mode", @"Wi-Fi", @"AirDrop", @"Cellular Data", @"Bluetooth", @"Personal Hotspot", @"VPN" ]; }
+static BOOL Several(NSString *n) { return [n hasSuffix:@"controlcenter.nowplaying"] || [n hasSuffix:@"ConnectivityModule"]; }   // those that come in several sizes
+static NSString *NextOf(NSString *n) { for (int i = 2; i <= 9; i++) { NSString *k = [NSString stringWithFormat:@"reglass%d.%@", i, n]; if (![sCopies containsObject:k]) return k; } return nil; }
 static void Load(void) {
     CFPreferencesSynchronize((__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    sPlaces = [NSMutableDictionary new]; sSizes = [NSMutableDictionary new]; sHidden = [NSMutableOrderedSet new];
+    sPlaces = [NSMutableDictionary new]; sSizes = [NSMutableDictionary new]; sHidden = [NSMutableOrderedSet new]; sCopies = [NSMutableOrderedSet new];
+    NSArray *more = Stored(kCopies); if ([more isKindOfClass:NSArray.class]) for (NSString *k in more) if ([k isKindOfClass:NSString.class] && ![BaseOf(k) isEqual:k]) [sCopies addObject:k];
     NSDictionary *p = Stored(kPlaces), *z = Stored(kSizes); NSArray *h = Stored(kHidden);
     if ([p isKindOfClass:NSDictionary.class]) for (NSString *k in p) { NSArray *a = p[k]; if ([k isKindOfClass:NSString.class] && [a isKindOfClass:NSArray.class] && a.count == 2) sPlaces[k] = a; }
     if ([z isKindOfClass:NSDictionary.class]) for (NSString *k in z) { NSArray *a = z[k]; if ([k isKindOfClass:NSString.class] && [a isKindOfClass:NSArray.class] && a.count == 2) sSizes[k] = a; }
@@ -37,8 +52,34 @@ static void Load(void) {
 static void Store(void) {
     CFPreferencesSetValue((__bridge CFStringRef)kPlaces, (__bridge CFPropertyListRef)(sPlaces.count ? sPlaces.copy : nil), (__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSetValue((__bridge CFStringRef)kSizes, (__bridge CFPropertyListRef)(sSizes.count ? sSizes.copy : nil), (__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSetValue((__bridge CFStringRef)kCopies, (__bridge CFPropertyListRef)(sCopies.count ? sCopies.array : nil), (__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSetValue((__bridge CFStringRef)kHidden, (__bridge CFPropertyListRef)(sHidden.count ? sHidden.array : nil), (__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize((__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+}
+// The copies: iOS makes one more of the same module, under another name.
+static NSMutableDictionary *sMade; static NSString *sMadeNote = @"-";
+static id Make(NSString *copy) {
+    id manager = Ask(NSClassFromString(@"CCUIModuleInstanceManager"), @"sharedInstance"), store = Of(manager, @"_repository"); SEL find = NSSelectorFromString(@"moduleMetadataForModuleIdentifier:"), make = NSSelectorFromString(@"_instantiateModuleWithMetadata:");
+    SEL init = NSSelectorFromString(@"_initWithModuleIdentifier:supportedDeviceFamilies:requiredDeviceCapabilities:associatedBundleIdentifier:associatedBundleMinimumVersion:visibilityPreference:moduleBundleURL:"); Class c = NSClassFromString(@"CCSModuleMetadata");
+    if (![store respondsToSelector:find] || ![manager respondsToSelector:make] || ![c instancesRespondToSelector:init]) { sMadeNote = @"unknown"; return nil; }
+    id m = ((id (*)(id, SEL, id))objc_msgSend)(store, find, BaseOf(copy)); if (!m) { sMadeNote = @"no metadata"; return nil; }
+    SEL see = NSSelectorFromString(@"visibilityPreference"); unsigned long long v = [m respondsToSelector:see] ? ((unsigned long long (*)(id, SEL))objc_msgSend)(m, see) : 0;
+    id mine = ((id (*)(id, SEL, id, id, id, id, id, unsigned long long, id))objc_msgSend)([c alloc], init, copy, Ask(m, @"supportedDeviceFamilies"), Ask(m, @"requiredDeviceCapabilities"), Ask(m, @"associatedBundleIdentifier"), Ask(m, @"associatedBundleMinimumVersion"), v, Ask(m, @"moduleBundleURL"));
+    id i = mine ? ((id (*)(id, SEL, id))objc_msgSend)(manager, make, mine) : nil;
+    BOOL ok = [i isKindOfClass:NSClassFromString(@"CCUIModuleInstance")] && [Ask(Ask(i, @"metadata"), @"moduleIdentifier") isEqual:copy] && Ask(i, @"module");
+    sMadeNote = [NSString stringWithFormat:@"%@ %@ module %@", copy, NSStringFromClass([i class]), NSStringFromClass([Ask(i, @"module") class])];
+    return ok ? i : nil;
+}
+NSArray *RGWithCopies(NSArray *all, NSArray *shown) {
+    static BOOL busy; if (!sCopies.count || busy || ![shown isKindOfClass:NSArray.class]) return shown;
+    NSMutableSet *there = [NSMutableSet new]; for (id i in all) { NSString *n = Ask(Ask(i, @"metadata"), @"moduleIdentifier"); if (n) [there addObject:n]; }
+    NSMutableArray *k = shown.mutableCopy; if (!sMade) sMade = [NSMutableDictionary new];
+    for (NSString *n in sCopies) {
+        if (![there containsObject:BaseOf(n)] || [there containsObject:n]) continue;   // iOS hasn't loaded the first one: its code isn't there either
+        if (!sMade[n] && NSThread.isMainThread) { busy = YES; @try { id i = Make(n); if (i) sMade[n] = i; } @catch (NSException *e) { sMadeNote = e.reason; } busy = NO; }
+        if (sMade[n]) [k addObject:sMade[n]];
+    }
+    return k;
 }
 BOOL RGTileHidden(NSString *n) { return n && [sHidden containsObject:n]; }
 
@@ -148,7 +189,7 @@ static const CGFloat kApart = 56;
     if (n > 1) {
         for (int i = 0; i < n; i++) [k addObject:i ? (sExtra && i == n - 1 ? @"circle" : @"circle.fill") : @"heart.fill"];
         NSDictionary *m = Map(Provider());
-        for (NSString *id in m) { RGRect2 r; [m[id] getValue:&r size:sizeof r]; int p = PageOf(r.origin.y); if (!p || p >= n) continue; if ([id hasSuffix:@"controlcenter.nowplaying"]) k[p] = @"music.note"; else if ([id hasSuffix:@"ConnectivityModule"] && ![k[p] isEqual:@"music.note"]) k[p] = @"antenna.radiowaves.left.and.right"; }
+        for (NSString *id in m) { RGRect2 r; [m[id] getValue:&r size:sizeof r]; int p = PageOf(r.origin.y); if (!p || p >= n) continue; if ([id hasSuffix:@"controlcenter.nowplaying"]) k[p] = @"music.note"; else if ([id hasSuffix:@"ConnectivityModule"] && RGTileOnly(id) < 0 && ![k[p] isEqual:@"music.note"]) k[p] = @"antenna.radiowaves.left.and.right"; }
     }
     CGSize z = self.superview.bounds.size; CGRect f = CGRectMake(z.width - 45, (z.height - kApart * n) / 2, 44, kApart * n); if (!CGRectEqualToRect(self.frame, f)) self.frame = f;
     if (![k isEqualToArray:_kinds]) {
@@ -251,15 +292,19 @@ static UIImage *WhiteSymbol(UIImage *icon) {
 }
 static id Settings(void) { return Ask(NSClassFromString(@"CCSModuleSettingsProvider"), @"sharedProvider"); }
 static NSBundle *BundleOf(NSString *n) {
+    n = BaseOf(n);
     id store = Of(Ask(NSClassFromString(@"CCUIModuleInstanceManager"), @"sharedInstance"), @"_repository"); SEL meta = NSSelectorFromString(@"moduleMetadataForModuleIdentifier:");
     id m = [store respondsToSelector:meta] ? ((id (*)(id, SEL, id))objc_msgSend)(store, meta, n) : nil; NSURL *u = Ask(m, @"moduleBundleURL");
     return [u isKindOfClass:NSURL.class] ? [NSBundle bundleWithURL:u] : nil;
 }
 static NSString *TitleOf(NSString *n) {
+    int only = RGTileOnly(n); if (only >= 0) return OnlyNames()[only];
+    n = BaseOf(n);
     static NSMutableDictionary *known; if (!known) known = [NSMutableDictionary new]; if (known[n]) return known[n];
     NSString *t = [BundleOf(n) objectForInfoDictionaryKey:@"CFBundleDisplayName"];
     return known[n] = [t isKindOfClass:NSString.class] && t.length ? t : Plain(n);
 }
+static BOOL sCopying;
 static NSArray<RGControl *> *Others(void) {
     NSMutableOrderedSet *all = [NSMutableOrderedSet new];
     [all addObjectsFromArray:sHidden.array];
@@ -276,12 +321,22 @@ static NSArray<RGControl *> *Others(void) {
     for (NSString *n in seen) if (!RGForCalls(n)) [all addObject:n];
     NSMutableArray *out = [NSMutableArray new];
     for (NSString *n in all) {
-        if (![n isKindOfClass:NSString.class] || ([can isKindOfClass:NSSet.class] && ![can containsObject:n])) continue;
+        if (![n isKindOfClass:NSString.class] || ![BaseOf(n) isEqual:n] || ([can isKindOfClass:NSSet.class] && ![can containsObject:n])) continue;
         RGControl *c = [RGControl new]; c.ident = n; c.there = ![sHidden containsObject:n] && ([on containsObject:n] || [seen containsObject:n]);
+        if (c.there && Several(n) && NextOf(n) && sCopying) { c.ident = NextOf(n); c.there = NO; }   // one more of it
         NSBundle *b = BundleOf(n); c.name = TitleOf(n);
         if (b && ![NSFileManager.defaultManager fileExistsAtPath:b.bundlePath]) continue;   // its tweak was removed a moment ago; iOS notices that only after a respring
         c.icon = b ? [UIImage imageNamed:@"SettingsIcon" inBundle:b compatibleWithTraitCollection:nil] : nil; for (NSString *k in @[ @"Icon", @"icon", @"AppIcon", @"ModuleIcon" ]) if (b && !c.icon) c.icon = [UIImage imageNamed:k inBundle:b compatibleWithTraitCollection:nil];
         c.icon = WhiteSymbol(c.icon); c.symbol = Symbol(n);
+        [out addObject:c];
+    }
+    // Each of the connectivity buttons by itself.
+    NSString *links = nil; for (NSString *n in all) if ([n isKindOfClass:NSString.class] && [BaseOf(n) isEqual:n] && [n hasSuffix:@"ConnectivityModule"]) links = n;
+    NSArray *signs = @[ @[ @"airplane" ], @[ @"wifi" ], @[ @"airdrop", @"dot.radiowaves.left.and.right" ], @[ @"antenna.radiowaves.left.and.right" ], @[ @"bluetooth", @"wave.3.right" ], @[ @"personalhotspot" ], @[ @"network" ] ];
+    if (links && sCopying && RGBlockStep() > 0) for (int i = 0; i < 7; i++) {
+        RGControl *c = [RGControl new]; c.ident = NextOf([NSString stringWithFormat:@"only%d.%@", i, links]); if (!c.ident) continue; c.name = OnlyNames()[i]; c.symbol = [signs[i] lastObject];
+        UIImageSymbolConfiguration *z = [UIImageSymbolConfiguration configurationWithPointSize:24 weight:UIImageSymbolWeightMedium]; SEL own = NSSelectorFromString(@"_systemImageNamed:withConfiguration:");
+        for (NSString *s in signs[i]) if (!c.icon) c.icon = [UIImage systemImageNamed:s withConfiguration:z] ?: [UIImage respondsToSelector:own] ? ((id (*)(id, SEL, id, id))objc_msgSend)(UIImage.class, own, s, z) : nil;
         [out addObject:c];
     }
     [out sortUsingComparator:^NSComparisonResult(RGControl *a, RGControl *b) { if (a.there != b.there) return a.there ? NSOrderedDescending : NSOrderedAscending; return [a.name localizedCaseInsensitiveCompare:b.name]; }];
@@ -337,7 +392,7 @@ static UIControl *ButtonIn(UIView *v, CGSize z, int depth) {   // only controls 
     if (depth > 0) for (UIView *k in v.subviews) { UIControl *b = !k.hidden && k.alpha > .1 ? ButtonIn(k, z, depth - 1) : nil; if (b) return b; }
     return nil;
 }
-static BOOL CanSize(UIView *t) { if (RGBlockSizes(Name(t))) return YES; CGFloat e = Edge(); return (sSizes[Name(t)] || Alike(t.bounds.size, CGSizeMake(e, e))) && ButtonIn(t, t.bounds.size, 9); }
+static BOOL CanSize(UIView *t) { if (RGBlockSizes(Name(t)) || RGTileOnly(Name(t)) >= 0) return YES; CGFloat e = Edge(); return (sSizes[Name(t)] || Alike(t.bounds.size, CGSizeMake(e, e))) && ButtonIn(t, t.bounds.size, 9); }
 static void LayInside(NSString *n) {   // iOS asks again how large its content is
     if (!n) return;
     for (UIViewController *v in RGModules().childViewControllers) if (v.isViewLoaded && [Ask(v, @"moduleIdentifier") isEqual:n]) {
@@ -651,7 +706,8 @@ static void Keep(void) {
     [UIView animateWithDuration:.2 animations:^{ t.alpha = 0; f.alpha = 0; } completion:^(BOOL y) {
         TRY({
             id s = Settings(); NSArray *on = Ask(s, @"orderedUserEnabledModuleIdentifiers"); SEL set = NSSelectorFromString(@"setAndSaveOrderedUserEnabledModuleIdentifiers:");
-            if ([on containsObject:n] && [s respondsToSelector:set]) { NSMutableArray *l = on.mutableCopy; [l removeObject:n]; ((void (*)(id, SEL, id))objc_msgSend)(s, set, l); }   // Settings knows it too
+            if ([sCopies containsObject:n]) { [sCopies removeObject:n]; RGRebuildModules(); [sMade removeObjectForKey:n]; }
+            else if ([on containsObject:n] && [s respondsToSelector:set]) { NSMutableArray *l = on.mutableCopy; [l removeObject:n]; ((void (*)(id, SEL, id))objc_msgSend)(s, set, l); }   // Settings knows it too
             else { [sHidden addObject:n]; RGRebuildModules(); }
             Store();
         });
@@ -672,7 +728,8 @@ static void Keep(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ NSValue *v = me && me == sEdit ? Map(Provider())[ident] : nil; RGRect2 r; if (!v || !RGPageRows()) return; [v getValue:&r size:sizeof r]; if (PageOf(r.origin.y) != sNow) [RGPager to:PageOf(r.origin.y)]; });   // to where it went
     [_soft impactOccurred]; Keep(); [sPlaces removeObjectForKey:c.ident]; [sSizes removeObjectForKey:c.ident]; Forget();   // the first free place
     TRY({
-        if ([sHidden containsObject:c.ident]) { [sHidden removeObject:c.ident]; RGRebuildModules(); }
+        if (![BaseOf(c.ident) isEqual:c.ident]) { [sCopies addObject:c.ident]; RGRebuildModules(); }
+        else if ([sHidden containsObject:c.ident]) { [sHidden removeObject:c.ident]; RGRebuildModules(); }
         else {
             id s = Settings(); NSArray *on = Ask(s, @"orderedUserEnabledModuleIdentifiers"); SEL set = NSSelectorFromString(@"setAndSaveOrderedUserEnabledModuleIdentifiers:");
             if ([s respondsToSelector:set]) ((void (*)(id, SEL, id))objc_msgSend)(s, set, [on ?: @[] arrayByAddingObject:c.ident]);
@@ -779,6 +836,23 @@ static CGSize Taller(UIView *v, CGSize z) { if (!sAsking && v == Grid() && Pages
 - (void)moduleCollectionViewController:(id)c willCloseExpandedModule:(id)m { %orig; RGPageOpened(NO); }
 %end
 %end
+// To iOS's settings a copy is the first one; in their order it comes last. Where it really is, is decided by Map().
+%group Copies
+%hook CCUIModuleSettingsManager
+- (id)moduleSettingsForModuleIdentifier:(NSString *)n prototypeSize:(RGSize2)z {
+    if (RGTileOnly(n) >= 0) {
+        Class c = NSClassFromString(@"CCUIModuleSettings"); SEL s = NSSelectorFromString(@"initWithPortraitLayoutSize:landscapeLayoutSize:"); RGSize2 one = { 1, 1 };
+        if ([c instancesRespondToSelector:s]) return ((id (*)(id, SEL, RGSize2, RGSize2))objc_msgSend)([c alloc], s, one, one);
+    }
+    return %orig(BaseOf(n), z);
+}
+- (id)sortModuleIdentifiers:(id)all forInterfaceOrientation:(long long)o {
+    id sorted = %orig; if (!sCopies.count || ![sorted isKindOfClass:NSArray.class] || ![all conformsToProtocol:@protocol(NSFastEnumeration)]) return sorted;
+    NSMutableArray *k = [sorted mutableCopy]; for (NSString *n in sCopies) { BOOL asked = NO; for (id i in all) if ([i isEqual:n]) asked = YES; if (asked && ![k containsObject:n]) [k addObject:n]; }
+    return k;
+}
+%end
+%end
 static void AddLetGo(void) {   // before iOS makes Control Center: a scroll view asks only once what its delegate can do
     Class c = NSClassFromString(@"CCUIModularControlCenterOverlayViewController"); SEL s = @selector(scrollViewWillEndDragging:withVelocity:targetContentOffset:); Method m = class_getInstanceMethod(c, s);
     void (*was)(id, SEL, id, CGPoint, CGPoint *) = m ? (void *)method_getImplementation(m) : NULL;
@@ -825,7 +899,7 @@ static void AddLetGo(void) {   // before iOS makes Control Center: a scroll view
 %end
 %end
 
-NSString *RGEditNote(void) { return [NSString stringWithFormat:@"control places %@, hidden %@, sizes %@, first rect %@, error %@", sPlaces ? [[sPlaces description] stringByReplacingOccurrencesOfString:@"\n" withString:@""] : @"-", [sHidden.array componentsJoinedByString:@" "], sSizes ? [[sSizes description] stringByReplacingOccurrencesOfString:@"\n" withString:@""] : @"-", Grid() ? NSStringFromCGRect(FrameOf((RGRect2){ { 0, 0 }, { 1, 1 } })) : @"-", sFailed ?: @"-"]; }
+NSString *RGEditNote(void) { return [NSString stringWithFormat:@"control places %@, hidden %@, sizes %@, first rect %@, copies %@ last %@, error %@", sPlaces ? [[sPlaces description] stringByReplacingOccurrencesOfString:@"\n" withString:@""] : @"-", [sHidden.array componentsJoinedByString:@" "], sSizes ? [[sSizes description] stringByReplacingOccurrencesOfString:@"\n" withString:@""] : @"-", Grid() ? NSStringFromCGRect(FrameOf((RGRect2){ { 0, 0 }, { 1, 1 } })) : @"-", [sCopies.array componentsJoinedByString:@" "], sMadeNote, sFailed ?: @"-"]; }
 
 void RGStartEditor(void) {
     if (!RG.controlCenter) return;
@@ -836,6 +910,8 @@ void RGStartEditor(void) {
     Load(); %init(Edit);
     BOOL all = YES; NSDictionary *more = @{ @"CCUIScrollView" : @[ @"setContentSize:" ], @"CCUIModularControlCenterOverlayViewController" : @[ @"viewWillLayoutSubviews", @"scrollViewDidScroll:", @"_scrollPanGestureRecognizerShouldBegin:", @"moduleCollectionViewController:willOpenExpandedModule:", @"moduleCollectionViewController:willCloseExpandedModule:" ] };
     for (NSString *n in more) for (NSString *s in more[n]) if (!class_getInstanceMethod(NSClassFromString(n), NSSelectorFromString(s))) all = NO;
+    Class set = NSClassFromString(@"CCUIModuleSettingsManager");
+    if (class_getInstanceMethod(set, NSSelectorFromString(@"moduleSettingsForModuleIdentifier:prototypeSize:")) && class_getInstanceMethod(set, NSSelectorFromString(@"sortModuleIdentifiers:forInterfaceOrientation:"))) { %init(Copies); sCopying = YES; }
     if (all) { sPaged = YES; AddLetGo(); %init(Paged); }
     static int token; notify_register_dispatch("com.stefanncm.reglass.ccreset", &token, dispatch_get_main_queue(), ^(int x) { TRY({ EndEdit(NO); Load(); Forget(); RGRebuildModules(); [Grid() setNeedsLayout]; }); });
 }

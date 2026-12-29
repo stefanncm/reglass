@@ -723,7 +723,7 @@ static NSString *CallNote(void) { return [NSString stringWithFormat:@"microphone
 
 %group CallTiles
 %hook CCUIModuleInstanceManager
-- (NSArray *)moduleInstances { NSArray *all = %orig; @try { @synchronized (NSNull.null) { return WithoutCalls(all); } } @catch (NSException *e) { return all; } }
+- (NSArray *)moduleInstances { NSArray *all = %orig; @try { @synchronized (NSNull.null) { NSArray *k = WithoutCalls(all); return CCOn() ? RGWithCopies(all, k) : k; } } @catch (NSException *e) { return all; } }
 %end
 %hook CCUIModuleCollectionViewController
 - (void)viewWillAppear:(BOOL)a { sModules = (UIViewController *)self; TRY(LookAtUse()); %orig; }

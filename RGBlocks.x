@@ -77,7 +77,7 @@ static void Margins(UIView *grid) {   // also when iOS sets them where it can't 
 static BOOL IsLinks(NSString *n) { return [n hasSuffix:@"ConnectivityModule"]; }
 static BOOL IsMusic(NSString *n) { return [n hasSuffix:@"controlcenter.nowplaying"]; }
 NSArray<NSArray<NSNumber *> *> *RGBlockSizes(NSString *n) {
-    if (!sEdge) return nil;
+    if (!sEdge || RGTileOnly(n) >= 0) return nil;   // a single button has the sizes of the ordinary ones
     if (IsLinks(n)) return @[ @[ @2, @2 ], @[ @4, @4 ], @[ @4, @7 ] ];
     if (IsMusic(n)) return @[ @[ @2, @2 ], @[ @4, @2 ], @[ @4, @4 ], @[ @4, @6 ] ];
     return nil;
@@ -155,6 +155,7 @@ typedef NS_ENUM(int, RGLink) { RGAir, RGWifi, RGDrop, RGCell, RGBlue, RGSpot, RG
 
 @interface RGLinks : NSObject
 @property (nonatomic, weak) UIViewController *of;
+@property (nonatomic) int only;   // shows just this button; -1: all of them
 - (void)lay; - (void)write;
 @end
 static NSHashTable<RGLinks *> *sLinks;
@@ -173,6 +174,9 @@ static void Corners(UIView *v, CGFloat r) {
     if ([v respondsToSelector:s]) ((void (*)(id, SEL, double))objc_msgSend)(v, s, r); else { v.layer.cornerRadius = r; v.layer.cornerCurve = kCACornerCurveContinuous; }
 }
 
+@interface RGLinks ()
+- (void)layOne:(CGSize)z in:(UIView *)box;
+@end
 @implementation RGLinks { UIView *_glass[RGLinkCount]; RGHit *_hit[RGLinkCount], *_corner; UILabel *_title[RGLinkCount], *_state[RGLinkCount]; UIView *_vpn; }
 
 - (UIScrollView *)box { for (UIView *v in self.of.view.subviews) if ([v isKindOfClass:UIScrollView.class]) return (UIScrollView *)v; return nil; }
@@ -262,12 +266,29 @@ static double Signal(void) {   // 0 to 1, -1: not known
     }
 }
 
+// One button by itself: all of the control when it is small, else as in the panel.
+- (void)layOne:(CGSize)z in:(UIView *)box {
+    const CGFloat e = sEdge, wide = MIN(MAX((z.width - e * 1.2) / (e * .5), 0), 1); BOOL high = z.height > e * 1.45, small = z.width < e * 1.2 && z.height < e * 1.2; _corner.hidden = YES;
+    for (int i = 0; i < RGLinkCount; i++) {
+        UIView *k = [self button:i]; UIControl *r = Round(k); BOOL me = i == self.only;
+        k.hidden = !me; _glass[i].alpha = me ? 1 : 0; _hit[i].hidden = !me; _title[i].alpha = _state[i].alpha = me ? wide : 0; if (!me) continue;
+        if (Yes(k, @"labelsVisible")) { SetYes([self controller:i], @"setLabelsVisible:", NO); SetYes(k, @"setLabelsVisible:", NO); }
+        CGFloat own = r.bounds.size.width > 20 ? r.bounds.size.width : 56, d = e - .407 * e * MIN(wide * 2, 1); if (small) d = MIN(z.width, z.height);
+        k.transform = CGAffineTransformIdentity; k.bounds = CGRectMake(0, 0, own, own); k.center = small ? CGPointMake(z.width / 2, z.height / 2) : CGPointMake(e / 2, e / 2); k.transform = CGAffineTransformMakeScale(d / own, d / own); k.alpha = 1;
+        CGRect g = { CGPointZero, z }; _glass[i].frame = g; Corners(_glass[i], high ? .415 * e : MIN(z.width, z.height) / 2);
+        _hit[i].frame = g; _hit[i].layer.cornerRadius = _glass[i].layer.cornerRadius; _hit[i].layer.cornerCurve = kCACornerCurveContinuous;
+        CGFloat left = high ? .28 * e : .92 * e, room = MAX(Cells(2) - left - 12, 40), line = 16, tall = MIN(ceil([_title[i] sizeThatFits:CGSizeMake(room, 200)].height), 35), top = high ? z.height - .25 * e - tall - line : (e - tall - line) / 2;
+        _title[i].frame = CGRectMake(left, top, room, tall); _state[i].frame = CGRectMake(left, top + tall, room, line);
+    }
+}
 - (void)lay {
     UIView *v = self.of.viewIfLoaded; UIScrollView *box = [self box]; CGSize z = v.bounds.size; if (!box || z.width < 40 || !sEdge) return;
     [self makeIn:box]; [self makeVPN:box]; [self write];
     if (!CGRectEqualToRect(box.frame, v.bounds)) box.frame = v.bounds;
     box.contentOffset = CGPointZero; box.scrollEnabled = NO; box.clipsToBounds = NO;
     const CGFloat e = sEdge, s = Step(), b = Cells(2), w = MAX(z.width, b); BOOL wide = z.width > b * 1.5, large = wide && z.height > 5.3 * s, list = wide && !large && z.height > 2.6 * s, small = !large && !list;
+    UIViewController *tile = Container(v); self.only = Yes(tile, @"isExpanded") ? -1 : RGTileOnly(Ask(tile, @"moduleIdentifier"));
+    if (self.only >= 0) { [self layOne:z in:box]; return; }
     for (int i = 0; i < RGLinkCount; i++) {
         CGRect g; CGPoint c; CGFloat d; BOOL high = NO;   // the glass, the middle of the round button and how large that is; high: its name is below it
         if (small) {
