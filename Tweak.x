@@ -469,6 +469,7 @@ static void LayoutTabBar(UITabBar *b) {
     void (^place)(void) = ^{ Place(s.glass, r); };
     if (first) [UIView performWithoutAnimation:^{ place(); [s.glass layoutIfNeeded]; }]; else { place(); [s.glass layoutIfNeeded]; }
 
+    BOOL moved = NO;
     for (NSInteger i = 0; i < n; i++) {
         UIView *v = buttons[i];
         CGRect f;
@@ -481,6 +482,8 @@ static void LayoutTabBar(UITabBar *b) {
             CGFloat half = MIN(left, right);
             f = CGRectMake(centre[i] - half, CGRectGetMinY(r) + kTabInset, 2 * half, kButtonHeight);
         }
+        NSValue *before = objc_getAssociatedObject(v, &kWantKey);
+        if (!before || fabs(before.CGRectValue.origin.x - f.origin.x) > .5 || fabs(before.CGRectValue.size.width - f.size.width) > .5) moved = YES;
         objc_setAssociatedObject(v, &kWantKey, [NSValue valueWithCGRect:f], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         Place(v, f);
         if (s.own) {
@@ -518,6 +521,10 @@ static void LayoutTabBar(UITabBar *b) {
     }
     Place(s.expand, r);
     Hide(s.expand, !s.mini);
+    // iOS works out where each tab takes touches from where they stood when its layout began. For a bar that has just grown back that
+    // was one single spot: the first and the last tab got everything, those between them nothing, until a tab was picked (0.3.26).
+    // So once more, now that they are in their places; the second time nothing moves.
+    if (moved) { __weak UITabBar *me = b; dispatch_async(dispatch_get_main_queue(), ^{ [me setNeedsLayout]; }); }
 }
 
 static UIColor *NotGrey(UIView *v, UIColor *c) {
