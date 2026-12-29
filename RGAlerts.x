@@ -620,8 +620,8 @@ static UIView *Unseen(UIView *v) {
 %group SheetButtons
 %hook UIInterfaceActionConcreteVisualStyle_iOSSheet
 - (id)newActionBackgroundViewForViewState:(id)state { return Unseen(%orig); }
-- (id)_regularActionFont { return On() ? Button() : %orig; }
-- (id)_preferredActionFont { return On() ? Button() : %orig; }
+- (id)_regularActionFont { return !On() ? %orig : OverBar(gLast) ? Scaled(17, UIFontWeightMedium, UIFontTextStyleBody) : Button(); }
+- (id)_preferredActionFont { return !On() ? %orig : OverBar(gLast) ? Scaled(17, UIFontWeightMedium, UIFontTextStyleBody) : Button(); }
 %end
 %end
 

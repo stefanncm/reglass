@@ -57,6 +57,7 @@ UIViewController *RGModules(void);
 void RGStartBlue(void);      // iOS's blue, lighter
 void RGStartPhotoInfo(void); // the page under a photo
 void RGStartPhoto(void);     // Edit at the bottom of a photo
+void RGStartPhotoEditor(void); // RGPhotoEdit.x
 void RGStartDisplay(void);   // the slider in Settings > Display & Brightness
 BOOL RGForCalls(NSString *identifier);
 void RGRebuildModules(void);

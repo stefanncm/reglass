@@ -3412,7 +3412,7 @@ static void StartHelperPages(void) {
         gPhotos = RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"];
         if (gPhotos) { %init(PhotosPills); WatchLoose(); }
         if (gPhotos && NSClassFromString(@"PUOneUpViewController")) %init(PhotosViewer);
-        if (gPhotos && RG.toolbars) RGStartPhoto();
+        if (gPhotos && RG.toolbars) { RGStartPhoto(); RGStartPhotoEditor(); }
         if (gPhotos && RG.lists) RGStartPhotoInfo();
         if (gPhotos && NSClassFromString(@"PXCuratedLibraryOverlayButton") && NSClassFromString(@"_UISystemBackgroundView")) %init(PhotosButtons);
         if (RG.navBars && Has(@"UIVisualEffectView", @"setBackgroundEffects:")) %init(BackEffectsGroup);

@@ -1,0 +1,207 @@
+// The editor of Photos. Measured on iOS 27.0.1 (SE): one row at the top with a round X and a round tick, the buttons between them in
+// capsules of glass, no name of the page; Adjust, Filters and Crop in one bar of glass at the bottom. iOS 17 has all these buttons too:
+// they stay iOS's own and are only shown elsewhere (by a transform, so iOS's layout doesn't notice), the glass is drawn behind them.
+#import "RGShared.h"
+#import <objc/message.h>
+#import <objc/runtime.h>
+
+#define TRY(...) @try { __VA_ARGS__; } @catch (NSException *e) {}
+static const CGFloat kRound = 44, kSide = 16, kApart = 12, kEach = 50, kToolBar = 62, kToolEach = 46.8, kToolEnd = 37;
+
+static NSHashTable<UIView *> *sBars;
+static char kRow, kMoved;
+static Class cTop, cBottom, cButton, cNotch, cExtra;
+
+static id Of(id o, NSString *key) { @try { return [o valueForKey:key]; } @catch (NSException *e) { return nil; } }
+static BOOL Use(UIView *bar) {
+    CGSize z = bar.window.bounds.size;
+    return RG.enabled && RG.appOn && RG.toolbars && z.width > 300 && z.width < 500 && z.height > z.width && fabs(bar.bounds.size.width - z.width) < 1;
+}
+
+// iOS shows these symbols in a grey that lets six tenths through. This makes them full, and the switched off ones as faint as iOS 27's.
+typedef struct { float m[20]; } RGFull;
+static NSArray *Full(void) {
+    static NSArray *f; if (f) return f;
+    Class c = NSClassFromString(@"CAFilter"); SEL make = NSSelectorFromString(@"filterWithType:"), wrap = NSSelectorFromString(@"valueWithCAColorMatrix:");
+    if (![c respondsToSelector:make] || ![NSValue respondsToSelector:wrap]) return nil;
+    id x = ((id (*)(Class, SEL, NSString *))objc_msgSend)(c, make, @"colorMatrix"); if (!x) return nil;
+    const float k = 1.67; RGFull m = {{ k, 0, 0, 0, 0,  0, k, 0, 0, 0,  0, 0, k, 0, 0,  0, 0, 0, k, 0 }};
+    [x setValue:((NSValue *(*)(Class, SEL, RGFull))objc_msgSend)(NSValue.class, wrap, m) forKey:@"inputColorMatrix"];
+    return f = @[ x ];
+}
+static void Hide(UIView *v, BOOL y) {   // out of sight; it still answers to a finger
+    BOOL is = [v.layer.mask.name isEqualToString:@"RGHide"]; if (is == y) return;
+    if (y) { CALayer *m = [CALayer layer]; m.name = @"RGHide"; v.layer.mask = m; } else v.layer.mask = nil;
+}
+static void Move(UIView *v, CGFloat x, CGFloat y) {   // its middle there, in its superview
+    CGAffineTransform t = CGAffineTransformMakeTranslation(x - v.center.x, y - v.center.y);
+    if (fabs(t.tx - v.transform.tx) > .1 || fabs(t.ty - v.transform.ty) > .1) v.transform = t;
+    if (!objc_getAssociatedObject(v, &kMoved)) objc_setAssociatedObject(v, &kMoved, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static void Back(UIView *v) { if (objc_getAssociatedObject(v, &kMoved)) { v.transform = CGAffineTransformIdentity; objc_setAssociatedObject(v, &kMoved, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); } }
+
+@interface RGEditRow : NSObject
+@property (nonatomic, strong) NSArray<RGGlassView *> *glass;   // top: X, left, right, tick. bottom: one
+@property (nonatomic, strong) UIImageView *cross, *tick;
+
+@end
+@implementation RGEditRow
+@end
+static RGEditRow *RowOf(UIView *bar, int n) {
+    RGEditRow *r = objc_getAssociatedObject(bar, &kRow); if (r) return r;
+    r = [RGEditRow new]; NSMutableArray *a = [NSMutableArray new];
+    for (int i = 0; i < n; i++) { RGGlassView *g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; g.userInteractionEnabled = NO; g.hidden = YES; [a addObject:g]; }
+    r.glass = a; objc_setAssociatedObject(bar, &kRow, r, OBJC_ASSOCIATION_RETAIN_NONATOMIC); return r;
+}
+static void Put(RGGlassView *g, UIView *bar, UIView *under, CGRect f, CGFloat alpha) {
+    if (g.superview != bar || [bar.subviews indexOfObjectIdenticalTo:g] > [bar.subviews indexOfObjectIdenticalTo:under]) [bar insertSubview:g belowSubview:under];
+    if (!CGRectEqualToRect(g.frame, f)) { g.frame = f; [g layoutIfNeeded]; }
+    if (g.hidden) g.hidden = NO;
+    if (fabs(g.alpha - alpha) > .01) g.alpha = alpha;
+}
+static UIImageView *Symbol(UIView *bar) { UIImageView *v = [UIImageView new]; v.contentMode = UIViewContentModeCenter; v.userInteractionEnabled = NO; [bar addSubview:v]; return v; }
+static void Show(UIImageView *v, NSString *name, UIColor *c, CGPoint at, CGFloat alpha) {
+    if (![v.accessibilityIdentifier isEqualToString:name]) {
+        v.accessibilityIdentifier = name; v.image = [UIImage systemImageNamed:name withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightMedium]];
+        v.bounds = CGRectMake(0, 0, kRound, kRound);
+    }
+    if (![v.tintColor isEqual:c]) v.tintColor = c;
+    if (!CGPointEqualToPoint(v.center, at)) v.center = at;
+    if (v.superview.subviews.lastObject != v && !(v.superview.subviews.count > 1 && v.superview.subviews[v.superview.subviews.count - 2] == v)) [v.superview bringSubviewToFront:v];
+    v.hidden = NO; if (fabs(v.alpha - alpha) > .01) v.alpha = alpha;
+}
+
+static NSArray<UIView *> *Notches(UIView *bar) {   // Cancel and Done, from the left; nil: not in this bar
+    NSMutableArray *a = [NSMutableArray new]; for (UIView *k in bar.subviews) if ([k isKindOfClass:cNotch]) [a addObject:k];
+    if (a.count != 2) return nil;
+    return [a sortedArrayUsingComparator:^NSComparisonResult(UIView *x, UIView *y) { return [@(x.center.x) compare:@(y.center.x)]; }];
+}
+static void Clear(UIView *bar) {   // iOS's own look again
+    RGEditRow *r = objc_getAssociatedObject(bar, &kRow); if (!r) return;
+    for (UIView *g in r.glass) g.hidden = YES;
+    r.cross.hidden = r.tick.hidden = YES;
+    for (UIView *n in bar.subviews) if ([n isKindOfClass:cNotch]) { Hide(n, NO); Back(n); }
+    UIView *in = Of(bar, @"mainToolbarContainer"); NSMutableArray *all = [in.subviews mutableCopy]; for (UIView *k in in.subviews) [all addObjectsFromArray:k.subviews];
+    for (UIView *k in all) {
+        Hide(k, NO); Back(k);
+        if ([k isKindOfClass:cButton]) { UIImageView *i = ((UIButton *)k).imageView; if (i.layer.filters == Full() && i.layer.filters) i.layer.filters = nil; UIView *t = Of(k, @"selectionIndicator"); if (t) Back(t); }
+    }
+}
+
+static void Capsule(NSArray<UIButton *> *buttons, RGGlassView *g, UIView *bar, UIView *in, CGFloat x, CGFloat w, CGFloat y) {
+    NSUInteger n = buttons.count; if (!n) { g.hidden = YES; return; }
+    Put(g, bar, in, CGRectMake(x, y - kRound / 2, w, kRound), 1);
+    for (NSUInteger i = 0; i < n; i++) {
+        CGPoint p = [bar convertPoint:CGPointMake(n == 1 ? x + w / 2 : x + kRound / 2 + (w - kRound) * i / (n - 1), y) toView:in]; Move(buttons[i], p.x, p.y);
+        UIImageView *s = buttons[i].imageView; if (s && s.layer.filters != Full()) s.layer.filters = Full();
+    }
+}
+static CGFloat Wide(NSUInteger n) { return n < 2 ? n * kRound : kRound + (n - 1) * kEach; }
+
+static void Top(UIView *bar) {
+    NSArray<UIView *> *ends = Notches(bar); UIView *in = Of(bar, @"mainToolbarContainer");
+    if (!Use(bar) || !ends || !in || in.superview != bar) { Clear(bar); return; }
+    [bar layoutIfNeeded]; [in layoutIfNeeded];
+    CGFloat w = bar.bounds.size.width, y = CGRectGetMidY(in.frame); if (y < kRound / 2) { Clear(bar); return; }
+    RGEditRow *r = RowOf(bar, 4); if (!r.cross) { r.cross = Symbol(bar); r.tick = Symbol(bar); }
+    NSMutableArray<UIButton *> *left = [NSMutableArray new], *right = [NSMutableArray new];
+    for (UIView *k in in.subviews) {
+        if (k.hidden || k.alpha < .02 || k.bounds.size.width < 4) continue;
+        if ([k isKindOfClass:cButton]) [k.center.x < in.bounds.size.width / 2 ? left : right addObject:(UIButton *)k];
+        else if ([k isKindOfClass:UILabel.class]) Hide(k, YES);   // the name of the page
+        else if (cExtra && [k isKindOfClass:cExtra]) Move(k, k.center.x, [bar convertPoint:CGPointMake(0, y + kRound / 2 + 26) toView:in].y);   // Auto in Crop: on the picture, as there
+    }
+    NSComparator order = ^NSComparisonResult(UIView *a, UIView *b) { return [@(a.center.x) compare:@(b.center.x)]; };
+    [left sortUsingComparator:order]; [right sortUsingComparator:order];
+    CGFloat from = kSide + kRound + kApart, to = w - from, lw = Wide(left.count), rw = Wide(right.count), room = to - from - (lw && rw ? 8 : 0);
+    if (lw + rw > room) { CGFloat k = room / (lw + rw); lw = floor(lw * k); rw = floor(rw * k); }
+    Capsule(left, r.glass[1], bar, in, from, lw, y); Capsule(right, r.glass[2], bar, in, to - rw, rw, y);
+    // The two at the ends. Theirs is drawn new: iOS paints the words into a picture.
+    UIButton *x = (UIButton *)ends[0], *done = (UIButton *)ends[1]; CGPoint a = CGPointMake(kSide + kRound / 2, y), b = CGPointMake(w - kSide - kRound / 2, y);
+    for (UIButton *n in ends) { Hide(n, YES); CGPoint p = n == x ? a : b; Move(n, p.x, p.y); }
+    CGFloat xa = x.hidden ? 0 : x.alpha, da = done.hidden ? 0 : done.alpha;
+    Put(r.glass[0], bar, in, CGRectMake(a.x - kRound / 2, y - kRound / 2, kRound, kRound), xa); Put(r.glass[3], bar, in, CGRectMake(b.x - kRound / 2, y - kRound / 2, kRound, kRound), da);
+    CGFloat q[4] = { 1, .84, .04, 1 }; UIColor *c = done.backgroundColor; if ([c isKindOfClass:UIColor.class]) [[c resolvedColorWithTraitCollection:done.traitCollection] getRed:q green:q + 1 blue:q + 2 alpha:q + 3];
+    BOOL revert = q[0] > .6 && q[1] < .5;   // red: back to the original
+    UIColor *fill = !done.enabled ? nil : revert ? [UIColor colorWithRed:q[0] green:q[1] blue:q[2] alpha:1] : [UIColor colorWithRed:1 green:.8 blue:0 alpha:1];
+    if (r.glass[3].fill != fill && ![r.glass[3].fill isEqual:fill]) r.glass[3].fill = fill;
+    Show(r.cross, @"xmark", UIColor.labelColor, a, xa * (x.highlighted ? .4 : x.enabled ? 1 : .35));
+    Show(r.tick, revert ? @"arrow.counterclockwise" : @"checkmark", !done.enabled ? UIColor.tertiaryLabelColor : revert ? UIColor.whiteColor : UIColor.blackColor, b, da * (done.highlighted ? .4 : 1));
+}
+
+static void Bottom(UIView *bar) {
+    UIView *in = Of(bar, @"mainToolbarContainer"), *box = nil; NSMutableArray<UIButton *> *tools = [NSMutableArray new];
+    for (UIView *k in in.subviews) {
+        [tools removeAllObjects]; for (UIView *b in k.subviews) if ([b isKindOfClass:cButton] && !b.hidden && b.bounds.size.width > 4) [tools addObject:(UIButton *)b];
+        if (tools.count > 1) { box = k; break; }
+    }
+    // Room for the bar only where the screen has no button under it.
+    if (!Use(bar) || !box || tools.count < 2 || tools.count > 5 || bar.bounds.size.height < kToolBar + 10 || Notches(bar)) { Clear(bar); return; }
+    [bar layoutIfNeeded]; [box layoutIfNeeded];
+    [tools sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) { return [@(a.center.x) compare:@(b.center.x)]; }];
+    CGFloat w = (tools.count - 1) * kToolEach + 2 * kToolEnd, mid = [box convertPoint:CGPointMake((tools.firstObject.center.x + tools.lastObject.center.x) / 2, 0) toView:bar].x;
+    CGFloat alpha = box.hidden ? 0 : box.alpha; RGEditRow *r = RowOf(bar, 1); Put(r.glass[0], bar, in, CGRectMake(mid - w / 2, 1, w, kToolBar), alpha);
+    for (NSUInteger i = 0; i < tools.count; i++) {
+        CGPoint p = [bar convertPoint:CGPointMake(mid - w / 2 + kToolEnd + i * kToolEach, 32) toView:box]; Move(tools[i], p.x, p.y);
+        UIView *t = Of(tools[i], @"selectionIndicator"); if (t.bounds.size.height > 2) Move(t, t.center.x, 1 + 6 - 32 + tools[i].bounds.size.height / 2);   // the little triangle, inside
+    }
+}
+
+static void Look(UIView *bar) {
+    static BOOL busy; if (busy || !bar.window) return; busy = YES;
+    [UIView performWithoutAnimation:^{
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        TRY(if ([bar isKindOfClass:cTop]) Top(bar); else Bottom(bar));
+        [CATransaction commit];
+    }];
+    busy = NO;
+}
+static void Watch(UIView *bar) {
+    static CFRunLoopObserverRef o; if (!sBars) sBars = [NSHashTable weakObjectsHashTable];
+    [sBars addObject:bar]; if (o) return;
+    // Before each frame while the editor is there: iOS changes, moves and colours the buttons with every page.
+    o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1000009, ^(CFRunLoopObserverRef x, CFRunLoopActivity a) {
+        if (sBars.count) for (UIView *b in sBars.allObjects) if (b.window) Look(b);
+    });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
+}
+
+// Undo, redo and the three dots stand in circles on iOS 17. In a capsule of glass they don't.
+static NSString *Bare(NSString *n) {
+    if (!RG.enabled || !RG.appOn || ![n isKindOfClass:NSString.class]) return n;
+    return [@{ @"arrow.uturn.backward.circle": @"arrow.uturn.backward", @"arrow.uturn.forward.circle": @"arrow.uturn.forward", @"ellipsis.circle": @"ellipsis" } objectForKey:n] ?: n;
+}
+
+%group Editor
+%hook PUPhotoEditToolbar
+- (void)didMoveToWindow { %orig; if (((UIView *)self).window) { Watch((UIView *)self); Look((UIView *)self); } }
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {   // Auto on the picture is outside of the bar
+    TRY({
+        UIView *me = (UIView *)self, *in = [me isKindOfClass:cTop] ? Of(me, @"mainToolbarContainer") : nil;
+        if (cExtra) for (UIView *k in in.subviews) if ([k isKindOfClass:cExtra] && objc_getAssociatedObject(k, &kMoved) && !k.hidden && k.alpha > .02 && k.userInteractionEnabled && CGRectContainsPoint(CGRectInset(k.bounds, -6, -8), [k convertPoint:p fromView:me])) return k;
+    });
+    return %orig;
+}
+%end
+%hook PUPhotoEditTitledNotchButton
+- (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {   // as wide as the circle, not as the word was
+    UIView *me = (UIView *)self; if (!objc_getAssociatedObject(me, &kMoved)) return %orig;
+    return fabs(p.x - me.bounds.size.width / 2) < kRound / 2 + 6 && fabs(p.y - me.bounds.size.height / 2) < kRound / 2 + 6;
+}
+%end
+%end
+%group EditorNames
+%hook PUPhotoEditToolbarButton
++ (id)buttonWithImageNamed:(NSString *)n selectedImageNamed:(NSString *)s accessibilityLabel:(id)l spec:(id)x { return %orig(Bare(n), Bare(s), l, x); }
+- (void)setSelectedGlyphName:(NSString *)n { %orig(Bare(n)); }
+- (void)setUnselectedGlyphName:(NSString *)n { %orig(Bare(n)); }
+%end
+%end
+
+void RGStartPhotoEditor(void) {
+    cTop = NSClassFromString(@"PUPhotoEditButtonCenteredToolbar"); cBottom = NSClassFromString(@"PUPhotoEditToolbar"); cButton = NSClassFromString(@"PUPhotoEditToolbarButton");
+    cNotch = NSClassFromString(@"PUPhotoEditTitledNotchButton"); cExtra = NSClassFromString(@"PUPhotoEditToolActivationButton");
+    if (!cTop || !cBottom || !cButton || !cNotch || ![cBottom instancesRespondToSelector:NSSelectorFromString(@"mainToolbarContainer")] || ![cTop isSubclassOfClass:cBottom] || ![cButton isSubclassOfClass:UIButton.class]) return;
+    %init(Editor);
+    if ([cButton respondsToSelector:@selector(buttonWithImageNamed:selectedImageNamed:accessibilityLabel:spec:)] && [cButton instancesRespondToSelector:@selector(setSelectedGlyphName:)] && [cButton instancesRespondToSelector:@selector(setUnselectedGlyphName:)]) %init(EditorNames);
+}
