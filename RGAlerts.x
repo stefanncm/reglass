@@ -222,6 +222,7 @@ static BOOL Bubble(UIAlertController *c) {
         yes = !CGRectIsNull(s) && MAX(CGRectGetMinY(s) - safe.top, w.bounds.size.height - safe.bottom - CGRectGetMaxY(s)) > need;
     }
     objc_setAssociatedObject(c, &kBubbleKey, @(yes), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (RGRecording) RGRec([NSString stringWithFormat:@"choices %@: rows %d cancel %d tapped %@ %.2f s ago at %@ shown %d", yes ? @"bubble" : @"card", rows, cancel, gFrom ? NSStringFromClass(gFrom.class) : @"-", CACurrentMediaTime() - gWhen, w ? NSStringFromCGRect(Source(w)) : @"no window", c.presentingViewController != nil]);
     return yes;
 }
 
