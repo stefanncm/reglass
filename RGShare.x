@@ -418,17 +418,14 @@ static void IconFirst(UIView *cell) {
     for (UIView *v in @[ icon, ViewOf(cell, @"activitySlotView") ?: icon ]) if (v.superview == body) Shift(v, 32 - v.center.x);
     for (UIView *v in @[ name, ViewOf(cell, @"titleSlotView") ?: name ]) if (v.superview == body) Shift(v, 58 - (v.center.x - v.bounds.size.width / 2));
     UIView *light = objc_getAssociatedObject(cell, &kLightKey);
-    BOOL dark = cell.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    if (!light && !dark) return;
-    if (!light) {
-        light = [UIView new]; light.userInteractionEnabled = NO; light.backgroundColor = [UIColor colorWithWhite:1 alpha:.052];
+    if (!light) {   // in light mode the cards are darker than the sheet on iOS 27: 233 on 242, not white
+        light = [UIView new]; light.userInteractionEnabled = NO; light.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) { return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithWhite:1 alpha:.052] : [UIColor colorWithWhite:233 / 255. alpha:1]; }];
         objc_setAssociatedObject(cell, &kLightKey, light, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [UIView performWithoutAnimation:^{
         UIView *low = [body.subviews indexOfObject:name] < [body.subviews indexOfObject:icon] ? name : icon;
         if (light.superview != body) [body insertSubview:light belowSubview:low];
         if (!CGRectEqualToRect(light.frame, body.bounds)) light.frame = body.bounds;
-        if (light.hidden == dark) light.hidden = !dark;
     }];
 }
 
@@ -447,7 +444,7 @@ static void EvenColour(UIViewController *c) {
         if (!on) return;
         k = [UIView new]; k.userInteractionEnabled = NO;
         k.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
-            return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithRed:33 / 255. green:33 / 255. blue:35 / 255. alpha:.88] : [UIColor colorWithRed:242 / 255. green:242 / 255. blue:247 / 255. alpha:.88];
+            return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithRed:33 / 255. green:33 / 255. blue:35 / 255. alpha:.88] : [UIColor colorWithRed:242 / 255. green:242 / 255. blue:240 / 255. alpha:.88];
         }];
         objc_setAssociatedObject(back, &kEvenKey, k, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -708,6 +705,9 @@ static BOOL sNoRounds; static NSString *sFirstCard; static char kThree, kFrom, k
 static id Get(id o, NSString *getter) { SEL s = NSSelectorFromString(getter); return [o respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(o, s) : nil; }
 static id Get1(id o, NSString *getter, id a) { SEL s = NSSelectorFromString(getter); return [o respondsToSelector:s] ? ((id (*)(id, SEL, id))objc_msgSend)(o, s, a) : nil; }
 
+// Photos' own sheet has one height only: there the fourth is an action too, and no "View More".
+static NSUInteger Wanted(void) { static NSUInteger n; if (!n) n = [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"] ? 4 : 3; return n; }
+
 @interface RGAction : NSObject
 @property (nonatomic, strong) id ident; @property (nonatomic, copy) NSString *name; @property (nonatomic, strong) UIImage *picture;
 @end
@@ -742,11 +742,11 @@ static id WithoutThree(id source, NSDiffableDataSourceSnapshot *s) {
         for (id i in [s itemIdentifiersInSectionWithIdentifier:section]) {
             id proxy = [info containsObject:i] ? nil : Get1(source, @"actionProxyForIdentifier:", i); if (!proxy || YesTo(proxy, @"isUserDefaultsActivity")) continue;
             all++; card = YES;
-            if (three.count < 3 && !YesTo(proxy, @"isDisabled")) { RGAction *a = ActionFor(source, i); if (a) [three addObject:a]; }
+            if (three.count < Wanted() && !YesTo(proxy, @"isDisabled")) { RGAction *a = ActionFor(source, i); if (a) [three addObject:a]; }
         }
         if (card) [cards addObject:section];
     }
-    if (three.count < 3 || all < 5) return s;
+    if (three.count < Wanted() || all < (int)Wanted() + 2) return s;
     NSDiffableDataSourceSnapshot *n = [s copy]; [n deleteItemsWithIdentifiers:[three valueForKey:@"ident"]];
     id first = nil;
     for (id section in cards) { if ([n numberOfItemsInSection:section] == 0) [n deleteSectionsWithIdentifiers:@[ section ]]; else if (!first) first = section; }
@@ -762,7 +762,7 @@ static id WithoutThree(id source, NSDiffableDataSourceSnapshot *s) {
 - (instancetype)initWithFrame:(CGRect)f {
     if (!(self = [super initWithFrame:f])) return nil;
     _disc = [[UIView alloc] initWithFrame:CGRectMake((f.size.width - kDisc) / 2, 0, kDisc, kDisc)]; _disc.layer.cornerRadius = kDisc / 2; _disc.userInteractionEnabled = NO;
-    _disc.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) { return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithWhite:1 alpha:.11] : UIColor.secondarySystemFillColor; }];
+    _disc.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) { return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithWhite:1 alpha:.11] : [UIColor colorWithWhite:0 alpha:.10]; }];
     _sign = [[UIImageView alloc] initWithFrame:CGRectMake(14, 14, kDisc - 28, kDisc - 28)]; _sign.tintColor = UIColor.labelColor; [_disc addSubview:_sign]; [self addSubview:_disc];
     _name = [UILabel new]; _name.font = [UIFont systemFontOfSize:MIN([UIFont preferredFontForTextStyle:UIFontTextStyleCaption1].pointSize, 13)]; _name.textColor = UIColor.labelColor; _name.textAlignment = NSTextAlignmentCenter; _name.numberOfLines = 2; [self addSubview:_name];
     self.isAccessibilityElement = YES; self.accessibilityTraits = UIAccessibilityTraitButton;
@@ -788,13 +788,13 @@ static void Higher(UIView *list, BOOL up);
     _line = [[UIView alloc] initWithFrame:CGRectMake(16, 0, w - 32, 1 / UIScreen.mainScreen.scale)]; _line.backgroundColor = UIColor.separatorColor; [self addSubview:_line];
     for (int i = 0; i < 4; i++) {
         RGRoundButton *b = [[RGRoundButton alloc] initWithFrame:CGRectMake(rint(first + step * i - step / 2), 12, rint(step), kRoundH - 12)]; b.tag = i; [self addSubview:b];
-        if (i < 3) [b name:_three[i].name picture:_three[i].picture];
-        [b addTarget:self action:i < 3 ? @selector(start:) : @selector(more:) forControlEvents:UIControlEventTouchUpInside];
+        BOOL one = i < (int)_three.count; if (one) [b name:_three[i].name picture:_three[i].picture];
+        [b addTarget:self action:one ? @selector(start:) : @selector(more:) forControlEvents:UIControlEventTouchUpInside];
     }
     [self show:_high];
 }
 - (void)show:(BOOL)high {
-    _high = high; RGRoundButton *b = (RGRoundButton *)self.subviews.lastObject; if (![b isKindOfClass:RGRoundButton.class]) return;
+    _high = high; RGRoundButton *b = (RGRoundButton *)self.subviews.lastObject; if (![b isKindOfClass:RGRoundButton.class] || _three.count > 3) return;
     static UIImage *up, *down; if (!up) { UIImageSymbolConfiguration *c = [UIImageSymbolConfiguration configurationWithPointSize:23 weight:UIImageSymbolWeightRegular]; up = [UIImage systemImageNamed:@"chevron.up" withConfiguration:c]; down = [UIImage systemImageNamed:@"chevron.down" withConfiguration:c]; }
     [b name:high ? @"View Less" : @"View More" picture:high ? up : down];
 }
@@ -899,7 +899,14 @@ static void SharePage(UIView *drop) {
     BOOL ltr = list.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionLeftToRight;
     for (UIView *k in list.subviews) {
         if (k.hidden || [k isKindOfClass:RGRounds.class]) continue;
-        if (line && [k isKindOfClass:line]) { if (k.backgroundColor && CGColorGetAlpha(k.backgroundColor.CGColor) > 0) k.backgroundColor = UIColor.clearColor; }   // no lines between the rows
+        if (line && [k isKindOfClass:line]) {   // no lines between the rows; in light mode there are some, from the name to the end of the card's round part
+            BOOL dark = k.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark; UIColor *c = dark || !ltr ? UIColor.clearColor : [UIColor colorWithWhite:0 alpha:.10];
+            if (![k.backgroundColor isEqual:c]) k.backgroundColor = c;
+            if (dark || !ltr) continue;
+            CGRect f = CGRectMake(MAX(74 - k.frame.origin.x, 0), 0, 0, MAX(k.bounds.size.height, 1)); f.size.width = MAX(list.bounds.size.width - 32 - k.frame.origin.x - f.origin.x, 0);
+            if (![k.layer.mask.name isEqualToString:@"RGInset"]) { CALayer *m = [CALayer layer]; m.name = @"RGInset"; m.backgroundColor = UIColor.blackColor.CGColor; k.layer.mask = m; }
+            if (!CGRectEqualToRect(k.layer.mask.frame, f)) { [CATransaction begin]; [CATransaction setDisableActions:YES]; k.layer.mask.frame = f; [CATransaction commit]; }
+        }
         else if (k.class == plain && k.bounds.size.height < 1 && k.bounds.size.width > list.bounds.size.width - 2) {   // the one between people and apps keeps off the edge
             CGRect f = CGRectMake(16, 0, k.bounds.size.width - 32, k.bounds.size.height);
             if (![k.layer.mask.name isEqualToString:@"RGInset"]) { CALayer *m = [CALayer layer]; m.name = @"RGInset"; m.backgroundColor = UIColor.blackColor.CGColor; k.layer.mask = m; }

@@ -890,6 +890,8 @@ static BOOL IsDone(UIView *v) {
     dispatch_once(&once, ^{ word = [[NSBundle bundleForClass:UIView.class] localizedStringForKey:@"Done" value:@"Done" table:nil] ?: @"Done"; });
     UILabel *l = FindLabel(v);
     if (!l || !([l.text isEqualToString:word] || [l.text isEqualToString:@"Done"])) return NO;
+    static int share = -1; if (share < 0) share = [NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqualToString:@"com.apple.sharinguiservice"];
+    if (share) return YES;   // Edit Actions: not bold on iOS 17, the check mark on the SE all the same
     NSDictionary *t = [l.font.fontDescriptor objectForKey:UIFontDescriptorTraitsAttribute];
     return [t[UIFontWeightTrait] doubleValue] > .2 || (l.font.fontDescriptor.symbolicTraits & UIFontDescriptorTraitBold);
 }
