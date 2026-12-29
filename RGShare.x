@@ -47,6 +47,19 @@ static BOOL Hosts(UIView *v, int depth) {
     return NO;
 }
 
+// While a finger moves the page or its list, what hardly ever changes is only looked at ten times a second: the phone
+// has 8 thousandths of a second for each picture then. Right after that everything is looked at again.
+static BOOL Dragging(void) { return [NSRunLoop.mainRunLoop.currentMode isEqualToString:UITrackingRunLoopMode]; }
+static BOOL Hosted(UIView *drop) {
+    static char kWas;
+    NSArray *was = objc_getAssociatedObject(drop, &kWas);
+    CFTimeInterval now = CACurrentMediaTime();
+    if (was && Dragging() && now - [was[0] doubleValue] < .1) return [was[1] boolValue];
+    BOOL h = Hosts(drop, 12);
+    objc_setAssociatedObject(drop, &kWas, @[ @(now), @(h) ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return h;
+}
+
 // GlassKit 27 draws a line of its own around a blurred sheet while it is low and takes it away when it is
 // pulled up. Only that one: as wide as the sheet and at its top.
 static void NoOtherEdge(CALayer *l, CALayer *sheet, int depth) {
@@ -62,7 +75,7 @@ static void NoOtherEdge(CALayer *l, CALayer *sheet, int depth) {
 // the app in front gets the finger, whatever the view in it says.
 static void Edge(UIView *drop, CGRect f, CGFloat round) {
     UIView *box = objc_getAssociatedObject(drop, &kEdgeKey);
-    BOOL hosts = Hosts(drop, 12);
+    BOOL hosts = Hosted(drop);
     if (hosts) { [box removeFromSuperview]; return; }
     f.size.height = kEdgeH;
     if (!box) {
@@ -95,7 +108,7 @@ static void Edge(UIView *drop, CGRect f, CGFloat round) {
 // The same line along the lower end, for the share sheet while it floats.
 static void LowEdge(UIView *drop, CGRect f, CGFloat round, BOOL on) {
     UIView *box = objc_getAssociatedObject(drop, &kLowKey);
-    if (!on || Hosts(drop, 12)) { if (box.superview) [box removeFromSuperview]; return; }
+    if (!on || Hosted(drop)) { if (box.superview) [box removeFromSuperview]; return; }
     if (!box) {
         box = [UIView new];
         box.userInteractionEnabled = NO; box.clipsToBounds = YES; box.isAccessibilityElement = NO;
@@ -144,7 +157,7 @@ static BOOL Shares(UIView *drop) { return [objc_getAssociatedObject(drop, &kShar
 
 static CGFloat Floats(UIView *drop, CGSize all) {   // 0 - 1
     BOOL share = Shares(drop);
-    if (!(share ? On() : AnySheet()) || RGInHome || (RGIsShareHelper() && !share) || Hosts(drop, 12)) return 0;
+    if (!(share ? On() : AnySheet()) || RGInHome || (RGIsShareHelper() && !share) || Hosted(drop)) return 0;
     CGFloat full = all.height - MAX(drop.window.safeAreaInsets.top, 20) - 10;
     if (share) full = MIN(full, all.height * .915);   // the helper's window need not know about the status bar; measured: 783 of 852
     return drop.window ? MIN(MAX((full - drop.bounds.size.height - 4) / 40, 0), 1) : 0;
@@ -164,7 +177,8 @@ static void Lift(UIView *drop, CGFloat f) {
     [l removeAnimationForKey:@"RGLift"];
     if (seen && UIView.inheritedAnimationDuration > .05) {   // iOS lets it slide to another height
         CASpringAnimation *a = [CASpringAnimation animationWithKeyPath:@"sublayerTransform"];
-        a.mass = 1; a.stiffness = 220; a.damping = 30; a.duration = a.settlingDuration;
+        a.mass = 1; a.stiffness = 1000 / 3.; a.damping = 2 * sqrt(1000 / 3.); a.duration = a.settlingDuration;   // iOS's own for a sheet, as measured on 17.3.1 and 27.0.1: with a slower one the sides still moved when the sheet stood
+        if ([a respondsToSelector:@selector(setPreferredFrameRateRange:)]) a.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
         a.fromValue = [NSValue valueWithCATransform3D:from]; a.toValue = [NSValue valueWithCATransform3D:t];
         [l addAnimation:a forKey:@"RGLift"];
     }
@@ -638,7 +652,7 @@ static void SharePage(UIView *drop) {
     BOOL ltr = list.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionLeftToRight;
     for (UIView *k in list.subviews) {
         if (k.hidden) continue;
-        if (line && [k isKindOfClass:line]) OutOfSight(k);   // no lines between the rows
+        if (line && [k isKindOfClass:line]) { if (k.backgroundColor && CGColorGetAlpha(k.backgroundColor.CGColor) > 0) k.backgroundColor = UIColor.clearColor; }   // no lines between the rows
         else if (k.class == plain && k.bounds.size.height < 1 && k.bounds.size.width > list.bounds.size.width - 2) {   // the one between people and apps keeps off the edge
             CGRect f = CGRectMake(16, 0, k.bounds.size.width - 32, k.bounds.size.height);
             if (![k.layer.mask.name isEqualToString:@"RGInset"]) { CALayer *m = [CALayer layer]; m.name = @"RGInset"; m.backgroundColor = UIColor.blackColor.CGColor; k.layer.mask = m; }
@@ -660,6 +674,9 @@ static void SharePage(UIView *drop) {
             if (w > 60 && w < k.bounds.size.width) Pill(b, k, CGRectMake(rint(b.center.x - w / 2), rint(b.center.y - h / 2), w, h));
         } else Row(k);
     }
+    static CFTimeInterval last;
+    if (Dragging() && CACurrentMediaTime() - last < .1) return;
+    last = CACurrentMediaTime();
     // The top: Options, and the picture of what is shared.
     UINavigationBar *bar = BarIn(drop, 8);
     UIView *head = FindKind(bar, NSClassFromString(@"LPCaptionBarView"), 8), *options = FindKind(head, NSClassFromString(@"LPCaptionBarButtonView"), 6);
@@ -703,7 +720,10 @@ static void StartSheet(void) {
         if (!gSheets.count) return;
         for (UIView *d in gSheets.allObjects) if (d.window) Safe(^{ HelperPage(d); });
         for (UIView *d in gSheets.allObjects) if (d.window && ((UIView *)objc_getAssociatedObject(d, &kEdgeKey)).superview == d) Safe(^{
-            if (Hosts(d, 12)) [(UIView *)objc_getAssociatedObject(d, &kEdgeKey) removeFromSuperview];   // another app has just come in
+            static CFTimeInterval last;
+            if (Dragging() && CACurrentMediaTime() - last < .1) return;
+            last = CACurrentMediaTime();
+            if (Hosted(d)) [(UIView *)objc_getAssociatedObject(d, &kEdgeKey) removeFromSuperview];   // another app has just come in
             else NoOtherEdge(d.layer, d.layer, 8);
         });
     });
