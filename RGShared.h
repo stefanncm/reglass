@@ -7,7 +7,8 @@
 #define kRGState   "com.stefanncm.reglass.state"
 
 typedef struct {
-    BOOL  clockSolid, tabTick, enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, lightBlue, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, lockClock, diagnostics, showTaps;
+    int   tabTap;   // how strong a tab is felt under the sliding finger
+    BOOL  clockSolid, enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, whiteText, lightBlue, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, lockClock, diagnostics, showTaps;
     float clockTint, clockAlpha;   // the slider under iOS's colours (0 light - 1 full, -1: this colour has none), and what iOS's colour looked like then
     float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
     float noteGlass, clockGlass, clockTall, clockWide, clockBold;    // notifications: 1 = as `glass` says, 0 = much clearer than that

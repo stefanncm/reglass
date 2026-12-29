@@ -153,6 +153,22 @@ typedef NS_ENUM(int, RGLink) { RGAir, RGWifi, RGDrop, RGCell, RGBlue, RGSpot, RG
 - (void)setHighlighted:(BOOL)h { [super setHighlighted:h]; [UIView animateWithDuration:h ? .08 : .3 delay:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{ self.backgroundColor = [UIColor colorWithWhite:1 alpha:h ? .12 : 0]; } completion:nil]; }
 @end
 
+// ---- AirDrop: what is picked in its menu. On 17.3.1 the menu closes and nothing has changed (0.3.35). So it is looked at a moment later,
+// with a connection of our own to the same setting, and set there if iOS has not done it.
+static __weak NSArray *sDropMenu; static __weak UIViewController *sDropHost; static NSArray<NSString *> *sDropNames; static NSString *sLinkNote = @"-";
+static id Drop(void) { static id one; if (!one) one = [NSClassFromString(@"SFAirDropDiscoveryController") new]; return one; }
+static long long DropMode(void) { id d = Drop(); SEL s = NSSelectorFromString(@"discoverableMode"); return [d respondsToSelector:s] ? ((long long (*)(id, SEL))objc_msgSend)(d, s) : -1; }
+static BOOL sDropPicked;
+static void PickedDrop(NSUInteger k) {   // 0 receiving off, 1 contacts only, 2 everyone: the order of the menu
+    long long before = DropMode(); if (before < 0) { sLinkNote = @"airdrop: no controller"; return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ TRY({
+        long long after = DropMode(); BOOL ours = after != (long long)k; SEL s = NSSelectorFromString(@"setDiscoverableMode:");
+        if (ours && [Drop() respondsToSelector:s]) ((void (*)(id, SEL, long long))objc_msgSend)(Drop(), s, (long long)k);
+        sDropPicked = YES;
+        for (NSNumber *t in @[ @.1, @.6, @1.5 ]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(t.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ sLinkNote = [NSString stringWithFormat:@"airdrop: picked %d, was %lld, iOS made it %lld, now %lld", (int)k, before, after, DropMode()]; Changed(); });
+    }); });
+}
+
 @interface RGLinks : NSObject
 @property (nonatomic, weak) UIViewController *of;
 @property (nonatomic) int only;   // shows just this button; -1: all of them
@@ -177,7 +193,7 @@ static void Corners(UIView *v, CGFloat r) {
 @interface RGLinks ()
 - (void)layOne:(CGSize)z in:(UIView *)box;
 @end
-@implementation RGLinks { UIView *_glass[RGLinkCount]; RGHit *_hit[RGLinkCount], *_corner; UILabel *_title[RGLinkCount], *_state[RGLinkCount]; UIView *_vpn; }
+@implementation RGLinks { UIView *_glass[RGLinkCount]; RGHit *_hit[RGLinkCount], *_corner; UILabel *_title[RGLinkCount], *_state[RGLinkCount]; UIView *_vpn; int _cell; }
 
 - (UIScrollView *)box { for (UIView *v in self.of.view.subviews) if ([v isKindOfClass:UIScrollView.class]) return (UIScrollView *)v; return nil; }
 - (UIViewController *)controller:(int)i {
@@ -219,9 +235,25 @@ static UIControl *Round(UIView *button) { UIView *v = Ask(button, @"buttonView")
 }
 - (void)vpn { TRY(TapVPN()); }
 - (void)open { UIViewController *c = Container(self.of.view); SEL s = NSSelectorFromString(@"expandModule"); if ([c respondsToSelector:s] && !Yes(c, @"isExpanded")) { [[UIImpactFeedbackGenerator new] impactOccurred]; ((void (*)(id, SEL))objc_msgSend)(c, s); } }
+// The hotspot can only be used with cellular data. iOS's button looks at that when the panel is opened, and stayed grey when the data was
+// switched on in the open panel (0.3.35). So it is made to look again, the same way as when it is opened.
+- (void)freshen {
+    UIViewController *c = [self controller:RGSpot]; if (!c.viewIfLoaded.window) return;
+    SEL stop = NSSelectorFromString(@"stopObservingStateChanges"), start = NSSelectorFromString(@"startObservingStateChanges");
+    if ([c respondsToSelector:stop] && [c respondsToSelector:start]) TRY({ ((void (*)(id, SEL))objc_msgSend)(c, stop); ((void (*)(id, SEL))objc_msgSend)(c, start); });
+    for (NSString *n in @[ @"_updateState", @"updateState" ]) if ([c respondsToSelector:NSSelectorFromString(n)]) { TRY(((void (*)(id, SEL))objc_msgSend)(c, NSSelectorFromString(n))); break; }
+    sLinkNote = [NSString stringWithFormat:@"hotspot looked again: %d %d, enabled %d", [c respondsToSelector:start], [c respondsToSelector:NSSelectorFromString(@"_updateState")], Round([self button:RGSpot]).enabled];
+}
+- (void)dataChanged {
+    __weak RGLinks *me = self;
+    for (NSNumber *t in @[ @.5, @1.2, @2.5, @5 ]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(t.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        RGLinks *l = me; if (Round([l button:RGCell]).selected && !Round([l button:RGSpot]).enabled) { [l freshen]; [l write]; }
+    });
+}
 - (void)tapped:(UIControl *)hit {   // beside the round button: the same as on it
     if (hit.tag == RGVpn) { [self vpn]; return; }
-    UIControl *b = Round([self button:(int)hit.tag]); if (!b.enabled) return;
+    UIControl *b = Round([self button:(int)hit.tag]); if (!b.enabled && hit.tag == RGSpot) [self freshen];
+    if (!b.enabled) return;
     UIControlEvents e = b.allControlEvents & (UIControlEventTouchUpInside | UIControlEventPrimaryActionTriggered);
     TRY([b sendActionsForControlEvents:e ?: UIControlEventTouchUpInside]);
 }
@@ -250,12 +282,16 @@ static double Signal(void) {   // 0 to 1, -1: not known
 - (void)write {
     double bars = Signal(); UIControl *cell = Round([self button:RGCell]), *spot = Round([self button:RGSpot]);
     [self sign:cell as:cell.selected && bars >= 0 ? @"cellularbars" : nil value:bars]; [self sign:spot as:spot.selected ? nil : @"personalhotspot.slash" value:-1];
+    int data = cell ? 1 + cell.selected : 0; if (data != _cell) { BOOL now = _cell == 1 && data == 2; _cell = data; if (now) [self dataChanged]; }
     static NSArray *plain; if (!plain) plain = @[ @"Airplane Mode", @"Wi-Fi", @"AirDrop", @"Cellular Data", @"Bluetooth", @"Personal Hotspot", @"VPN" ];
     for (int i = 0; i < RGLinkCount; i++) {
         UIViewController *c = [self controller:i]; UIControl *b = Round([self button:i]); NSString *t = c.title, *s = Ask(c, @"subtitle");
         if (i == RGVpn) {
             t = @"VPN"; NSArray *all = @[ @"Not Set Up", @"Off", @"Connecting…", @"On", @"Connecting…", @"Disconnecting…" ]; s = sVPN < 0 ? @"—" : all[MIN(sVPN, 5)];
             BOOL on = sVPN == RGVPNOn || sVPN == RGVPNEnding; if (b && b.selected != on) b.selected = on;
+        }
+        if (i == RGDrop && sDropPicked) {   // iOS's own button doesn't notice
+            long long m = DropMode(); if (m >= 0 && m < (long long)sDropNames.count) { s = sDropNames[m]; if (b && b.selected != (m > 0)) b.selected = m > 0; }
         }
         if (![t isKindOfClass:NSString.class] || !t.length) t = plain[i];
         if (![s isKindOfClass:NSString.class] || !s.length) s = b.selected ? @"On" : @"Off";
@@ -350,6 +386,23 @@ static void HookLinks(void) {   // iOS loads this part of Control Center late
         CGRect f = ((CGRect (*)(id, SEL))was)(me, place); CGFloat h = UIScreen.mainScreen.bounds.size.height;
         if (sEdge > 0 && Upright() && IsLinks(Ask(me, @"moduleIdentifier")) && fabs(CGRectGetMidY(f) - h / 2) < 3 && f.origin.y > 110) f.origin.y -= round(h * .0475);   // only where it counts from the top of the screen
         return f; }; });
+    // The menu of AirDrop: it is called that in every language.
+    Class menu = NSClassFromString(@"CCUIMenuModuleViewController"), item = NSClassFromString(@"CCUIMenuModuleItem"); SEL set = NSSelectorFromString(@"_setMenuItems:"), act = NSSelectorFromString(@"performAction");
+    if (![menu instancesRespondToSelector:set]) set = NSSelectorFromString(@"setMenuItems:");
+    if ([menu instancesRespondToSelector:set] && [item instancesRespondToSelector:act]) {
+        static char kMenu;
+        Around(menu, NSStringFromSelector(set), "v@:@", ^id(IMP was) { return ^(UIViewController *me, NSArray *all) {
+            ((void (*)(id, SEL, id))was)(me, set, all);
+            if (![all isKindOfClass:NSArray.class] || all.count != 3) return;   // it can get its title later: looked at when something is picked
+            NSArray *kept = [all copy]; objc_setAssociatedObject(me, &kMenu, kept, OBJC_ASSOCIATION_RETAIN_NONATOMIC); sDropMenu = kept; sDropHost = me;
+        }; });
+        Around(item, @"performAction", "B@:", ^id(IMP was) { return ^BOOL(id me) {
+            NSUInteger k = NSNotFound; NSArray *all = sDropMenu; UIViewController *host = sDropHost; BOOL drop = [host.title isEqual:@"AirDrop"] || [NSStringFromClass(host.class) containsString:@"AirDrop"];
+            for (NSUInteger j = 0; drop && j < all.count; j++) if (all[j] == me || [Ask(all[j], @"identifier") isEqual:Ask(me, @"identifier")]) k = j;
+            if (k != NSNotFound) { NSMutableArray *n = [NSMutableArray new]; for (id i in all) { NSString *t = Ask(i, @"title"); [n addObject:[t isKindOfClass:NSString.class] ? t : @""]; } sDropNames = n; }
+            BOOL y = ((BOOL (*)(id, SEL))was)(me, act); if (k != NSNotFound) TRY(PickedDrop(k)); return y;
+        }; });
+    }
     // What the buttons say.
     Class k = NSClassFromString(@"CCUILabeledRoundButtonViewController");
     for (NSString *n in @[ @"setSubtitle:", @"setTitle:" ]) if ([k instancesRespondToSelector:NSSelectorFromString(n)]) Around(k, n, "v@:@", ^id(IMP was) { return ^(UIViewController *me, NSString *t) { ((void (*)(id, SEL, id))was)(me, NSSelectorFromString(n), t); RGLinks *l = LinksOf(me.parentViewController); if (l) dispatch_async(dispatch_get_main_queue(), ^{ TRY([l write]); }); }; });
@@ -508,7 +561,7 @@ static void Again(UIView *v, int depth) {
 %end
 %end
 
-NSString *RGBlocksNote(void) { return [NSString stringWithFormat:@"blocks %.2f + %.2f of %.0f, hooks%@, vpn %d %@, error %@", sEdge, sGap, Wide(), sHooked, sVPN, sVPNNote, sFailed ?: @"-"]; }
+NSString *RGBlocksNote(void) { return [NSString stringWithFormat:@"blocks %.2f + %.2f of %.0f, hooks%@, vpn %d %@, %@, error %@", sEdge, sGap, Wide(), sHooked, sVPN, sVPNNote, sLinkNote, sFailed ?: @"-"]; }
 
 void RGStartBlocks(void) {
     if (!RG.controlCenter || UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return;

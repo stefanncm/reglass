@@ -64,7 +64,8 @@ static uint64_t PackApp(NSDictionary *p, NSString *bundleID) {
     if (B(p, [@"shrink." stringByAppendingString:bundleID], NO)) s |= 2;
     if (B(p, @"lockClock", YES)) s |= 8;
     if (B(p, @"lightBlue", YES)) s |= 16;   // for all apps
-    if (B(p, @"tabTick", YES)) s |= 32;
+    id tap = p[@"tabTap"];   // 0 off, 1 light, 2 medium, 3 strong; up to 0.3.37 it was only a switch
+    s |= (uint64_t)([tap respondsToSelector:@selector(intValue)] ? MIN(MAX([tap intValue], 0), 3) : B(p, @"tabTick", YES) ? 1 : 0) << 5;   // to bit 6
     s |= (uint64_t)Pct(p, @"clockGlass", 70) << 8;   // to bit 14
     s |= (uint64_t)Pct(p, @"clockTall", 0) << 15;   // to bit 21
     s |= (uint64_t)Pct(p, @"clockWide", Pct(p, @"clockTall", 0) > 2 ? 70 : 0) << 22;   // to bit 28; a taller clock is wider too until told otherwise
@@ -200,7 +201,7 @@ void RGLoadSettings(void) {
     RG.clearWidgets = a >> 2 & 1;
     RG.lockClock    = a >> 3 & 1;
     RG.lightBlue    = a >> 4 & 1;
-    RG.tabTick      = a >> 5 & 1;
+    RG.tabTap       = (int)(a >> 5 & 3);
     RG.clockGlass   = (a >> 8 & 0x7F) / 100.f;
     RG.clockTall    = (a >> 15 & 0x7F) / 100.f;
     RG.clockWide    = (a >> 22 & 0x7F) / 100.f;

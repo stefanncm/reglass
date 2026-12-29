@@ -394,7 +394,7 @@ static UIControl *Taps(UIView *v, int depth) {
     return nil;
 }
 
-@implementation RGTabSlide { CADisplayLink *_link; CGFloat _x, _to, _from; CFTimeInterval _last; NSInteger _at; BOOL _moved; UIView *_lit, *_window, *_shine; NSMutableArray<RGPart *> *_parts; UISelectionFeedbackGenerator *_tick; UILongPressGestureRecognizer *_hold; }
+@implementation RGTabSlide { CADisplayLink *_link; CGFloat _x, _to, _from; CFTimeInterval _last; NSInteger _at; BOOL _moved; UIView *_lit, *_window, *_shine; NSMutableArray<RGPart *> *_parts; UIImpactFeedbackGenerator *_tick; UILongPressGestureRecognizer *_hold; }
 
 - (void)setBar:(UIView *)bar {
     _bar = bar; if (_hold || !bar) return;
@@ -433,7 +433,7 @@ static UIControl *Taps(UIView *v, int depth) {
     else if (g.state == UIGestureRecognizerStateChanged) {
         _to = [g locationInView:self.bar].x; if (fabs(_to - _from) > 10) _moved = YES;
         NSInteger k = [self nearest:_to];
-        if (k != _at) { _at = k; if (RG.tabTick) { [_tick selectionChanged]; [_tick prepare]; } }
+        if (k != _at) { _at = k; [_tick impactOccurred]; [_tick prepare]; }
     } else if (g.state == UIGestureRecognizerStateEnded) TRY([self end:YES])
     else TRY([self end:NO])
 }
@@ -441,7 +441,7 @@ static UIControl *Taps(UIView *v, int depth) {
     if (self.runs) return;
     UIView *b = self.bar; _from = _to = x; _at = [self nearest:x]; _moved = NO; _x = [self middle:self.selected];
     CALayer *now = self.bubble.layer.presentationLayer; if (now) _x = CGRectGetMidX(now.frame);
-    if (RG.tabTick) { _tick = [UISelectionFeedbackGenerator new]; [_tick prepare]; }
+    if (RG.tabTap) { _tick = [[UIImpactFeedbackGenerator alloc] initWithStyle:RG.tabTap == 1 ? UIImpactFeedbackStyleLight : RG.tabTap == 2 ? UIImpactFeedbackStyleMedium : UIImpactFeedbackStyleHeavy]; [_tick prepare]; }
     _shine = [[UIView alloc] initWithFrame:self.glass.frame]; _shine.userInteractionEnabled = NO; _shine.layer.cornerRadius = _shine.bounds.size.height / 2; _shine.layer.cornerCurve = kCACornerCurveContinuous;
     _shine.backgroundColor = [UIColor colorWithWhite:1 alpha:b.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? .095 : .3]; _shine.alpha = 0;
     [b insertSubview:_shine aboveSubview:self.glass];
