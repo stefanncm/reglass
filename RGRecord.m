@@ -199,6 +199,9 @@ static void Hand(void) {
     NSString *s = End(); if (!s || (!sLines && ![NSBundle.mainBundle.bundlePath hasSuffix:@".app"])) return;   // a helper that waits, unseen
     @try { s = [NSString stringWithFormat:@"%@\n%@", sNote ? sNote() : @"", s]; } @catch (NSException *e) { s = [NSString stringWithFormat:@"%@ %@\n%@", e.name, e.reason, s]; }
     [s writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:kFile] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    // Sileo and others of the jailbreak have no folder of their own, and theirs may be anywhere.
+    if ([NSBundle.mainBundle.bundlePath hasSuffix:@".app"] && ![NSTemporaryDirectory() containsString:@"/Containers/Data/"])
+        [s writeToFile:[@"/var/tmp" stringByAppendingPathComponent:kFile] atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 static void Ask(void) {
     if (State() != 1) { Hand(); return; }
@@ -246,7 +249,7 @@ NSString *RGRecordEnd(void) {
         if (!made) continue;
         NSString *s = [made compare:sSince] == NSOrderedAscending ? nil : [NSString stringWithContentsOfFile:f encoding:NSUTF8StringEncoding error:nil];
         [m removeItemAtPath:f error:nil];
-        if (s) [found appendFormat:@"\n==== in an app\n%@", s];
+        if (s && ![found containsString:s]) [found appendFormat:@"\n==== in an app\n%@", s];
     } @catch (NSException *e) {}
     for (NSString *b in sApps) if (![found containsString:[@"recorded by " stringByAppendingString:b]]) [all appendFormat:@"\n==== %@: nothing from it (Reglass is off there, or it was closed)\n", b];
     [all appendString:found];

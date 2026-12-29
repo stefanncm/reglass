@@ -213,6 +213,7 @@ static BOOL Bubble(UIAlertController *c) {
     if (!On() || RGInHome || !c.actions.count) return NO;
     BOOL cancel = NO; int rows = 0;
     for (UIAlertAction *a in c.actions) if (a.style == UIAlertActionStyleCancel) cancel = YES; else rows++;
+    if (!c.presentingViewController && !(cancel && rows)) return NO;   // the app may still be adding choices: that is not the answer yet
     UIWindow *w = FromWindow();
     BOOL yes = cancel && rows && w && CACurrentMediaTime() - gWhen < 1.5 && w.bounds.size.height > w.bounds.size.width && !UIAccessibilityIsVoiceOverRunning() && !Value(c, @"contentViewController");
     if (yes) {
@@ -349,7 +350,12 @@ static void DressAlert(UIView *alert) {
             for (UIView *t in fields) DressField(t);
         }
         CGRect f = all;
-        if (rows.count) f.size.height += kBelow;   // the space under the last button
+        if (rows.count) {
+            f.size.height += kBelow;   // the space under the last button
+            CGFloat top = CGFLOAT_MAX;   // and over the first one, where no text is above it (4 points instead of 16 up to 0.3.12)
+            for (UIView *v in rows) if (!v.hidden && v.bounds.size.height > 1) top = MIN(top, [v convertRect:v.bounds toView:panel].origin.y);
+            if (top < CGRectGetMinY(all) + 3) { f.origin.y -= kBelow; f.size.height += kBelow; }
+        }
         if (!CGRectEqualToRect(glass.frame, f)) { glass.frame = f; [glass layoutIfNeeded]; }
         Aim(alert, glass, panel);
         BOOL middle = Bubble(ControllerOf(alert));   // the words over the choices: in the middle and black there
