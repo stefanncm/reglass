@@ -65,6 +65,7 @@ static void Untouchable(CALayer *l) {
 
 @interface RGPane : UIView
 @property (nonatomic) RGPart part;
+@property (nonatomic) BOOL low;      // of a card behind another one: without the edge
 @property (nonatomic, weak) UIView *owner;   // the material it belongs to; it may sit in the Dock's material under that
 - (void)round:(CGFloat)r;
 - (void)colour;
@@ -119,7 +120,9 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
     float g = RG.glass, white, alpha;
     if (_part == RGPartModule) { white = 1; alpha = .46f + .12f * g; }
     else if (_part == RGPartBack) { white = 0; alpha = .45f; }
-    else if (_part == RGPartStack) { white = 0; alpha = 0; }    // the first card of a stack: iOS's own material, see Stacked()
+    else if (_part == RGPartStack) {   // iOS's own material, see Stacked(). It doesn't know about the slider: as dark as the glass is there (0.3.12, slider at .45: 70 next to 47)
+        white = 0; alpha = DarkUnder(self) ? MIN(MAX(.07f + .65f * (g - .1f), 0), .65f) * NoteShade() : 0;
+    }
     else if (_part == RGPartWidget) { white = 1; alpha = 0; }   // a widget keeps its own look: only the edge
     else {   // measured on the SE and the 15 Pro: Dock .5, folder .35. A closed folder is like the
         // Dock; next to black, as on the SE among dark icons, was too dark among coloured ones (0.2.53)
@@ -147,7 +150,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect b = self.bounds;
-    _rim.hidden = _part == RGPartBack || _part == RGPartPlate || _r < 6 || b.size.height < 20;
+    _rim.hidden = _low || _part == RGPartBack || _part == RGPartPlate || _r < 6 || b.size.height < 20;
     if (_rim.hidden) return;
     CGFloat r = MIN(_r, MIN(b.size.width, b.size.height) / 2), q = r / b.size.height;
     // Bright at the top and bottom, almost nothing along the sides.
@@ -260,10 +263,17 @@ static UIView *DimmerIn(UIView *v, int depth) {   // iOS lays it over a card for
 }
 static BOOL Dimmed(UIView *d) { return d && !d.hidden && d.alpha > .02; }
 static BOOL IsCard(UIView *v) { NSString *n = NSStringFromClass(v.class); return [n hasPrefix:@"NCNotificationList"] && [n hasSuffix:@"Cell"]; }
+// Each app has a list of its own in the list of the Lock Screen, and at its lower end they lie on each other too.
+static UIView *HomeOf(UIView *card) {
+    UIView *l = card.superview, *u = l.superview;
+    return l && u && [NSStringFromClass(l.class) isEqualToString:@"NCNotificationListView"] && u.class == l.class ? u : l;
+}
 static int Stacked(UIView *m) {   // 1: behind another one, 2: the first of several
     if (Dimmed(DimmerIn(m.superview, 0))) return 1;
     UIView *card = m.superview; for (int i = 0; card && !IsCard(card); i++, card = card.superview) if (i > 9) return 0;
-    for (UIView *k in card.superview.subviews) if (k != card && !k.hidden && k.alpha > .05 && IsCard(k) && Dimmed(DimmerIn(k, 6))) return 2;
+    UIView *home = HomeOf(card);
+    for (UIView *l in home == card.superview ? @[ home ] : home.subviews) if (!l.hidden)
+        for (UIView *k in l.subviews) if (k != card && !k.hidden && k.alpha > .05 && IsCard(k) && Dimmed(DimmerIn(k, 6))) return 2;
     return 0;
 }
 
@@ -282,11 +292,11 @@ static void Opens(UIView *list) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         UIView *v = l; if (!v || Busy(v)) return;   // moved again meanwhile
         if (RGRecording) RGRec(@"stack stands, glass");
-        [UIView performWithoutAnimation:^{ TRY(DressAll(v, 8)); }];
+        [UIView performWithoutAnimation:^{ TRY(DressAll(v, 10)); }];
     });
 }
 static int Lies(UIView *m) {   // as Stacked(), but 2 for as long as the list moves
-    int k = Stacked(m); UIView *list = CardOf(m).superview;
+    int k = Stacked(m); UIView *list = HomeOf(CardOf(m));
     if (!list) return k;
     int was = [objc_getAssociatedObject(m, &kStack) intValue];
     if (was != k) objc_setAssociatedObject(m, &kStack, @(k), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -390,9 +400,10 @@ static void WidgetAround(UIView *v);
 static void Dress(UIView *m) {
     RGPane *pane = PaneOf(m);
     RGPart p = m.window ? PartOf(m) : RGPartNone;
-    BOOL turns = NO;   // from glass to iOS's material or back
+    BOOL turns = NO, low = NO;   // from glass to iOS's material or back
     if (p == RGPartNote) {
-        int k = Lies(m); if (k) p = k == 1 ? RGPartNone : RGPartStack;
+        int k = Lies(m); if (k) p = RGPartStack;
+        low = k == 1;
         turns = CardOf(m) && (pane && !pane.hidden ? pane.part : RGPartNone) != p;
         if (k == 1 && NotesOn()) Still(m, YES);   // so that nothing changes when it gets free
     }
@@ -421,6 +432,7 @@ static void Dress(UIView *m) {
         }];
     }
     if (pane.part != p) { pane.part = p; [UIView performWithoutAnimation:^{ [pane colour]; }]; }
+    if (pane.low != low) { pane.low = low; [pane setNeedsLayout]; }
     if (pane.hidden) pane.hidden = NO;
     Still(m, YES);
     if (!CGRectEqualToRect(pane.frame, m.bounds)) pane.frame = m.bounds;
@@ -458,7 +470,7 @@ static void HookStacks(void) {
         BOOL before = Dimmed(me); was(me, s, a);
         if (Dimmed(me) == before || !me.window) return;
         UIView *card = me.superview; for (int i = 0; card && !IsCard(card) && i < 10; i++) card = card.superview;
-        if (IsCard(card)) TRY(DressAll(card.superview, 8));
+        if (IsCard(card)) TRY(DressAll(HomeOf(card), 10));
     });
     if (own) method_setImplementation(m, now); else class_addMethod(c, s, now, method_getTypeEncoding(m));
 }

@@ -916,7 +916,10 @@ static double Glide(double off, double *v, double t) {   // how far it is from i
     *v = e * ((k * b - a * off) * c - (off * b + a * k) * s);
     return o;
 }
-static CGFloat Settle(CGFloat top, CGFloat scrolled, BOOL touch, CFTimeInterval n) {
+// `bare`: under a finger, and nothing moves the list that could be read: then it is exactly where it is put. Without older
+// notifications the whole list follows the finger that way, and a spring of up to 78 points was made up for it (0.3.12: the
+// notifications slid over the clock).
+static CGFloat Settle(CGFloat top, CGFloat scrolled, BOOL touch, BOOL bare, CFTimeInterval n) {
     static CFTimeInterval last; static double x, v, goal; static BOOL live, pulled;
     double dt = n - last; last = n;
     sSpeed = 0;
@@ -930,7 +933,7 @@ static CGFloat Settle(CGFloat top, CGFloat scrolled, BOOL touch, CFTimeInterval 
     x = goal + Glide(x - goal, &v, dt);
     if (!touch) pulled = NO;
     goal = place;
-    if (pulled) { x = place; v = 0; }
+    if (pulled || bare) { x = place; v = 0; }
     sSpeed = v;
     double u = v, seen = goal + Glide(x - goal, &u, .012);   // the frame is shown a little later than it is made
     sSpring = seen - place;
@@ -989,7 +992,8 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
         sLowest = sEnd;
         static __weak UIView *scroller; if (!scroller || ![scroller isDescendantOfView:list]) scroller = Scroller(list, 4);
         CGFloat place = top;
-        top = Settle(top, scroller ? Seen(scroller.layer).bounds.origin.y : 0, sTouch, CACurrentMediaTime());
+        static BOOL readable; int count = 0; Shift(sheet.layer, &count); if (count) readable = YES;
+        top = Settle(top, scroller ? Seen(scroller.layer).bounds.origin.y : 0, sTouch, sTouch && readable && !count, CACurrentMediaTime());
         top = Read(place, top, sheet.layer, CACurrentMediaTime());
     } else sByRead = NO;
     double w = Taller(); sBare = w;
