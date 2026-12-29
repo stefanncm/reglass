@@ -267,6 +267,34 @@ static int Stacked(UIView *m) {   // 1: behind another one, 2: the first of seve
     return 0;
 }
 
+// While such a stack opens or closes, the strength of the materials must not be changed inside iOS's animation, and no glass
+// put under them: in 0.3.10 everything in the list was a black square for a second, the crosses too. So a card that gets
+// free stays on iOS's own material, with the edge, until the list stands; what has to change changes at once.
+static char kStack, kBusy;   // of a material: how it lay the last time; of a list: until when it moves
+static int sOpened, sHeld;
+static UIView *CardOf(UIView *m) { UIView *c = m.superview; for (int i = 0; c && !IsCard(c); i++, c = c.superview) if (i > 9) return nil; return c; }
+static BOOL Busy(UIView *list) { return CACurrentMediaTime() < [objc_getAssociatedObject(list, &kBusy) doubleValue]; }
+static void DressAll(UIView *v, int depth);
+static void Opens(UIView *list) {
+    if (!Busy(list)) { sOpened++; if (RGRecording) RGRec(@"stack opens, iOS's material stays"); }
+    objc_setAssociatedObject(list, &kBusy, @(CACurrentMediaTime() + 1.3), OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // measured: black for 1.05 s
+    __weak UIView *l = list;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIView *v = l; if (!v || Busy(v)) return;   // moved again meanwhile
+        if (RGRecording) RGRec(@"stack stands, glass");
+        [UIView performWithoutAnimation:^{ TRY(DressAll(v, 8)); }];
+    });
+}
+static int Lies(UIView *m) {   // as Stacked(), but 2 for as long as the list moves
+    int k = Stacked(m); UIView *list = CardOf(m).superview;
+    if (!list) return k;
+    int was = [objc_getAssociatedObject(m, &kStack) intValue];
+    if (was != k) objc_setAssociatedObject(m, &kStack, @(k), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!k && was) Opens(list);
+    if (!k && Busy(list)) { sHeld++; k = 2; }
+    return k;
+}
+
 static CGFloat RadiusOf(UIView *v) {
     CGFloat r = v.layer.cornerRadius;
     UIView *s = v.superview;   // often a parent of the same size does the rounding
@@ -362,7 +390,12 @@ static void WidgetAround(UIView *v);
 static void Dress(UIView *m) {
     RGPane *pane = PaneOf(m);
     RGPart p = m.window ? PartOf(m) : RGPartNone;
-    if (p == RGPartNote) { int k = Stacked(m); if (k) p = k == 1 ? RGPartNone : RGPartStack; }
+    BOOL turns = NO;   // from glass to iOS's material or back
+    if (p == RGPartNote) {
+        int k = Lies(m); if (k) p = k == 1 ? RGPartNone : RGPartStack;
+        turns = CardOf(m) && (pane && !pane.hidden ? pane.part : RGPartNone) != p;
+        if (k == 1 && NotesOn()) Still(m, YES);   // so that nothing changes when it gets free
+    }
     if (p == RGPartPlate) { WidgetAround(m); return; }   // the glass belongs to the widget's place, not to iOS's material there
     CGSize z = m.bounds.size;
     BOOL on = p == RGPartModule ? CCOn() && z.width >= 30 && z.height >= 30 && Same(z, m.superview.bounds.size) :
@@ -371,8 +404,8 @@ static void Dress(UIView *m) {
               p == RGPartDock || p == RGPartPill   ? RG.enabled && RG.dock && z.width >= 20 && z.height >= 20 :
               p == RGPartIcon || p == RGPartFolder ? RG.enabled && RG.folders && z.width >= 20 && z.height >= 20 :
               p == RGPartSearch ? RG.enabled && RG.library && z.width >= 60 && z.height >= 20 : NO;
-    if (m.window) Weigh(m, on ? ThinOf(p) : 1);
-    if (!on) { if (pane && m.window) { pane.hidden = YES; Still(m, NO); Blur(m, RGPartNone, 0); Dock(m, RGPartNone, 0, NO); } return; }
+    if (m.window) { if (turns) [UIView performWithoutAnimation:^{ Weigh(m, on ? ThinOf(p) : 1); }]; else Weigh(m, on ? ThinOf(p) : 1); }
+    if (!on) { if (pane && m.window) { pane.hidden = YES; if (![objc_getAssociatedObject(m, &kStack) intValue] || !NotesOn()) Still(m, NO); Blur(m, RGPartNone, 0); Dock(m, RGPartNone, 0, NO); } return; }
     if (!pane) {
         static BOOL counted[RGPartCount];
         if (!counted[p]) { counted[p] = YES; RGGuardHomePart(); }
@@ -387,7 +420,7 @@ static void Dress(UIView *m) {
             [pane colour];
         }];
     }
-    if (pane.part != p) { pane.part = p; [pane colour]; }
+    if (pane.part != p) { pane.part = p; [UIView performWithoutAnimation:^{ [pane colour]; }]; }
     if (pane.hidden) pane.hidden = NO;
     Still(m, YES);
     if (!CGRectEqualToRect(pane.frame, m.bounds)) pane.frame = m.bounds;
@@ -405,7 +438,7 @@ static void Dress(UIView *m) {
         pane.alpha = home == m && own ? own.doubleValue : 1;
         [pane colour];
     }];
-    if (p == RGPartNote && DarkUnder(pane) && [NSStringFromClass(m.superview.class) isEqualToString:@"NCToggleControl"]) WhiteCross(m.superview);
+    if ((p == RGPartNote || p == RGPartStack) && DarkUnder(pane) && [NSStringFromClass(m.superview.class) isEqualToString:@"NCToggleControl"]) WhiteCross(m.superview);
 }
 
 // A card comes to lie behind another one, or is free again: all of that list anew.
@@ -637,6 +670,7 @@ static void Recolour(UIView *button) {
 - (void)didMoveToWindow {
     %orig;
     objc_setAssociatedObject(self, &kPart, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // it may have a new place
+    objc_setAssociatedObject(self, &kStack, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!self.superview) for (int i = 0; i < 2; i++) [(UIView *)objc_getAssociatedObject(self, i ? &kDock : &kBlur) removeFromSuperview];   // nothing stays behind
     [self setNeedsLayout];
 }
@@ -1403,6 +1437,6 @@ NSString *RGHomeGlassNote(void) {
     int n[RGPartCount] = {0};
     for (RGPane *p in sPanes.allObjects) if (p.window) n[p.part]++;
     NSString *more = [NSString stringWithFormat:@"\npill %@\nwidgets elsewhere:\n%@", [sPill componentsJoinedByString:@", "] ?: @"-", [sElsewhere.array componentsJoinedByString:@"\n"] ?: @"-"];
-    return [[NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d, library %d panes %d+%d widgets %d panes %d+%d copies %d %d hooks %@, lock screen %d panes %d hooks %@", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote],
+    return [[NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d stacks %d held %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d, library %d panes %d+%d widgets %d panes %d+%d copies %d %d hooks %@, lock screen %d panes %d hooks %@", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote], sOpened, sHeld,
         RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu, RG.library, n[RGPartSearch], n[RGPartPod], RG.widgets, n[RGPartWidget], n[RGPartPlate], sZooms, sCrossed, sLibrary, RG.lockScreen, n[RGPartButton], sButtons] stringByAppendingString:more];
 }
