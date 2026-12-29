@@ -50,6 +50,8 @@ void RGStartTaps(void);      // RGTaps.m: circles under the fingers, if switched
 // RGHome.m
 void RGStartHome(void);      // in SpringBoard
 void RGStartLockClock(void); // in SpringBoard, RGLockClock.x
+void RGStartPower(void);     // in SpringBoard, RGPower.x
+NSString *RGPowerNote(void);
 void RGRefreshLockClock(void);
 NSString *RGLockClockNote(void);
 

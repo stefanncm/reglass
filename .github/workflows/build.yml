@@ -101,6 +101,7 @@ jobs:
             ARCH=$(sed -n 's/^Architecture: //p' deb/control)
             if [ "$ARCH" != "$want" ]; then echo "::error::$scheme deb has Architecture $ARCH, expected $want"; exit 1; fi
             python3 "$RUNNER_TEMP/check_arm64e.py" chk
+            tar -tvzf deb/data.tar.gz | grep -E '^-rws.*reglass-restart$' || { echo "::error::reglass-restart may not run as root in the $scheme deb"; exit 1; }
             VER=$(sed -n 's/^Version: //p' deb/control)
             cp "$DEB" "out/Reglass_${VER}_${scheme}_${ARCH}.deb"
           }

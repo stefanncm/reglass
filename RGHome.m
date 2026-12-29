@@ -220,6 +220,7 @@ void RGStartHome(void) {
     notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); Recorder(); if (sAllowed) { RGStartTaps(); RGRefreshHomeGlass(); RGRefreshLockClock(); RGRefreshIcons(); } });
     if (sAllowed) RGStartTaps();
     if (sAllowed) RGStartHomeGlass();
+    if (sAllowed) RGStartPower();
     if (sAllowed) RGStartLockClock();
     if (sAllowed) RGStartIcons();
     if (sAllowed) RGStartHomePops();
