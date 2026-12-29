@@ -99,7 +99,7 @@ static NSString *Plain(NSString *n) {   // the ones without a name of their own
     return [[last substringToIndex:1].uppercaseString stringByAppendingString:[last substringFromIndex:1]];
 }
 static NSString *Symbol(NSString *n) {
-    NSArray *d = @[ @[ @"connectivity", @"antenna.radiowaves.left.and.right" ], @[ @"mediaremote", @"play.fill" ], @[ @"nowplaying", @"play.fill" ], @[ @"orientation", @"lock.rotation" ], @[ @"audio", @"speaker.wave.2.fill" ], @[ @"volume", @"speaker.wave.2.fill" ], @[ @"display", @"sun.max.fill" ], @[ @"brightness", @"sun.max.fill" ], @[ @"mirroring", @"rectangle.on.rectangle" ], @[ @"airplay", @"rectangle.on.rectangle" ], @[ @"donotdisturb", @"moon.fill" ], @[ @"focus", @"moon.fill" ], @[ @"home", @"house.fill" ] ];
+    NSArray *d = @[ @[ @"flashlight", @"flashlight.off.fill" ], @[ @"connectivity", @"antenna.radiowaves.left.and.right" ], @[ @"mediaremote", @"play.fill" ], @[ @"nowplaying", @"play.fill" ], @[ @"orientation", @"lock.rotation" ], @[ @"audio", @"speaker.wave.2.fill" ], @[ @"volume", @"speaker.wave.2.fill" ], @[ @"display", @"sun.max.fill" ], @[ @"brightness", @"sun.max.fill" ], @[ @"mirroring", @"rectangle.on.rectangle" ], @[ @"airplay", @"rectangle.on.rectangle" ], @[ @"donotdisturb", @"moon.fill" ], @[ @"focus", @"moon.fill" ], @[ @"home", @"house.fill" ] ];
     NSString *l = n.lowercaseString; for (NSArray *k in d) if ([l containsString:k[0]]) return k[1];
     return @"square.grid.2x2.fill";
 }
@@ -126,7 +126,8 @@ static NSArray<RGControl *> *Others(void) {
         NSBundle *b = [u isKindOfClass:NSURL.class] ? [NSBundle bundleWithURL:u] : nil;
         NSString *t = [b objectForInfoDictionaryKey:@"CFBundleDisplayName"];
         c.name = [t isKindOfClass:NSString.class] && t.length ? t : Plain(n);
-        c.icon = b ? [UIImage imageNamed:@"SettingsIcon" inBundle:b compatibleWithTraitCollection:nil] : nil; c.symbol = Symbol(n);
+        c.icon = b ? [UIImage imageNamed:@"SettingsIcon" inBundle:b compatibleWithTraitCollection:nil] : nil; for (NSString *k in @[ @"Icon", @"icon", @"AppIcon", @"ModuleIcon" ]) if (b && !c.icon) c.icon = [UIImage imageNamed:k inBundle:b compatibleWithTraitCollection:nil];
+        c.symbol = Symbol(n);
         [out addObject:c];
     }
     [out sortUsingComparator:^NSComparisonResult(RGControl *a, RGControl *b) { return [a.name localizedCaseInsensitiveCompare:b.name]; }];
@@ -183,7 +184,7 @@ static void CloseAdd(void) {
         UIControl *b = [[UIControl alloc] initWithFrame:CGRectMake(12 + step * (i % 4), 8 + tall * (i / 4), step, tall)]; b.tag = k; i++;
         UIView *disc = [[UIView alloc] initWithFrame:CGRectMake(step / 2 - 32, 4, 64, 64)]; disc.backgroundColor = [UIColor colorWithWhite:1 alpha:.2]; disc.layer.cornerRadius = 32; disc.userInteractionEnabled = NO; [b addSubview:disc];
         UIImageView *im = [[UIImageView alloc] initWithFrame:CGRectMake(15, 15, 34, 34)]; im.contentMode = UIViewContentModeScaleAspectFit; im.tintColor = UIColor.whiteColor;
-        im.image = c.icon ?: [UIImage systemImageNamed:c.symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:24 weight:UIImageSymbolWeightMedium]]; if (!c.icon) im.contentMode = UIViewContentModeCenter; [disc addSubview:im];
+        im.image = c.icon ?: [UIImage systemImageNamed:c.symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:24 weight:UIImageSymbolWeightMedium]]; if (!c.icon) im.contentMode = UIViewContentModeCenter; else { im.layer.cornerRadius = 8; im.layer.cornerCurve = kCACornerCurveContinuous; im.clipsToBounds = YES; } [disc addSubview:im];
         UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(2, 72, step - 4, 32)]; l.numberOfLines = 2; l.textAlignment = NSTextAlignmentCenter; l.font = [UIFont systemFontOfSize:12]; l.textColor = [UIColor colorWithWhite:1 alpha:.75]; l.text = c.name; CGSize z = [l sizeThatFits:CGSizeMake(step - 4, 32)]; l.frame = CGRectMake(2, 72, step - 4, MIN(z.height, 32)); [b addSubview:l];
         b.isAccessibilityElement = YES; b.accessibilityLabel = c.name; b.accessibilityTraits = UIAccessibilityTraitButton;
         [b addTarget:self action:@selector(take:) forControlEvents:UIControlEventTouchUpInside]; [_list addSubview:b];
@@ -202,6 +203,10 @@ static void CloseAdd(void) {
 static RGEditView *sEdit; static __weak UIViewController *sOver; static UIView *sSlots; static CFTimeInterval sEnded; static BOOL sClips;
 static const CGFloat kLift = 46;   // the grid goes up where the status bar was
 static void EndEdit(BOOL calm);
+// iOS puts the grid back at its place whenever it lays Control Center out. (With a transform, as in 0.3.21, only the outlines went up.)
+static BOOL sLifted; static CGFloat sTop;
+static CGRect Lifted(UIView *g, CGRect f) { if (sLifted && g == Grid()) f.origin.y = sTop - kLift; return f; }
+static void Lift(BOOL up) { UIScrollView *g = Grid(); CGRect f = g.frame; sLifted = up; f.origin.y = up ? sTop - kLift : sTop; g.frame = f; }
 
 static void Settle(BOOL calm) {   // everything to its place, with what is drawn around it
     UIScrollView *g = Grid(); [g setNeedsLayout];
@@ -380,7 +385,7 @@ void RGStartEdit(UIViewController *over) {
         RGEditView *e = [[RGEditView alloc] initWithFrame:v.bounds]; sEdit = e; [v addSubview:e];
         // the free cells
         [sSlots removeFromSuperview]; sSlots = [[UIView alloc] initWithFrame:g.frame]; sSlots.bounds = (CGRect){ g.bounds.origin, g.frame.size }; sSlots.userInteractionEnabled = NO; sSlots.alpha = 0; sClips = g.clipsToBounds; g.clipsToBounds = NO; [g.superview insertSubview:sSlots belowSubview:g];
-        g.transform = CGAffineTransformMakeTranslation(0, -kLift); int rows = MIN(MAX([e rows], 1), 14); g.transform = CGAffineTransformIdentity;
+        sTop = g.frame.origin.y; __block int rows = 1; [UIView performWithoutAnimation:^{ Lift(YES); rows = MIN(MAX([e rows], 1), 14); Lift(NO); }];
         for (int i = 0; i < rows * kColumns; i++) {
             RGRect2 c = { { (unsigned long long)(i % kColumns), (unsigned long long)(i / kColumns) }, { 1, 1 } }; UIView *o = [[UIView alloc] initWithFrame:FrameOf(c)];
             o.backgroundColor = [UIColor colorWithWhite:1 alpha:.055]; o.layer.cornerRadius = o.bounds.size.width / 2; [sSlots addSubview:o];
@@ -388,16 +393,16 @@ void RGStartEdit(UIViewController *over) {
         [e place]; for (UIView *k in e.subviews) k.alpha = 0;
         [[UIImpactFeedbackGenerator new] impactOccurred];
         [UIView animateWithDuration:.38 delay:0 usingSpringWithDamping:.86 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-            Around(0); CGAffineTransform up = CGAffineTransformMakeTranslation(0, -kLift); g.transform = up; sSlots.transform = up; sSlots.alpha = 1;
+            Around(0); Lift(YES); sSlots.transform = CGAffineTransformMakeTranslation(0, -kLift); sSlots.alpha = 1;
             [e place]; for (UIView *k in e.subviews) k.alpha = 1;
         } completion:nil];
     });
 }
 static void EndEdit(BOOL calm) {
     RGEditView *e = sEdit; if (!e) return; if (sPlaces.count) Keep(); sEdit = nil; sDragged = nil; sEnded = CACurrentMediaTime(); UIView *slots = sSlots; sSlots = nil; UIScrollView *g = Grid();
-    CloseAdd(); Store(); e.userInteractionEnabled = NO;
+    CloseAdd(); Store(); e.userInteractionEnabled = NO; sLifted = NO;
     for (UIView *t in Tiles()) { t.layer.sublayerTransform = CATransform3DIdentity; if (t.alpha < 1) t.alpha = 1; }
-    void (^go)(void) = ^{ Around(1); g.transform = CGAffineTransformIdentity; slots.transform = CGAffineTransformIdentity; slots.alpha = 0; e.alpha = 0; };
+    void (^go)(void) = ^{ Around(1); if (g) { Lift(NO); [e place]; } slots.transform = CGAffineTransformIdentity; slots.alpha = 0; e.alpha = 0; };
     void (^end)(BOOL) = ^(BOOL f) { if (!sEdit) g.clipsToBounds = sClips; [e removeFromSuperview]; [slots removeFromSuperview]; };
     if (calm) [UIView animateWithDuration:.34 delay:0 usingSpringWithDamping:.9 initialSpringVelocity:0 options:0 animations:go completion:end]; else { [UIView performWithoutAnimation:go]; end(YES); }
 }
@@ -425,6 +430,9 @@ void RGWatchHold(UIViewController *over) {
 }
 
 %group Edit
+%hook CCUIModuleCollectionView
+- (void)setFrame:(CGRect)f { %orig(Lifted((UIView *)self, f)); }
+%end
 %hook CCUIControlCenterPositionProvider
 - (void)regenerateRectsWithOrderedIdentifiers:(NSArray *)ids orderedSizes:(NSArray *)sizes {
     objc_setAssociatedObject(self, &kOrder, [ids isKindOfClass:NSArray.class] ? ids.copy : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -450,7 +458,7 @@ NSString *RGEditNote(void) { return [NSString stringWithFormat:@"control places 
 
 void RGStartEditor(void) {
     if (!RG.controlCenter) return;
-    NSDictionary *need = @{ @"CCUIControlCenterPositionProvider" : @[ @"regenerateRectsWithOrderedIdentifiers:orderedSizes:", @"layoutRectForIdentifier:", @"layoutSize" ], @"CCUILayoutView" : @[ @"frameForLayoutRect:", @"subviewsToLayout" ], @"CCUIContentModuleContainerView" : @[ @"moduleIdentifier" ] };
+    NSDictionary *need = @{ @"CCUIControlCenterPositionProvider" : @[ @"regenerateRectsWithOrderedIdentifiers:orderedSizes:", @"layoutRectForIdentifier:", @"layoutSize" ], @"CCUILayoutView" : @[ @"frameForLayoutRect:", @"subviewsToLayout" ], @"CCUIContentModuleContainerView" : @[ @"moduleIdentifier" ], @"CCUIModuleCollectionView" : @[ @"setFrame:" ] };
     for (NSString *n in need) for (NSString *s in need[n]) if (!class_getInstanceMethod(NSClassFromString(n), NSSelectorFromString(s))) return;
     Method m = class_getInstanceMethod(NSClassFromString(@"CCUIControlCenterPositionProvider"), @selector(layoutRectForIdentifier:)); char *t = method_copyReturnType(m); NSUInteger size = 0; NSGetSizeAndAlignment(t, &size, NULL); free(t);
     if (size != sizeof(RGRect2)) return;   // another iOS, another grid
