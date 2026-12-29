@@ -32,6 +32,16 @@ static UISlider *FindSlider(UIView *v) {
     [self presentViewController:a animated:YES completion:nil];
 }
 
+- (void)resetControls {
+    CFPreferencesSetValue(CFSTR("ccPlaces"), NULL, (__bridge CFStringRef)kDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSetValue(CFSTR("ccHidden"), NULL, (__bridge CFStringRef)kDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize((__bridge CFStringRef)kDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    notify_post("com.stefanncm.reglass.ccreset");
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Done" message:@"All controls are back where iOS puts them." preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
 // ------------------------------- a live value at the right end of slider titles (from GlassKit 27) ---
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {

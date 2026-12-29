@@ -174,6 +174,7 @@ static void OpenPower(UIView *from) {
 // ------------------------------------------------------------- the button ---
 
 @interface RGPowerButton : UIControl
+@property (nonatomic) BOOL plus;   // the other corner: a tap starts the editing
 @end
 @implementation RGPowerButton { UIView *_disc; UIImageView *_sign; UIImpactFeedbackGenerator *_tap, *_hold; }
 - (instancetype)initWithFrame:(CGRect)f {
@@ -195,39 +196,47 @@ static void OpenPower(UIView *from) {
 - (void)size:(CGFloat)k { [UIView animateWithDuration:.4 delay:0 usingSpringWithDamping:.5 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{ self->_disc.transform = CGAffineTransformMakeScale(k, k); } completion:nil]; }
 - (void)down { [_tap prepare]; [_tap impactOccurred]; [self size:1.4]; }
 - (void)up { [self size:1]; }
-- (void)held:(UILongPressGestureRecognizer *)g { if (g.state != UIGestureRecognizerStateBegan) return; [_hold impactOccurred]; [self size:1]; TRY(OpenPower(self)); }
+- (void)setPlus:(BOOL)y {
+    _plus = y; if (!y) return;
+    _sign.image = [UIImage systemImageNamed:@"plus" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightSemibold]]; self.accessibilityLabel = @"Edit Controls"; self.accessibilityHint = nil;
+    [self addTarget:self action:@selector(edit) forControlEvents:UIControlEventTouchUpInside];
+}
+- (void)edit { for (UIResponder *r = self; r; r = r.nextResponder) if ([NSStringFromClass(r.class) hasPrefix:@"CCUIModularControlCenter"]) { TRY(RGStartEdit((UIViewController *)r)); return; } }
+- (void)held:(UILongPressGestureRecognizer *)g { if (g.state != UIGestureRecognizerStateBegan) return; if (_plus) { [self size:1]; [self edit]; return; } [_hold impactOccurred]; [self size:1]; TRY(OpenPower(self)); }
 @end
 
-static char kButton;
+static char kButton, kPlus;
 static __weak UIView *sHead;
 static double sOpen = 1;   // how far Control Center is open, once that is known: 0 to 1
 static CGFloat Seen(void) { double t = MIN(MAX((sOpen - .15) / .6, 0), 1); return t * t * (3 - 2 * t); }
 // It sits in the head of Control Center. As on iOS 27 it stays where it is while everything else slides, and only fades.
 // (0.3.20 did what the status bar there does, but on a phone with an island that never fades.)
-static void Along(UIView *head) {
-    RGPowerButton *b = objc_getAssociatedObject(head, &kButton);
+static void Corner(UIView *head, char *key, BOOL plus) {
+    RGPowerButton *b = objc_getAssociatedObject(head, key);
     if (!On()) { b.hidden = YES; return; }
-    if (!b) { b = [RGPowerButton new]; b.alpha = Seen(); objc_setAssociatedObject(head, &kButton, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    if (!b) { b = [RGPowerButton new]; if (plus) b.plus = YES; b.alpha = Seen(); objc_setAssociatedObject(head, key, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     if (b.superview != head) { [head addSubview:b]; sHead = head; }
     CGSize z = head.bounds.size; CGFloat top = head.window.safeAreaInsets.top;
     CGFloat y = top > 55 ? 30 : top > 30 ? 26 : 21.5, x = top > 30 ? 47 : 24;   // 1.5 mm further in than in 0.3.20
-    CGRect r = CGRectMake(z.width - x - 26, y - 26, 52, 52);
     if (!CGRectEqualToRect(b.bounds, CGRectMake(0, 0, 52, 52))) b.bounds = CGRectMake(0, 0, 52, 52);
-    CGPoint c = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)); if (!CGPointEqualToPoint(b.center, c)) b.center = c;
+    CGPoint c = CGPointMake(plus ? x : z.width - x, y); if (!CGPointEqualToPoint(b.center, c)) b.center = c;
     b.hidden = z.width > z.height && z.height > 200;
-    if (head.subviews.lastObject != b) [head bringSubviewToFront:b];
 }
+static void Along(UIView *head) { Corner(head, &kButton, NO); Corner(head, &kPlus, YES); }
 static void Opened(id state) {
     SEL p = NSSelectorFromString(@"clampedPresentationProgress"), i = NSSelectorFromString(@"isInteractive");
     if (![state respondsToSelector:p]) return;
     sOpen = ((double (*)(id, SEL))objc_msgSend)(state, p);
-    UIView *b = sHead ? objc_getAssociatedObject(sHead, &kButton) : nil; CGFloat a = Seen(); if (!b) return;
-    if ([state respondsToSelector:i] && ((BOOL (*)(id, SEL))objc_msgSend)(state, i)) [UIView performWithoutAnimation:^{ b.alpha = a; }];   // with the finger
-    else [UIView animateWithDuration:.22 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{ b.alpha = a; } completion:nil];
+    if (sOpen < .9) RGStopEdit();   // Control Center is going away
+    UIView *b = sHead ? objc_getAssociatedObject(sHead, &kButton) : nil, *c = sHead ? objc_getAssociatedObject(sHead, &kPlus) : nil; CGFloat a = Seen(); if (!b) return;
+    if ([state respondsToSelector:i] && ((BOOL (*)(id, SEL))objc_msgSend)(state, i)) [UIView performWithoutAnimation:^{ b.alpha = a; c.alpha = a; }];   // with the finger
+    else [UIView animateWithDuration:.22 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{ b.alpha = a; c.alpha = a; } completion:nil];
 }
-static BOOL OnButton(UIGestureRecognizer *g) {
-    UIView *b = sHead ? objc_getAssociatedObject(sHead, &kButton) : nil;
-    return b && !b.hidden && b.alpha > .1 && b.window && [g isKindOfClass:UIGestureRecognizer.class] && [b pointInside:[g locationInView:b] withEvent:nil];
+static BOOL OnButton(UIGestureRecognizer *g) {   // or everything is being edited: a tap or a stroke doesn't close it then
+    if (RGEditing()) return YES;
+    if (!sHead || ![g isKindOfClass:UIGestureRecognizer.class]) return NO;
+    for (int i = 0; i < 2; i++) { UIView *b = objc_getAssociatedObject(sHead, i ? &kPlus : &kButton); if (b && !b.hidden && b.alpha > .1 && b.window && [b pointInside:[g locationInView:b] withEvent:nil]) return YES; }
+    return NO;
 }
 NSString *RGPowerNote(void) {
     UIView *h = sHead, *b = h ? objc_getAssociatedObject(h, &kButton) : nil;
@@ -238,22 +247,25 @@ NSString *RGPowerNote(void) {
 %hook CCUIHeaderPocketView
 - (void)layoutSubviews { %orig; TRY(Along((UIView *)self)); }
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
-    RGPowerButton *b = objc_getAssociatedObject(self, &kButton);
-    if (b && b.superview == (UIView *)self && !b.hidden && b.alpha > .5 && [b pointInside:[b convertPoint:p fromView:(UIView *)self] withEvent:e]) return b;
+    for (int i = 0; i < 2; i++) {
+        RGPowerButton *b = objc_getAssociatedObject(self, i ? &kPlus : &kButton);
+        if (b && b.superview == (UIView *)self && !b.hidden && b.alpha > .5 && [b pointInside:[b convertPoint:p fromView:(UIView *)self] withEvent:e]) return b;
+    }
     return %orig;
 }
 %end
 %hook CCUIModularControlCenterOverlayViewController
-- (void)_updatePresentationForTransitionState:(id)s withCompletionHander:(id)h { %orig; TRY(Opened(s)); }
+- (void)_updatePresentationForTransitionState:(id)s withCompletionHander:(id)h { %orig; TRY(Opened(s)); TRY(RGWatchHold((UIViewController *)self)); }
 - (BOOL)_dismissalTapGestureRecognizerShouldBegin:(id)g { if (OnButton(g)) return NO; return %orig; }
 - (BOOL)_dismissalPanGestureRecognizerShouldBegin:(id)g { if (OnButton(g)) return NO; return %orig; }
+- (BOOL)_dismissalFlickGestureRecognizerShouldBegin:(id)g { if (OnButton(g)) return NO; return %orig; }
 %end
 %end
 
 void RGStartPower(void) {
     if (!RG.controlCenter) return;
     if (!NSClassFromString(@"CCUIHeaderPocketView")) dlopen("/System/Library/PrivateFrameworks/ControlCenterUI.framework/ControlCenterUI", RTLD_LAZY);
-    NSDictionary *need = @{ @"CCUIHeaderPocketView" : @[ @"layoutSubviews", @"hitTest:withEvent:" ], @"CCUIModularControlCenterOverlayViewController" : @[ @"_updatePresentationForTransitionState:withCompletionHander:", @"_dismissalTapGestureRecognizerShouldBegin:", @"_dismissalPanGestureRecognizerShouldBegin:" ] };
+    NSDictionary *need = @{ @"CCUIHeaderPocketView" : @[ @"layoutSubviews", @"hitTest:withEvent:" ], @"CCUIModularControlCenterOverlayViewController" : @[ @"_updatePresentationForTransitionState:withCompletionHander:", @"_dismissalTapGestureRecognizerShouldBegin:", @"_dismissalPanGestureRecognizerShouldBegin:", @"_dismissalFlickGestureRecognizerShouldBegin:" ] };
     for (NSString *n in need) for (NSString *s in need[n]) if (!class_getInstanceMethod(NSClassFromString(n), NSSelectorFromString(s))) return;
     %init(Power);
 }

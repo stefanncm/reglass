@@ -632,6 +632,20 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
+			<string>Hold an empty spot in Control Center, or tap +, to move, remove and add controls. This puts all of them back where iOS has them.</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>resetControls</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Reset Control Center Layout</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
 			<string>Shows a circle where your fingers touch, for screen recordings. Never on the keyboard or the passcode.</string>
 		</dict>
 		<dict>

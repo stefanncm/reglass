@@ -52,6 +52,17 @@ void RGStartHome(void);      // in SpringBoard
 void RGStartLockClock(void); // in SpringBoard, RGLockClock.x
 void RGStartPower(void);     // in SpringBoard, RGPower.x
 NSString *RGPowerNote(void);
+// Control Center: which controls there are (RGHomeGlass.x), and editing them (RGEdit.x)
+UIViewController *RGModules(void);
+BOOL RGForCalls(NSString *identifier);
+void RGRebuildModules(void);
+void RGStartEditor(void);
+BOOL RGTileHidden(NSString *identifier);
+BOOL RGEditing(void);
+void RGStartEdit(UIViewController *over);
+void RGStopEdit(void);
+void RGWatchHold(UIViewController *over);
+NSString *RGEditNote(void);
 void RGRefreshLockClock(void);
 NSString *RGLockClockNote(void);
 

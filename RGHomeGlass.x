@@ -679,7 +679,7 @@ static BOOL ForCalls(id instance) {
 static NSArray *WithoutCalls(NSArray *all) {
     if (![all isKindOfClass:NSArray.class]) return all;
     NSMutableArray *k = [NSMutableArray new], *names = [NSMutableArray new];
-    for (id i in all) { BOOL c = ForCalls(i); [names addObject:[NSString stringWithFormat:@"%@%@", Got(Got(i, @"metadata"), @"moduleIdentifier"), c ? @"*" : @""]]; if (!c || sUsed || !CCOn()) [k addObject:i]; }
+    for (id i in all) { BOOL c = ForCalls(i); [names addObject:[NSString stringWithFormat:@"%@%@", Got(Got(i, @"metadata"), @"moduleIdentifier"), c ? @"*" : @""]]; if ((!c || sUsed || !CCOn()) && !(CCOn() && RGTileHidden(Got(Got(i, @"metadata"), @"moduleIdentifier")))) [k addObject:i]; }
     sTileNames = [names componentsJoinedByString:@" "];
     if ([sTileNames containsString:@"*"]) sBuilt = sUsed;
     return k.count == all.count ? all : k;
@@ -694,6 +694,12 @@ static void LookAtUse(void) {   // main thread only
     sBuilt = sUsed;
     id manager = Got(NSClassFromString(@"CCUIModuleInstanceManager"), @"sharedInstance");
     if (manager) ((void (*)(id, SEL, id))objc_msgSend)(v, anew, manager);
+}
+UIViewController *RGModules(void) { return sModules; }
+BOOL RGForCalls(NSString *n) { return n && [sCallTiles containsObject:n]; }
+void RGRebuildModules(void) {   // Control Center asks again which controls there are
+    UIViewController *v = sModules; SEL anew = NSSelectorFromString(@"moduleInstancesChangedForModuleInstanceManager:"); id manager = Got(NSClassFromString(@"CCUIModuleInstanceManager"), @"sharedInstance");
+    if (v.isViewLoaded && manager && [v respondsToSelector:anew]) ((void (*)(id, SEL, id))objc_msgSend)(v, anew, manager);
 }
 static NSString *CallNote(void) { return [NSString stringWithFormat:@"microphone or camera used %d, built with %d, tiles %@", sUsed, sBuilt, sTileNames]; }
 
@@ -1501,5 +1507,5 @@ NSString *RGHomeGlassNote(void) {
     for (RGPane *p in sPanes.allObjects) if (p.window) n[p.part]++;
     NSString *more = [NSString stringWithFormat:@"\npill %@\nwidgets elsewhere:\n%@", [sPill componentsJoinedByString:@", "] ?: @"-", [sElsewhere.array componentsJoinedByString:@"\n"] ?: @"-"];
     return [[NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d stacks %d held %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d, library %d panes %d+%d widgets %d panes %d+%d copies %d %d hooks %@, lock screen %d panes %d hooks %@", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote], sOpened, sHeld,
-        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu, RG.library, n[RGPartSearch], n[RGPartPod], RG.widgets, n[RGPartWidget], n[RGPartPlate], sZooms, sCrossed, sLibrary, RG.lockScreen, n[RGPartButton], sButtons] stringByAppendingFormat:@"%@\n%@\n%@", more, CallNote(), RGPowerNote()];
+        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu, RG.library, n[RGPartSearch], n[RGPartPod], RG.widgets, n[RGPartWidget], n[RGPartPlate], sZooms, sCrossed, sLibrary, RG.lockScreen, n[RGPartButton], sButtons] stringByAppendingFormat:@"%@\n%@\n%@\n%@", more, CallNote(), RGPowerNote(), RGEditNote()];
 }
