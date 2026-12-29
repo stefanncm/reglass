@@ -774,13 +774,28 @@ CGFloat RGModified(CALayer *l, int *count) {
         for (id m in list) {
             if (![m respondsToSelector:key] || ![m respondsToSelector:value] || ([m respondsToSelector:on] && !((BOOL (*)(id, SEL))objc_msgSend)(m, on))) continue;
             NSString *k = ((id (*)(id, SEL))objc_msgSend)(m, key); id v = ((id (*)(id, SEL))objc_msgSend)(m, value);
-            CGFloat is, at;
+            CGFloat is, at; BOOL size = NO;
             if ([k isEqualToString:@"position"] && [v isKindOfClass:NSValue.class] && !strcmp([v objCType], @encode(CGPoint))) { is = [v CGPointValue].y; at = l.position.y; }
             else if ([k isEqualToString:@"position.y"] && [v isKindOfClass:NSNumber.class]) { is = [v doubleValue]; at = l.position.y; }
             else if ([k isEqualToString:@"transform.translation.y"] && [v isKindOfClass:NSNumber.class]) { is = [v doubleValue]; at = l.transform.m42; }
-            else continue;
+            else {
+                // Its height, too: a layer grows around its middle, so half of what it is taller goes up. A stack of notifications
+                // that opens or closes is moved by both, and the clock was 92 points ahead of the notifications (0.3.15).
+                at = l.bounds.size.height; const char *t = [v isKindOfClass:NSValue.class] ? [v objCType] : "";
+                if ([k isEqualToString:@"bounds"] && !strcmp(t, @encode(CGRect))) is = [v CGRectValue].size.height;
+                else if ([k isEqualToString:@"bounds.size"] && !strcmp(t, @encode(CGSize))) is = [v CGSizeValue].height;
+                else if ([k isEqualToString:@"bounds.size.height"] && [v isKindOfClass:NSNumber.class]) is = [v doubleValue];
+                else {
+                    static NSMutableSet *told; if (!told) told = [NSMutableSet new];
+                    NSString *n = [NSString stringWithFormat:@"%@ %s", k, t];
+                    if (RGRecording && told.count < 20 && ![told containsObject:n]) { [told addObject:n]; RGRec([@"iOS also moves: " stringByAppendingString:n]); }
+                    continue;
+                }
+                size = YES;
+            }
             BOOL add = [m respondsToSelector:adds] && ((BOOL (*)(id, SEL))objc_msgSend)(m, adds);
-            y += add ? is : is - at; if (count) (*count)++;
+            CGFloat d = add ? is : is - at;
+            y += size ? -d * l.anchorPoint.y : d; if (count) (*count)++;
         }
     } @catch (NSException *e) {}
     return y;
