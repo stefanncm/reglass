@@ -29,6 +29,7 @@ static NSArray *Full(void) {
     [x setValue:((NSValue *(*)(Class, SEL, RGFull))objc_msgSend)(NSValue.class, wrap, m) forKey:@"inputColorMatrix"];
     return f = @[ x ];
 }
+static NSArray *Faint(void) { static NSArray *f; if (!f) f = RGOneColour(.37); return f; }   // switched off: as the grey tick
 static void Hide(UIView *v, BOOL y) {   // out of sight; it still answers to a finger
     BOOL is = [v.layer.mask.name isEqualToString:@"RGHide"]; if (is == y) return;
     if (y) { CALayer *m = [CALayer layer]; m.name = @"RGHide"; v.layer.mask = m; } else v.layer.mask = nil;
@@ -84,19 +85,24 @@ static void Clear(UIView *bar) {   // iOS's own look again
     UIView *in = Of(bar, @"mainToolbarContainer"); NSMutableArray *all = [in.subviews mutableCopy]; for (UIView *k in in.subviews) [all addObjectsFromArray:k.subviews];
     for (UIView *k in all) {
         Hide(k, NO); Back(k);
-        if ([k isKindOfClass:cButton]) { UIImageView *i = ((UIButton *)k).imageView; if (i.layer.filters == Full() && i.layer.filters) i.layer.filters = nil; UIView *t = Of(k, @"selectionIndicator"); if (t) Back(t); }
+        if (cExtra && [k isKindOfClass:cExtra] && k.layer.filters) { k.layer.filters = nil; k.layer.backgroundColor = nil; k.layer.cornerRadius = 0; }
+        if ([k isKindOfClass:cButton]) { UIImageView *i = ((UIButton *)k).imageView; if (i.layer.filters && (i.layer.filters == Full() || i.layer.filters == Faint())) i.layer.filters = nil; UIView *t = Of(k, @"selectionIndicator"); if (t) Back(t); }
     }
 }
 
-static void Capsule(NSArray<UIButton *> *buttons, RGGlassView *g, UIView *bar, UIView *in, CGFloat x, CGFloat w, CGFloat y) {
-    NSUInteger n = buttons.count; if (!n) { g.hidden = YES; return; }
+// Its share of a capsule. The one for the depth in Portrait grows with the number it shows.
+static CGFloat Share(UIView *b) { return [b isKindOfClass:cButton] ? kEach : MAX(kEach, b.bounds.size.width + 6); }
+static CGFloat Wide(NSArray<UIView *> *a) { CGFloat w = 0; for (UIView *b in a) w += Share(b); return w ? w + kRound - kEach : 0; }
+static void Capsule(NSArray<UIControl *> *buttons, RGGlassView *g, UIView *bar, UIView *in, CGFloat x, CGFloat w, CGFloat y) {
+    if (!buttons.count) { g.hidden = YES; return; }
     Put(g, bar, in, CGRectMake(x, y - kRound / 2, w, kRound), 1);
-    for (NSUInteger i = 0; i < n; i++) {
-        CGPoint p = [bar convertPoint:CGPointMake(n == 1 ? x + w / 2 : x + kRound / 2 + (w - kRound) * i / (n - 1), y) toView:in]; Move(buttons[i], p.x, p.y);
-        UIImageView *s = buttons[i].imageView; if (s && s.layer.filters != Full()) s.layer.filters = Full();
+    CGFloat all = Wide(buttons), k = all > 0 ? w / all : 1, at = x - (kEach - kRound) / 2 * k;
+    for (UIControl *b in buttons) {
+        CGFloat one = Share(b) * k; CGPoint p = [bar convertPoint:CGPointMake(at + one / 2, y) toView:in]; at += one; Move(b, p.x, p.y);
+        if (![b isKindOfClass:cButton]) continue;
+        UIImageView *s = ((UIButton *)b).imageView; NSArray *f = b.enabled ? Full() : Faint(); if (s && s.layer.filters != f) s.layer.filters = f;
     }
 }
-static CGFloat Wide(NSUInteger n) { return n < 2 ? n * kRound : kRound + (n - 1) * kEach; }
 
 static void Top(UIView *bar) {
     NSArray<UIView *> *ends = Notches(bar); UIView *in = Of(bar, @"mainToolbarContainer");
@@ -104,16 +110,18 @@ static void Top(UIView *bar) {
     [bar layoutIfNeeded]; [in layoutIfNeeded];
     CGFloat w = bar.bounds.size.width, y = CGRectGetMidY(in.frame); if (y < kRound / 2) { Clear(bar); return; }
     RGEditRow *r = RowOf(bar, 4); if (!r.cross) { r.cross = Symbol(bar); r.tick = Symbol(bar); }
-    NSMutableArray<UIButton *> *left = [NSMutableArray new], *right = [NSMutableArray new];
+    NSMutableArray<UIControl *> *left = [NSMutableArray new], *right = [NSMutableArray new];
     for (UIView *k in in.subviews) {
         if (k.hidden || k.alpha < .02 || k.bounds.size.width < 4) continue;
-        if ([k isKindOfClass:cButton]) [k.center.x < in.bounds.size.width / 2 ? left : right addObject:(UIButton *)k];
-        else if ([k isKindOfClass:UILabel.class]) Hide(k, YES);   // the name of the page
-        else if (cExtra && [k isKindOfClass:cExtra]) Move(k, k.center.x, [bar convertPoint:CGPointMake(0, y + kRound / 2 + 26) toView:in].y);   // Auto in Crop: on the picture, as there
+        if ([k isKindOfClass:UILabel.class]) Hide(k, YES);   // the name of the page
+        else if (cExtra && [k isKindOfClass:cExtra]) {   // Auto in Crop, Portrait: on the picture, as there. Dark behind it, or a bright one swallows it
+            Move(k, k.center.x, [bar convertPoint:CGPointMake(0, y + kRound / 2 + 26) toView:in].y);
+            if (k.layer.filters != Full()) { k.layer.filters = Full(); k.layer.backgroundColor = [UIColor colorWithWhite:0 alpha:.36].CGColor; k.layer.cornerRadius = 5; }
+        } else if ([k isKindOfClass:UIControl.class]) [k.center.x < in.bounds.size.width / 2 ? left : right addObject:(UIControl *)k];
     }
     NSComparator order = ^NSComparisonResult(UIView *a, UIView *b) { return [@(a.center.x) compare:@(b.center.x)]; };
     [left sortUsingComparator:order]; [right sortUsingComparator:order];
-    CGFloat from = kSide + kRound + kApart, to = w - from, lw = Wide(left.count), rw = Wide(right.count), room = to - from - (lw && rw ? 8 : 0);
+    CGFloat from = kSide + kRound + kApart, to = w - from, lw = Wide(left), rw = Wide(right), room = to - from - (lw && rw ? 8 : 0);
     if (lw + rw > room) { CGFloat k = room / (lw + rw); lw = floor(lw * k); rw = floor(rw * k); }
     Capsule(left, r.glass[1], bar, in, from, lw, y); Capsule(right, r.glass[2], bar, in, to - rw, rw, y);
     // The two at the ends. Theirs is drawn new: iOS paints the words into a picture.

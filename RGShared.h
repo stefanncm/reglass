@@ -88,6 +88,8 @@ BOOL RGClockResizes(void);                      // the first font only
 BOOL RGAfter(NSString *c, NSString *m, void (^after)(id));
 #define kRGClock  "com.stefanncm.reglass.clock"        // Customise page -> SpringBoard and PosterBoard: the clock as it is being changed
 #define kRGSeen   "com.stefanncm.reglass.poster.seen"  // what of Reglass was reached there
+#define kRGRow    "com.stefanncm.reglass.poster.row"       // Customise page -> PosterBoard: how far down the row of widgets goes
+#define kRGRowMoves "com.stefanncm.reglass.poster.moves"  // PosterBoard can do that
 uint64_t RGGetState(const char *name);
 void RGSetState(const char *name, uint64_t state);
 void RGSendClock(BOOL save, CGFloat lower);     // lower: how far the widgets went down

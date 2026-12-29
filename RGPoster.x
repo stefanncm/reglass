@@ -105,14 +105,14 @@ static RGPosterPage *sPage;
     UIPanGestureRecognizer *_pan; UIPinchGestureRecognizer *_pinch; UITapGestureRecognizer *_tap;
     UIView *_grip; CAShapeLayer *_body, *_light;
     NSTimer *_beat; double _from; CGFloat _one, _lower; CGRect _frame; BOOL _open;
-    __weak UIButton *_done; CADisplayLink *_link; CGFloat _told;
+    __weak UIButton *_done; CADisplayLink *_link; CGFloat _told, _row; BOOL _host;
 }
 
 - (void)open {
     UIView *v = self.root.viewIfLoaded; UIWindow *w = v.window;
     if (!w) return;
     if (!_open) {
-        _open = YES;
+        _open = YES; _row = -1;
         Seen(3);
         RGPosterGuard(YES);
         RGLoadSettings();   // whatever was tried before and not kept is gone
@@ -160,6 +160,10 @@ static RGPosterPage *sPage;
     if (v && fabs(v.layer.sublayerTransform.m42 - y) > .05) v.layer.sublayerTransform = CATransform3DMakeTranslation(0, y, 0);
 }
 
+- (void)row:(CGFloat)y {
+    if (fabs(_row - y) < .2) return; _row = y;
+    RGSetState(kRGRow, 1ULL << 63 | (uint64_t)MIN(MAX(lround(y * 10), 0), 10000)); notify_post(kRGRow);
+}
 - (void)place {
     UIView *v = self.root.viewIfLoaded;
     CGRect ink; CGFloat one;
@@ -179,7 +183,11 @@ static RGPosterPage *sPage;
     _frame = r;
     for (NSString *k in @[ @"complicationRowReticleView", @"complicationRowEmptyStateView" ]) [self lower:ViewIn(self.root, k) by:_lower];
     UIViewController *host = Of(self.root, @"complicationHostViewController");
-    if ([host isKindOfClass:UIViewController.class]) [self lower:host.viewIfLoaded by:_lower];
+    // One layer has both the row under the clock and the line above it (up to 0.3.31 that line came down too, into the clock).
+    // PosterBoard, whose layer it is, takes only the row down; where it can't, all of it goes as before.
+    if (!_host) _host = RGGetState(kRGRowMoves) != 0;
+    if ([host isKindOfClass:UIViewController.class]) [self lower:host.viewIfLoaded by:_host ? 0 : _lower];
+    if (_host) [self row:_lower];
     // The handle lies on the frame's corner.
     id round = Of(box, @"outlineBorderCornerRadius");
     CGFloat q = [round isKindOfClass:NSNumber.class] && [round doubleValue] > 8 && [round doubleValue] < 40 ? [round doubleValue] : 18;
@@ -666,6 +674,31 @@ void RGStartPoster(void) {
 // The places to tap for the widgets lie over the page, where iOS has the widgets: down with them, or they would
 // take the touches for the clock.
 static NSHashTable *sHosts;
+static void RowDown(UIViewController *all) {
+    UIViewController *row = Of(all, @"graphicComplicationContainerViewController"); UIView *v = [row isKindOfClass:UIViewController.class] ? row.viewIfLoaded : nil; if (!v) return;
+    uint64_t s = RGGetState(kRGRow); CGFloat y = s >> 63 && RG.enabled && RG.lockClock ? (s & 0xFFFF) / 10.0 : 0;
+    if (fabs(v.transform.ty - y) > .05) v.transform = CGAffineTransformMakeTranslation(0, y);
+}
+static NSArray *Rows(id host) { id a = Of(host, @"complicationContainerViewControllers"); return [a isKindOfClass:NSHashTable.class] ? [(NSHashTable *)a allObjects] : [a isKindOfClass:NSArray.class] ? a : @[]; }
+static void RowsDown(void) {
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    for (id c in sHosts.allObjects) for (UIViewController *a in Rows(c)) RowDown(a);
+    [CATransaction commit];
+}
+// iOS places the row anew in here, and must find it where it left it.
+static BOOL RowHook(void) {
+    Class c = NSClassFromString(@"PRComplicationContainerViewController"); SEL s = @selector(viewDidLayoutSubviews); Method m = class_getInstanceMethod(c, s);
+    if (!m || m == class_getInstanceMethod(class_getSuperclass(c), s) || ![c instancesRespondToSelector:NSSelectorFromString(@"graphicComplicationContainerViewController")]
+        || ![NSClassFromString(@"PREditingSceneViewController") instancesRespondToSelector:NSSelectorFromString(@"complicationContainerViewControllers")]) return NO;
+    static void (*was)(id, SEL); was = (void (*)(id, SEL))method_getImplementation(m);
+    method_setImplementation(m, imp_implementationWithBlock(^(UIViewController *me) {
+        BOOL ours = NO; TRY(for (id h in sHosts.allObjects) if ([Rows(h) containsObject:me]) ours = YES);
+        if (ours) TRY({ UIViewController *row = Of(me, @"graphicComplicationContainerViewController"); if ([row isKindOfClass:UIViewController.class] && row.viewIfLoaded) row.viewIfLoaded.transform = CGAffineTransformIdentity; });
+        was(me, s);
+        if (ours) TRY(RowDown(me));
+    }));
+    return YES;
+}
 static void HostPlaces(void) {
     CGFloat lower = RGSentLower(RGGetState(kRGClock));
     for (id c in sHosts.allObjects) {
@@ -693,7 +726,14 @@ void RGStartPosterHost(void) {
     NSString *scene = @"PREditingSceneViewController";
     if (!NSClassFromString(scene)) return;
     sHosts = [NSHashTable weakObjectsHashTable];
-    if (RGAfter(scene, @"viewDidLayoutSubviews", ^(id c) { [sHosts addObject:c]; HostPlaces(); })) Seen(6);
+    if (RGAfter(scene, @"viewDidLayoutSubviews", ^(id c) { [sHosts addObject:c]; HostPlaces(); RowsDown(); })) {
+        Seen(6);
+        if (RowHook()) {
+            static int down;
+            notify_register_dispatch(kRGRow, &down, dispatch_get_main_queue(), ^(int t) { TRY(RowsDown()); });
+            RGSetState(kRGRowMoves, 1);
+        }
+    }
     static int token;
     notify_register_dispatch(kRGClock, &token, dispatch_get_main_queue(), ^(int t) { TRY(HostPlaces()); });
 }
