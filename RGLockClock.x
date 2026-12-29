@@ -662,70 +662,7 @@ static BOOL Pictured(UIView *v) {
     return NO;
 }
 
-// MARK: the date
-
-// iOS 17 mixes the date with the wallpaper, in the clock's colour. On iOS 27 it is plain white (measured there), only
-// the digits are glass. So iOS's own is out of sight and the same text stands in its place, above what mixes it.
-static NSHashTable<UIView *> *sDates;    // CSProminentTextElementView: the date, and what iOS shows in its place for a moment
-static NSString *sDate = @"-";
-static char kDate;
-static BOOL IsDate(UIView *v) {
-    static Class text, time;
-    if (!text) { text = NSClassFromString(@"CSProminentTextElementView"); time = NSClassFromString(@"CSProminentTimeView"); }
-    return text && [v isKindOfClass:text] && ![v isKindOfClass:time];
-}
-static void Date(UIView *v) {
-    if (!IsDate(v)) return;
-    UILabel *l = Of(v, @"textLabel"), *mine = objc_getAssociatedObject(v, &kDate);
-    if (![l isKindOfClass:UILabel.class]) return;
-    if (!sDates) sDates = [NSHashTable weakObjectsHashTable];
-    [sDates addObject:v];
-    UIView *screen = v.superview; CGFloat a = v.alpha; BOOL hidden = v.hidden || l.hidden;
-    while (screen && ![NSStringFromClass(screen.class) isEqualToString:@"CSProminentDisplayView"]) { a *= screen.alpha; hidden = hidden || screen.hidden; screen = screen.superview; }
-    if (!RG.enabled || !RG.lockClock || !screen || !v.window || (sHost && !Pictured(v)) || !l.text.length || l.bounds.size.width < 1) {
-        Off(l, NO); mine.hidden = YES;
-        if (!screen) [mine removeFromSuperview];   // iOS has taken it away
-        return;
-    }
-    if (!mine) {
-        mine = [UILabel new];
-        mine.userInteractionEnabled = NO; mine.isAccessibilityElement = NO; mine.accessibilityElementsHidden = YES;
-        objc_setAssociatedObject(v, &kDate, mine, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    [UIView performWithoutAnimation:^{
-        if (mine.superview != screen) [screen addSubview:mine];
-        NSMutableAttributedString *t = l.attributedText.mutableCopy;
-        [t addAttribute:NSForegroundColorAttributeName value:UIColor.whiteColor range:NSMakeRange(0, t.length)];
-        if (![t isEqualToAttributedString:mine.attributedText]) {
-            mine.font = l.font; mine.numberOfLines = l.numberOfLines; mine.attributedText = t;
-            mine.textAlignment = l.textAlignment; mine.lineBreakMode = l.lineBreakMode;
-            mine.adjustsFontSizeToFitWidth = l.adjustsFontSizeToFitWidth; mine.minimumScaleFactor = l.minimumScaleFactor; mine.baselineAdjustment = l.baselineAdjustment;
-        }
-        CGRect f = OnScreen(l.bounds, l, screen);
-        if (!CGRectEqualToRect(mine.frame, f)) mine.frame = f;
-        Off(l, YES);
-    }];
-    if (mine.hidden != hidden) mine.hidden = hidden;
-    if (fabs(mine.alpha - a) > .005) mine.alpha = a;   // iOS fades it: in the same animation
-    sDate = [NSString stringWithFormat:@"%@ %.1f in %@ alpha %.2f%@", l.font.fontName, l.font.pointSize, NSStringFromCGRect(mine.frame), a, hidden ? @" hidden" : @""];
-}
-static void Dates(UIView *screen) {
-    for (UIView *v in sDates.allObjects) if (!screen || [v isDescendantOfView:screen]) @try { Date(v); } @catch (NSException *e) { sFailed = [NSString stringWithFormat:@"date %@", e.reason]; }
-}
-// Its own layout, text, fading and going away.
-static BOOL DateAfter(NSString *method, BOOL number) {
-    Class c = NSClassFromString(@"CSProminentTextElementView"); SEL s = NSSelectorFromString(method);
-    Method m = c ? class_getInstanceMethod(c, s) : NULL; if (!m) return NO;
-    BOOL own = m != class_getInstanceMethod(class_getSuperclass(c), s);
-    IMP was = own ? method_getImplementation(m) : class_getMethodImplementation(class_getSuperclass(c), s);
-    IMP now = number ? imp_implementationWithBlock(^(id me, CGFloat x) { ((void (*)(id, SEL, CGFloat))was)(me, s, x); @try { Date(me); } @catch (NSException *e) {} })
-        : imp_implementationWithBlock(^(id me, BOOL x) { ((void (*)(id, SEL, BOOL))was)(me, s, x); @try { Date(me); } @catch (NSException *e) {} });
-    if (own) { method_setImplementation(m, now); return YES; }
-    return class_addMethod(c, s, now, method_getTypeEncoding(m));
-}
-
 static void Clock(UIView *time) {
-    Dates(time.superview);
     TRY({
         UILabel *l = Of(time, @"textLabel");
         if (![l isKindOfClass:UILabel.class]) { l = nil; for (UIView *k in time.subviews) if ([k isKindOfClass:UILabel.class]) l = (UILabel *)k; }
@@ -1086,7 +1023,6 @@ static void Hold(UIView *time, UIView *screen) {
     if (fabs(holder.layer.sublayerTransform.m42 - sPush) > .05) holder.layer.sublayerTransform = CATransform3DMakeTranslation(0, sPush, 0);
     UIView *part = time; while (part.superview && part.superview != screen) part = part.superview;
     if (sHeld) Unfade(time, screen);
-    Dates(screen);
     float a = 1;
     for (CALayer *l in part == time ? @[ part.layer ] : @[ part.layer, time.layer ]) a *= (l.animationKeys.count ? l.presentationLayer ?: l : l).opacity;
     if (g && fabs(g.alpha - a) > .005) [UIView performWithoutAnimation:^{ g.alpha = a; }];
@@ -1195,7 +1131,7 @@ static BOOL AfterSet(NSString *name, NSString *method, void (^after)(id)) {
 }
 
 void RGRefreshLockClock(void) {
-    sNow = Taller(); Follow(); Dates(nil);
+    sNow = Taller(); Follow();
     for (UIView *t in sTimes.allObjects) {
         Clock(t);
         UIView *d = t; while (d && ![NSStringFromClass(d.class) isEqualToString:@"CSProminentDisplayView"]) d = d.superview;
@@ -1207,10 +1143,7 @@ void RGRefreshLockClock(void) {
 static void Changes(void) {
     for (NSString *m in @[ @"setDate:", @"setOverrideString:", @"setPrimaryFont:", @"setPrimaryTextColor:" ])
         if (AfterSet(@"CSProminentTimeView", m, ^(UIView *t) { Clock(t); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
-    void (^label)(id) = ^(UIView *l) { UIView *t = l.superview; if (t && [sTimes containsObject:t]) Clock(t); else if (t) Date(t); };
-    for (NSString *m in @[ @"layoutSubviews", @"didMoveToWindow" ])
-        if (After(@"CSProminentTextElementView", m, ^(UIView *t) { Date(t); })) sHooks = [sHooks stringByAppendingFormat:@" date %@", m];
-    if (DateAfter(@"setAlpha:", YES) && DateAfter(@"setHidden:", NO)) sHooks = [sHooks stringByAppendingString:@" fade"];
+    void (^label)(id) = ^(UIView *l) { UIView *t = l.superview; if (t && [sTimes containsObject:t]) Clock(t); };
     for (NSString *m in @[ @"setText:", @"setAttributedText:", @"setFont:" ])
         if (AfterSet(@"_UIAnimatingLabel", m, label)) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
 }
@@ -1308,4 +1241,4 @@ static NSString *RGClockText(void) {   // its characters by number: digits only 
     return s;
 }
 
-NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"first font %@ %d clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d held %d push %.0f hooks %@ times %d %@ error %@\n   date: %@\n   moved: %@", sFirstName, sFirst, RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHeld, sPush, sHooks, (int)sTimes.count, sLast, sFailed, sDate, [sKept ?: sTrack componentsJoinedByString:@" | "] ?: @"-"]; }
+NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"first font %@ %d clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d held %d push %.0f hooks %@ times %d %@ error %@\n   moved: %@", sFirstName, sFirst, RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHeld, sPush, sHooks, (int)sTimes.count, sLast, sFailed, [sKept ?: sTrack componentsJoinedByString:@" | "] ?: @"-"]; }
