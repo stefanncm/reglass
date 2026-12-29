@@ -157,6 +157,10 @@ static void HideBackground(UIView *bar, BOOL hide) {
         if (IsClass(s, @"_UIBarBackground") && s.hidden != hide) s.hidden = hide;
 }
 
+// A photo in Photos has one toolbar inside another (PUExtendedToolbar, which holds the small pictures too). The inner one has the
+// buttons, the strip is the outer one's.
+static void HideOuter(UIView *bar, BOOL hide) { if ([bar.superview isKindOfClass:UIToolbar.class]) HideBackground(bar.superview, hide); }
+
 // ----------------------------------------------------------------- tab bar ---
 
 // Measured on iOS 27.0.1, in points.
@@ -1689,6 +1693,7 @@ static void LayoutStack(UIStackView *stack) {
         // The bar itself only goes away once every button on it has glass to stand on.
         objc_setAssociatedObject(bar, &kAllKey, all ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         HideBackground(bar, on && (all || InPreview(bar)));
+        HideOuter(bar, on && all);
     }
 }
 
@@ -2679,6 +2684,7 @@ static UIView *GlassTouch(UIView *bar, CGPoint p, UIEvent *e, UIView *found) {
         BOOL on = ToolbarOn(self);
         if (!on && !objc_getAssociatedObject(self, &kStateKey)) return;
         objc_setAssociatedObject(self, &kStateKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        for (UIView *k in self.subviews) if ([k isKindOfClass:UIToolbar.class]) { HideBackground(self, ToolbarOn((UIToolbar *)k) && objc_getAssociatedObject(k, &kAllKey)); return; }   // it has no buttons of its own
         HideBackground(self, on && (objc_getAssociatedObject(self, &kAllKey) || InPreview(self)));
     });
 }
