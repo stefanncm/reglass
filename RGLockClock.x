@@ -765,40 +765,52 @@ static void Widgets(UIView *screen) {
 static CALayer *Seen(CALayer *k) { return k.animationKeys.count ? k.presentationLayer ?: k : k; }
 // iOS 17 can move a layer on the screen without an animation of the layer: a "presentation modifier", whose value UIKit
 // sets anew for each frame. The layer itself says it is at its end already. Here how far such ones have it from there.
+//
+// Three things move its upper edge: where its middle is, how tall it is (it grows around its middle) and its transform. A stack
+// that opens or closes is moved by the first two: the clock was up to 100 points off (0.3.15). Notifications that come up from
+// below by all three: 135 points and from 88 to 100 %, and the clock was up to 106 points off (0.3.16).
+static char kMend;
+@interface RGMend : NSObject { @public double off; CFTimeInterval began; }
+@end
+@implementation RGMend
+@end
+static double Glide(double off, double *v, double t);
+static CGFloat Mended(CALayer *l) {   // what we add ourselves, see Mend()
+    RGMend *m = objc_getAssociatedObject(l, &kMend); double v = 0, t = m ? CACurrentMediaTime() - m->began : 9;
+    return t < 1.2 ? Glide(m->off, &v, MAX(t, 0)) : 0;
+}
 CGFloat RGModified(CALayer *l, int *count) {
     static SEL all, on, key, value, adds; if (!all) { all = NSSelectorFromString(@"presentationModifiers"); on = NSSelectorFromString(@"isEnabled"); key = NSSelectorFromString(@"keyPath"); value = NSSelectorFromString(@"value"); adds = NSSelectorFromString(@"additive"); }
-    CGFloat y = 0;
     if (![l respondsToSelector:all]) return 0;
+    const CGFloat p0 = l.position.y, h0 = l.bounds.size.height, a = l.anchorPoint.y; const CATransform3D t0 = l.transform;
+    CGFloat p = p0, h = h0, scale = t0.m22, move = t0.m42; int many = 0;
     @try {
-        NSArray *list = ((id (*)(id, SEL))objc_msgSend)(l, all);
-        for (id m in list) {
+        for (id m in ((id (*)(id, SEL))objc_msgSend)(l, all)) {
             if (![m respondsToSelector:key] || ![m respondsToSelector:value] || ([m respondsToSelector:on] && !((BOOL (*)(id, SEL))objc_msgSend)(m, on))) continue;
             NSString *k = ((id (*)(id, SEL))objc_msgSend)(m, key); id v = ((id (*)(id, SEL))objc_msgSend)(m, value);
-            CGFloat is, at; BOOL size = NO;
-            if ([k isEqualToString:@"position"] && [v isKindOfClass:NSValue.class] && !strcmp([v objCType], @encode(CGPoint))) { is = [v CGPointValue].y; at = l.position.y; }
-            else if ([k isEqualToString:@"position.y"] && [v isKindOfClass:NSNumber.class]) { is = [v doubleValue]; at = l.position.y; }
-            else if ([k isEqualToString:@"transform.translation.y"] && [v isKindOfClass:NSNumber.class]) { is = [v doubleValue]; at = l.transform.m42; }
-            else {
-                // Its height, too: a layer grows around its middle, so half of what it is taller goes up. A stack of notifications
-                // that opens or closes is moved by both, and the clock was 92 points ahead of the notifications (0.3.15).
-                at = l.bounds.size.height; const char *t = [v isKindOfClass:NSValue.class] ? [v objCType] : "";
-                if ([k isEqualToString:@"bounds"] && !strcmp(t, @encode(CGRect))) is = [v CGRectValue].size.height;
-                else if ([k isEqualToString:@"bounds.size"] && !strcmp(t, @encode(CGSize))) is = [v CGSizeValue].height;
-                else if ([k isEqualToString:@"bounds.size.height"] && [v isKindOfClass:NSNumber.class]) is = [v doubleValue];
-                else {
-                    static NSMutableSet *told; if (!told) told = [NSMutableSet new];
-                    NSString *n = [NSString stringWithFormat:@"%@ %s", k, t];
-                    if (RGRecording && told.count < 20 && ![told containsObject:n]) { [told addObject:n]; RGRec([@"iOS also moves: " stringByAppendingString:n]); }
-                    continue;
-                }
-                size = YES;
+            BOOL add = [m respondsToSelector:adds] && ((BOOL (*)(id, SEL))objc_msgSend)(m, adds), number = [v isKindOfClass:NSNumber.class];
+            const char *t = [v isKindOfClass:NSValue.class] ? [v objCType] : "";
+            #define SHOWN(what, is) what = add ? what + (is) : (is)
+            if ([k isEqualToString:@"position"] && !strcmp(t, @encode(CGPoint))) SHOWN(p, [v CGPointValue].y);
+            else if ([k isEqualToString:@"position.y"] && number) SHOWN(p, [v doubleValue]);
+            else if ([k isEqualToString:@"bounds"] && !strcmp(t, @encode(CGRect))) SHOWN(h, [v CGRectValue].size.height);
+            else if ([k isEqualToString:@"bounds.size"] && !strcmp(t, @encode(CGSize))) SHOWN(h, [v CGSizeValue].height);
+            else if ([k isEqualToString:@"bounds.size.height"] && number) SHOWN(h, [v doubleValue]);
+            else if ([k isEqualToString:@"transform.translation.y"] && number) SHOWN(move, [v doubleValue]);
+            else if ([k isEqualToString:@"transform"] && !strcmp(t, @encode(CATransform3D))) {
+                CATransform3D x = [v CATransform3DValue];
+                if (add) { move += x.m42; scale *= x.m22; } else { move = x.m42; scale = x.m22; }
+            } else {
+                static NSMutableSet *told; if (!told) told = [NSMutableSet new];
+                NSString *n = [NSString stringWithFormat:@"%@ %s", k, t];
+                if (RGRecording && told.count < 20 && ![told containsObject:n]) { [told addObject:n]; RGRec([@"iOS also moves: " stringByAppendingString:n]); }
+                continue;
             }
-            BOOL add = [m respondsToSelector:adds] && ((BOOL (*)(id, SEL))objc_msgSend)(m, adds);
-            CGFloat d = add ? is : is - at;
-            y += size ? -d * l.anchorPoint.y : d; if (count) (*count)++;
+            many++;
         }
-    } @catch (NSException *e) {}
-    return y;
+    } @catch (NSException *e) { return 0; }
+    if (count) *count += many;
+    return p - p0 + move - t0.m42 - a * (h * scale - h0 * t0.m22) + Mended(l);
 }
 static BOOL sTouch;   // a finger moves the list
 static CGFloat sEnd;   // the lower end of the lowest notification seen
@@ -1091,6 +1103,65 @@ static void Unfade(UIView *time, UIView *screen) {   // also the date and the wi
     for (UIView *v in all) if (v.layer.opacity < 1 || [v.layer animationForKey:@"opacity"]) { [v.layer removeAnimationForKey:@"opacity"]; v.layer.opacity = 1; }
 }
 static void Step(void);
+// iOS 17 forgets something when a stack is pulled together while it is still on its way from the frame before: where the group is
+// slides there, but how tall it is changes at once, and all notifications jump by half of that. Measured: 112 points in one
+// frame, 217 with a tall one, in every second try. So the group is held where it was seen and let go on the same spring.
+// Its layers stay where iOS puts them; what is in the group is shown further up or down, by its sublayerTransform.
+static NSMapTable<UIView *, NSArray *> *sSeenAt;   // what is changed in this turn: where its upper edge was seen, and its height
+static CGFloat EdgeOf(CALayer *l) { return l.position.y - l.anchorPoint.y * l.bounds.size.height * l.transform.m22 + l.transform.m42; }
+static int sMends;
+static void Mend(void) {
+    NSMapTable *all = sSeenAt; sSeenAt = nil;
+    for (UIView *v in all) {
+        NSArray *was = [all objectForKey:v]; CALayer *l = v.layer; int many = 0;
+        CGFloat now = EdgeOf(l) + RGModified(l, &many) - Mended(l), off = [was[0] doubleValue] - now;
+        if (!many || !v.window || fabs(l.bounds.size.height - [was[1] doubleValue]) < 20 || fabs(off) < 20 || fabs(off) > 600) continue;
+        RGMend *m = [RGMend new]; m->off = off; m->began = CACurrentMediaTime();
+        objc_setAssociatedObject(l, &kMend, m, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        CASpringAnimation *a = [CASpringAnimation animationWithKeyPath:@"sublayerTransform"];
+        a.mass = 1; a.stiffness = 12.3 * 12.3; a.damping = 2 * .9 * 12.3; a.duration = 1.2;   // as in Glide()
+        if ([a respondsToSelector:@selector(setPreferredFrameRateRange:)]) a.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
+        a.fromValue = [NSValue valueWithCATransform3D:CATransform3DMakeTranslation(0, off, 0)]; a.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+        [l addAnimation:a forKey:@"RGMend"];
+        // Should iOS slide the height after all, only a moment later, ours goes away again.
+        __weak UIView *w = v;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            CALayer *k = w.layer; if (!k || objc_getAssociatedObject(k, &kMend) != m) return;
+            CGFloat d = EdgeOf(k) + RGModified(k, NULL) - Mended(k) - now;
+            if (fabs(d - off) > fabs(off) * .3) return;
+            objc_setAssociatedObject(k, &kMend, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); [k removeAnimationForKey:@"RGMend"];
+            sMends--; if (RGRecording) RGRec(@"iOS slides it itself, not mended");
+        });
+        sMends++; if (RGRecording) RGRec([NSString stringWithFormat:@"group mended, by %.0f: height %.0f was %.0f", off, l.bounds.size.height, [was[1] doubleValue]]);
+    }
+    if (all && sLink) Step();
+}
+static void Before(UIView *v) {   // it is about to be changed
+    static Class c; if (!c) c = NSClassFromString(@"NCNotificationListView");
+    if (!v.window || ![v.superview isKindOfClass:c] || [sSeenAt objectForKey:v]) return;
+    CALayer *l = v.layer;
+    if (!sSeenAt) {
+        sSeenAt = [NSMapTable weakToStrongObjectsMapTable];
+        static SEL s; if (!s) s = NSSelectorFromString(@"addCommitHandler:forPhase:");
+        void (^then)(void) = ^{ TRY(Mend()); };
+        if ([CATransaction respondsToSelector:s]) ((void (*)(id, SEL, id, int))objc_msgSend)(CATransaction.class, s, then, 1);   // after all layouts, before the frame goes out
+        else dispatch_async(dispatch_get_main_queue(), then);
+    }
+    [sSeenAt setObject:@[ @(EdgeOf(l) + RGModified(l, NULL)), @(l.bounds.size.height) ] forKey:v];
+}
+static BOOL MendWith(NSString *method) {
+    Class c = NSClassFromString(@"NCNotificationListView"); SEL s = NSSelectorFromString(method);
+    Method m = c ? class_getInstanceMethod(c, s) : NULL; if (!m) return NO;
+    BOOL own = m != class_getInstanceMethod(class_getSuperclass(c), s);
+    IMP was = own ? method_getImplementation(m) : class_getMethodImplementation(class_getSuperclass(c), s), now = NULL;
+    #define FIRST(type, other) now = imp_implementationWithBlock(^(UIView *me, type x) { @try { if (other) Before(me); } @catch (NSException *e) {} ((void (*)(id, SEL, type))was)(me, s, x); })
+    if ([method isEqualToString:@"setFrame:"]) FIRST(CGRect, !CGRectEqualToRect(me.frame, x));
+    else if ([method isEqualToString:@"setBounds:"]) FIRST(CGRect, fabs(me.bounds.size.height - x.size.height) > .5);   // not when it is only scrolled
+    else if ([method isEqualToString:@"setCenter:"]) FIRST(CGPoint, !CGPointEqualToPoint(me.center, x));
+    if (!now) return NO;
+    if (own) { method_setImplementation(m, now); return YES; }
+    return class_addMethod(c, s, now, method_getTypeEncoding(m));
+}
 static void LastLook(void) {   // whatever iOS did after our look at this frame
     if (sFirstLayer && sTopNow < 1e5) {   // UIKit may have moved the title on since
         int many = 0; CGFloat y = Shift(sSheet.layer, &many);
@@ -1132,6 +1203,7 @@ static void Track(double want) {
 }
 
 static void Step(void) {
+    if (sSeenAt.count) { static CFTimeInterval since; CFTimeInterval n = CACurrentMediaTime(); if (n - since > .1) since = n; if (n - since < .05) return; }   // iOS is not done yet: Mend() asks again
     TRY({
         UIView *time = nil, *screen = nil; double want = 1;
         if (!Wanted(&time, &screen, &want)) { sUntil = 0; return; }
@@ -1320,6 +1392,7 @@ void RGStartLockClock(void) {
     CFRunLoopObserverRef last = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1999000, ^(CFRunLoopObserverRef o, CFRunLoopActivity a) { if (sLink) @try { LastLook(); } @catch (NSException *e) {} });
     CFRunLoopAddObserver(CFRunLoopGetMain(), last, kCFRunLoopCommonModes); CFRelease(last);
     [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { if ([NSStringFromClass([n.object class]) isEqualToString:@"SBCoverSheetWindow"]) Follow(); }];
+    for (NSString *m in @[ @"setFrame:", @"setBounds:", @"setCenter:" ]) if (MendWith(m)) sHooks = [sHooks stringByAppendingFormat:@" mend %@", m];
     if (Insets()) sHooks = [sHooks stringByAppendingString:@" insets"];
     Changes();
 }
@@ -1330,4 +1403,4 @@ static NSString *RGClockText(void) {   // its characters by number: digits only 
     return s;
 }
 
-NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"first font %@ %d clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d held %d push %.0f hooks %@ times %d %@ error %@\n   moved: %@", sFirstName, sFirst, RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHeld, sPush, sHooks, (int)sTimes.count, sLast, sFailed, [sKept ?: sTrack componentsJoinedByString:@" | "] ?: @"-"]; }
+NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"mends %d first font %@ %d clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d held %d push %.0f hooks %@ times %d %@ error %@\n   moved: %@", sMends, sFirstName, sFirst, RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHeld, sPush, sHooks, (int)sTimes.count, sLast, sFailed, [sKept ?: sTrack componentsJoinedByString:@" | "] ?: @"-"]; }
