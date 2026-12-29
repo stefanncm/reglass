@@ -9,7 +9,7 @@ and 16.5.1.
 
 ## Phase 1: bars in apps
 - **Tab bars** float, with a bubble that glides to the selected tab. They can shrink to one round
-  button when you scroll down, until you tap it or are back at the top (off at first, a switch per app).
+  button when you scroll, until you tap it or are back at the top (off at first, a switch per app).
 - **Navigation bars**: buttons on glass circles and capsules, arrow-only back buttons, and iOS 27's
   strip under the title once the page is scrolled.
 - **Toolbars** float as separate glass groups.

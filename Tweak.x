@@ -2296,10 +2296,13 @@ static void ButtonWasBuilt(UIView *v) {
 
 // ------------------------------------------------------- shrink on scrolling ---
 
-// As on iOS 27.0.1: small once the page goes down, and it stays that, at rest and on the way up, until the page is back at
-// its top. Or until it is tapped, another tab is picked or the page is left.
+// Small once the page is scrolled, up or down, and it stays that until the page is back at its top. Or until it is tapped, another
+// tab is picked or the page is left. Tapped while the page still moves, it stays large until the page has come to rest, however
+// often it is pushed on; only the next scrolling makes it small again. (Up to 0.3.19 only the way down did, as on iOS 27.0.1, and it
+// did at once: a tap on the way down opened the bar for a twentieth of a second.)
 static __weak UIScrollView *sMoving; static __weak UIView *sSmall;   // a tab bar or a toolbar
-static CFTimeInterval sMovedAt; static CGFloat sFrom;   // where the page began to go down
+static CFTimeInterval sMovedAt; static CGFloat sFrom;   // where this scrolling began
+static BOOL sKept;   // tapped while the page moves
 
 static UITabBarController *TabController(UIViewController *c) {
     if ([c isKindOfClass:UITabBarController.class]) return (UITabBarController *)c;
@@ -2348,7 +2351,7 @@ static void WhileSmall(void) {
         waiting = NO;
         UIScrollView *v = sMoving; UIView *b = sSmall;
         if (!b) return;
-        if (!IsSmall(b)) { sSmall = nil; if (v) sFrom = v.contentOffset.y; return; }   // tapped
+        if (!IsSmall(b)) { sSmall = nil; sKept = YES; if (v) sFrom = v.contentOffset.y; return; }   // tapped
         if (!v.window || v.contentOffset.y <= TopOf(v) + 4 || EndOf(v) - TopOf(v) < 80) Grow(); else WhileSmall();
     });
 }
@@ -2359,12 +2362,15 @@ static void Scrolled(UIScrollView *v) {
     if (v.bounds.size.height < 300 || end - top < 80) return;   // small or sideways lists
     CFTimeInterval now = CACurrentMediaTime();
     if (v != sMoving && sMoving.window && now - sMovedAt < .1) return;   // one inside the other: the first counts
-    if (v != sMoving) { sMoving = v; sFrom = y; }
-    sMovedAt = now;
-    if (sSmall && !IsSmall(sSmall)) { sSmall = nil; sFrom = y; }   // tapped: only going on down makes it small again
+    static CGFloat was;
+    if (v == sMoving && fabs(y - was) < .01) return;   // it is held, or set to where it is
+    BOOL rested = v != sMoving || now - sMovedAt > .35; CGFloat start = v != sMoving ? y : was;
+    sMoving = v; sMovedAt = now; was = y;
+    if (sSmall && !IsSmall(sSmall)) { sSmall = nil; sKept = YES; sFrom = y; }   // tapped
+    if (rested) { sKept = NO; sFrom = start; }   // a new scrolling
     if (y <= top + 4) { sFrom = top; if (sSmall) Grow(); return; }
-    if (y < sFrom) sFrom = y;
-    if (sSmall || y > end - 4 || y - sFrom < 24) return;   // pulling at the end isn't scrolling
+    if (sKept || sSmall || y > end - 4 || fabs(y - sFrom) < 24) return;   // pulling at the end isn't scrolling
+    if (y < sFrom && y - top < 200) return;   // nearly at the top, where it is large anyway
     UIResponder *r = v;
     while (r && ![r isKindOfClass:UITabBarController.class]) r = r.nextResponder;
     UITabBarController *t = (UITabBarController *)r ?: TabController(v.window.rootViewController);
