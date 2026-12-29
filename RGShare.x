@@ -6,6 +6,7 @@
 // window for it, as large as the screen: nothing may ever be put over that, or it gets no touches (0.2.20 did
 // that). So a sheet only counts when the share sheet's contents are right there in it.
 #import "RGShared.h"
+#import <objc/message.h>
 #import <objc/runtime.h>
 #import <notify.h>
 
@@ -134,6 +135,7 @@ static void LowEdge(UIView *drop, CGRect f, CGFloat round, BOOL on) {
 }
 
 static void StartInside(void);
+static void StartRounds(void);
 
 static BOOL IsShare(UIView *drop, UIView *content) {
     NSNumber *known = objc_getAssociatedObject(drop, &kShareKey);
@@ -224,6 +226,38 @@ static BOOL ClearBacks(UIView *drop, UIView *content, BOOL on) {   // YES: the g
             if (u.backgroundColor && CGColorGetAlpha(u.backgroundColor.CGColor) > .01) { [was setObject:u.backgroundColor forKey:u]; u.backgroundColor = UIColor.clearColor; }
     }
     return any;
+}
+
+// The rows of such a list are iOS's solid grey (white) boxes. On the glass they let it through, as much as the round buttons in the low
+// share sheet of the SE do: 58 on 34.
+static char kRowsKey;
+static BOOL IsRowColour(UIColor *c, UITraitCollection *t) {
+    if (!c) return NO;
+    CGFloat r, g, b, a, r2, g2, b2, a2; if (![[c resolvedColorWithTraitCollection:t] getRed:&r green:&g blue:&b alpha:&a] || a < .99) return NO;
+    for (UIColor *k in @[ UIColor.secondarySystemGroupedBackgroundColor, UIColor.tertiarySystemBackgroundColor ])
+        if ([[k resolvedColorWithTraitCollection:t] getRed:&r2 green:&g2 blue:&b2 alpha:&a2] && fabs(r - r2) + fabs(g - g2) + fabs(b - b2) < .012) return YES;
+    return NO;
+}
+static void ClearRow(UIView *v, UIView *cell, NSMapTable *was, int depth) {
+    if (IsRowColour(v.backgroundColor, v.traitCollection) && v.bounds.size.width > cell.bounds.size.width - 2 && v.bounds.size.height > cell.bounds.size.height - 4) {
+        [was setObject:v.backgroundColor forKey:v];
+        v.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) { return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithWhite:1 alpha:.11] : [UIColor colorWithWhite:1 alpha:.6]; }];
+    }
+    if (depth > 0) for (UIView *k in v.subviews) ClearRow(k, cell, was, depth - 1);
+}
+static void GlassRows(UIView *drop) {
+    UIView *g = objc_getAssociatedObject(drop, &kBackKey); NSMapTable<UIView *, UIColor *> *was = objc_getAssociatedObject(drop, &kRowsKey);
+    if (!g && !was) return;
+    if (!g.superview || g.hidden || !AnySheet()) {   // it is an ordinary page now
+        if (!was) return;
+        [UIView performWithoutAnimation:^{ for (UIView *v in was) if (v.backgroundColor && CGColorGetAlpha([v.backgroundColor resolvedColorWithTraitCollection:v.traitCollection].CGColor) < .7) v.backgroundColor = [was objectForKey:v]; }];
+        objc_setAssociatedObject(drop, &kRowsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); return;
+    }
+    if (!was) { was = [NSMapTable weakToStrongObjectsMapTable]; objc_setAssociatedObject(drop, &kRowsKey, was, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    UIView *content = ViewOf(drop, @"contentView"); NSMutableArray<UIView *> *lists = [NSMutableArray new]; Lists(content, content.bounds.size, 9, lists);
+    [UIView performWithoutAnimation:^{
+        for (UIView *l in lists) for (UIView *cell in [l isKindOfClass:UITableView.class] ? (NSArray *)((UITableView *)l).visibleCells : (NSArray *)((UICollectionView *)l).visibleCells) ClearRow(cell, cell, was, 2);
+    }];
 }
 
 static void Backing(UIView *drop, UIView *content, CGRect f, CGFloat round, BOOL on) {
@@ -341,7 +375,11 @@ static UIColor *Darker(UIColor *c) {
 - (void)didMoveToWindow {   // closed: the app may show the same page somewhere else, with its own background
     %orig;
     UIView *me = (UIView *)self;
-    if (!me.window && objc_getAssociatedObject(me, &kClearedKey)) Safe(^{ ClearBacks(me, nil, NO); });
+    if (!me.window && objc_getAssociatedObject(me, &kClearedKey)) Safe(^{
+        ClearBacks(me, nil, NO);
+        NSMapTable<UIView *, UIColor *> *rows = objc_getAssociatedObject(me, &kRowsKey); for (UIView *v in rows) v.backgroundColor = [rows objectForKey:v];
+        objc_setAssociatedObject(me, &kRowsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    });
 }
 %end
 %end
@@ -468,6 +506,7 @@ static void StartInside(void) {
     done = YES;
     if (Owns(c, @"viewDidLayoutSubviews") && Owns(c, @"collectionView:willDisplayCell:forItemAtIndexPath:")) %init(Contents);
     if (Owns(NSClassFromString(@"SHSheetContentLayoutProvider"), @"_layoutForActionsSectionWithContext:")) %init(Gaps);
+    StartRounds();
     StartSections();
 }
 
@@ -658,6 +697,171 @@ static void OpensAtOnce(UIView *drop, UICollectionView *list) {
     BOOL low = drop.bounds.size.height < drop.superview.bounds.size.height * .88;
     if (s.prefersScrollingExpandsWhenScrolledToEdge == low) s.prefersScrollingExpandsWhenScrolledToEdge = !low;
 }
+// ---------------------------------------------------------- the round buttons ---
+
+// As on iOS 27 the first three actions are round buttons under the apps, with "View More" beside them, and are missing in the list below.
+// iOS 17 lists all of them. It keeps its list; the three are only left out of what it is built from, and the first card starts lower,
+// which leaves room for ours. They start an action the way iOS's own rows do. If one of them has no name or no picture, or
+// anything is not as we know it, everything stays iOS's.
+static const CGFloat kRoundH = 128, kDisc = 58;
+static BOOL sNoRounds; static NSString *sFirstCard; static char kThree, kFrom, kMade, kFirst, kRowKey;
+static id Get(id o, NSString *getter) { SEL s = NSSelectorFromString(getter); return [o respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(o, s) : nil; }
+static id Get1(id o, NSString *getter, id a) { SEL s = NSSelectorFromString(getter); return [o respondsToSelector:s] ? ((id (*)(id, SEL, id))objc_msgSend)(o, s, a) : nil; }
+
+@interface RGAction : NSObject
+@property (nonatomic, strong) id ident; @property (nonatomic, copy) NSString *name; @property (nonatomic, strong) UIImage *picture;
+@end
+@implementation RGAction
+@end
+
+static RGAction *ActionFor(id source, id ident) {
+    id proxy = Get1(source, @"actionProxyForIdentifier:", ident), act = Get(proxy, @"activity") ?: Get1(source, @"activityForIdentifier:", ident);
+    NSString *t = Get(proxy, @"activityTitle"); if (![t isKindOfClass:NSString.class] || !t.length) t = Get(act, @"activityTitle");
+    NSString *sign = Get(act, @"_systemImageName"); UIImage *im = nil;
+    UIImageSymbolConfiguration *c = [UIImageSymbolConfiguration configurationWithPointSize:23 weight:UIImageSymbolWeightRegular];
+    if ([sign isKindOfClass:NSString.class] && sign.length) {
+        im = [UIImage systemImageNamed:sign withConfiguration:c]; SEL own = NSSelectorFromString(@"_systemImageNamed:");
+        if (!im && [UIImage respondsToSelector:own]) im = [((id (*)(id, SEL, id))objc_msgSend)(UIImage.class, own, sign) imageWithConfiguration:c];
+    }
+    if (!im) { id k = Get(act, @"_actionImage"); if ([k isKindOfClass:UIImage.class]) im = k; }
+    if (!proxy || ![t isKindOfClass:NSString.class] || !t.length || !im) return nil;
+    RGAction *a = [RGAction new]; a.ident = ident; a.name = t; a.picture = im; return a;
+}
+static BOOL YesTo(id o, NSString *getter) { SEL s = NSSelectorFromString(getter); return [o respondsToSelector:s] && ((BOOL (*)(id, SEL))objc_msgSend)(o, s); }
+
+static id WithoutThree(id source, NSDiffableDataSourceSnapshot *s) {
+    if (!On() || sNoRounds || ![s isKindOfClass:NSDiffableDataSourceSnapshot.class]) { objc_setAssociatedObject(source, &kThree, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); return s; }
+    if (objc_getAssociatedObject(source, &kFrom) == s) return objc_getAssociatedObject(source, &kMade) ?: s;
+    objc_setAssociatedObject(source, &kFrom, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(source, &kMade, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); objc_setAssociatedObject(source, &kThree, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); sFirstCard = nil;
+    id state = Get(source, @"state"); NSArray *hero = Get(state, @"heroActionIdentifiers"), *info = Get(state, @"informationalActionIdentifiers");
+    if (!state || hero.count || UIContentSizeCategoryIsAccessibilityCategory(UIApplication.sharedApplication.preferredContentSizeCategory) || UIApplication.sharedApplication.userInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft) return s;
+    NSMutableArray<RGAction *> *three = [NSMutableArray new]; NSMutableArray *cards = [NSMutableArray new]; int all = 0;
+    for (id section in s.sectionIdentifiers) {
+        BOOL card = NO;
+        for (id i in [s itemIdentifiersInSectionWithIdentifier:section]) {
+            id proxy = [info containsObject:i] ? nil : Get1(source, @"actionProxyForIdentifier:", i); if (!proxy || YesTo(proxy, @"isUserDefaultsActivity")) continue;
+            all++; card = YES;
+            if (three.count < 3 && !YesTo(proxy, @"isDisabled")) { RGAction *a = ActionFor(source, i); if (a) [three addObject:a]; }
+        }
+        if (card) [cards addObject:section];
+    }
+    if (three.count < 3 || all < 5) return s;
+    NSDiffableDataSourceSnapshot *n = [s copy]; [n deleteItemsWithIdentifiers:[three valueForKey:@"ident"]];
+    id first = nil;
+    for (id section in cards) { if ([n numberOfItemsInSection:section] == 0) [n deleteSectionsWithIdentifiers:@[ section ]]; else if (!first) first = section; }
+    if (!first) return s;
+    objc_setAssociatedObject(source, &kThree, three, OBJC_ASSOCIATION_RETAIN_NONATOMIC); objc_setAssociatedObject(source, &kFirst, first, OBJC_ASSOCIATION_RETAIN_NONATOMIC); objc_setAssociatedObject(source, &kMade, n, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    sFirstCard = first; return n;
+}
+
+@interface RGRoundButton : UIControl
+@property (nonatomic, strong) UIImageView *sign; @property (nonatomic, strong) UILabel *name; @property (nonatomic, strong) UIView *disc;
+@end
+@implementation RGRoundButton
+- (instancetype)initWithFrame:(CGRect)f {
+    if (!(self = [super initWithFrame:f])) return nil;
+    _disc = [[UIView alloc] initWithFrame:CGRectMake((f.size.width - kDisc) / 2, 0, kDisc, kDisc)]; _disc.layer.cornerRadius = kDisc / 2; _disc.userInteractionEnabled = NO;
+    _disc.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) { return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithWhite:1 alpha:.11] : UIColor.secondarySystemFillColor; }];
+    _sign = [[UIImageView alloc] initWithFrame:CGRectMake(14, 14, kDisc - 28, kDisc - 28)]; _sign.tintColor = UIColor.labelColor; [_disc addSubview:_sign]; [self addSubview:_disc];
+    _name = [UILabel new]; _name.font = [UIFont systemFontOfSize:MIN([UIFont preferredFontForTextStyle:UIFontTextStyleCaption1].pointSize, 13)]; _name.textColor = UIColor.labelColor; _name.textAlignment = NSTextAlignmentCenter; _name.numberOfLines = 2; [self addSubview:_name];
+    self.isAccessibilityElement = YES; self.accessibilityTraits = UIAccessibilityTraitButton;
+    return self;
+}
+- (void)name:(NSString *)t picture:(UIImage *)i {
+    if ([_name.text isEqualToString:t] && _sign.image == i) return;
+    _name.text = t; self.accessibilityLabel = t; _sign.image = i.isSymbolImage ? i : i.renderingMode == UIImageRenderingModeAlwaysOriginal ? i : [i imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    _sign.contentMode = i.isSymbolImage && MAX(i.size.width, i.size.height) < 34 ? UIViewContentModeCenter : UIViewContentModeScaleAspectFit;
+    CGFloat w = self.bounds.size.width - 4; CGSize z = [_name sizeThatFits:CGSizeMake(w, 100)]; _name.frame = CGRectMake(2, kDisc + 6, w, MIN(ceil(z.height), ceil(_name.font.lineHeight * 2)));
+}
+- (void)setHighlighted:(BOOL)on { [super setHighlighted:on]; [UIView animateWithDuration:on ? .08 : .25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{ self.disc.alpha = on ? .5 : 1; } completion:nil]; }
+@end
+
+@interface RGRounds : UIView
+@property (nonatomic, weak) UIViewController *page; @property (nonatomic, weak) UICollectionView *list; @property (nonatomic, strong) NSArray<RGAction *> *three; @property (nonatomic, strong) UIView *line; @property (nonatomic) CGSize seen; @property (nonatomic) BOOL high;
+@end
+static void Higher(UIView *list, BOOL up);
+@implementation RGRounds
+- (void)fill {
+    for (UIView *v in self.subviews.copy) [v removeFromSuperview];
+    CGFloat w = self.bounds.size.width, step = 90.35 * w / 393, first = 55 * w / 393;
+    _line = [[UIView alloc] initWithFrame:CGRectMake(16, 0, w - 32, 1 / UIScreen.mainScreen.scale)]; _line.backgroundColor = UIColor.separatorColor; [self addSubview:_line];
+    for (int i = 0; i < 4; i++) {
+        RGRoundButton *b = [[RGRoundButton alloc] initWithFrame:CGRectMake(rint(first + step * i - step / 2), 12, rint(step), kRoundH - 12)]; b.tag = i; [self addSubview:b];
+        if (i < 3) [b name:_three[i].name picture:_three[i].picture];
+        [b addTarget:self action:i < 3 ? @selector(start:) : @selector(more:) forControlEvents:UIControlEventTouchUpInside];
+    }
+    [self show:_high];
+}
+- (void)show:(BOOL)high {
+    _high = high; RGRoundButton *b = (RGRoundButton *)self.subviews.lastObject; if (![b isKindOfClass:RGRoundButton.class]) return;
+    static UIImage *up, *down; if (!up) { UIImageSymbolConfiguration *c = [UIImageSymbolConfiguration configurationWithPointSize:23 weight:UIImageSymbolWeightRegular]; up = [UIImage systemImageNamed:@"chevron.up" withConfiguration:c]; down = [UIImage systemImageNamed:@"chevron.down" withConfiguration:c]; }
+    [b name:high ? @"View Less" : @"View More" picture:high ? up : down];
+}
+- (void)start:(RGRoundButton *)b {
+    Safe(^{
+        id source = Get(self.page, @"dataSource"), proxy = Get1(source, @"actionProxyForIdentifier:", self.three[b.tag].ident), boss = Get(self.page, @"presenter"); SEL go = NSSelectorFromString(@"performActionActivityProxy:");
+        if (proxy && [boss respondsToSelector:go]) ((void (*)(id, SEL, id))objc_msgSend)(boss, go, proxy);
+    });
+}
+- (void)more:(RGRoundButton *)b { Safe(^{ Higher(self.list, !self.high); }); }
+@end
+
+static BOOL TwoHeights(UIView *list) { return SheetOf(list).detents.count > 1; }
+static void Higher(UIView *list, BOOL up) {
+    UISheetPresentationController *s = SheetOf(list); UICollectionView *l = (UICollectionView *)list;
+    CGPoint top = CGPointMake(0, -l.adjustedContentInset.top); UIView *row = objc_getAssociatedObject(list, &kRowKey);
+    if (!TwoHeights(list)) { [l setContentOffset:up ? CGPointMake(0, MIN(CGRectGetMaxY(row.frame) - 16 - l.adjustedContentInset.top, MAX(l.contentSize.height + l.adjustedContentInset.bottom - l.bounds.size.height, top.y))) : top animated:YES]; return; }
+    NSString *(^name)(id) = ^NSString *(id d) { return [d respondsToSelector:NSSelectorFromString(@"identifier")] ? [d valueForKey:@"identifier"] : nil; };
+    NSString *to = up ? name(s.detents.lastObject) ?: UISheetPresentationControllerDetentIdentifierLarge : name(s.detents.firstObject) ?: UISheetPresentationControllerDetentIdentifierMedium;
+    [s animateChanges:^{ s.selectedDetentIdentifier = to; if (!up) l.contentOffset = top; }];
+}
+
+static void Rounds(UIView *drop, UICollectionView *list) {
+    RGRounds *v = objc_getAssociatedObject(list, &kRowKey); UIViewController *page = nil; static Class c; if (!c) c = NSClassFromString(@"UIActivityContentViewController");
+    for (UIResponder *r = list; r && !page; r = r.nextResponder) if ([r isKindOfClass:c]) page = (UIViewController *)r;
+    id source = Get(page, @"dataSource"); NSArray *three = sNoRounds ? nil : objc_getAssociatedObject(source, &kThree);
+    if (!three) { if (v.superview) [v removeFromSuperview]; return; }
+    CGFloat w = list.bounds.size.width; if (w < 200) return;
+    BOOL high = TwoHeights(list) ? drop.superview && drop.bounds.size.height > drop.superview.bounds.size.height * .88 : list.contentOffset.y > -list.adjustedContentInset.top + 60;
+    if (v && v.superview == list && v.three == three && v.bounds.size.width == w && CGSizeEqualToSize(v.seen, list.contentSize)) { if (v.high != high) [v show:high]; return; }
+    id first = objc_getAssociatedObject(source, &kFirst); UICollectionViewDiffableDataSource *d = Get(page, @"diffableDataSource"); NSInteger at = first ? [d.snapshot indexOfSectionIdentifier:first] : NSNotFound;
+    if (at == NSNotFound || at >= list.numberOfSections || [list numberOfItemsInSection:at] < 1) return;   // not applied yet
+    UICollectionViewLayoutAttributes *card = [list.collectionViewLayout layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:at]]; if (!card || card.frame.origin.y < kRoundH) return;
+    [UIView performWithoutAnimation:^{
+        RGRounds *k = v; if (!k) { k = [RGRounds new]; objc_setAssociatedObject(list, &kRowKey, k, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        CGRect f = CGRectMake(0, rint(card.frame.origin.y - kRoundH - 6), w, kRoundH); BOOL anew = k.three != three || k.bounds.size.width != w;
+        k.page = page; k.list = list; k.three = three; k.seen = list.contentSize; k.high = high; k.frame = f; if (anew) [k fill]; else [k show:high];
+        if (k.superview != list) [list addSubview:k];
+    }];
+}
+
+%group RoundButtons
+%hook SHSheetContentDataSource
+- (id)diffableSnapshot { id s = %orig; @try { return WithoutThree(self, s); } @catch (NSException *e) { sNoRounds = YES; return s; } }
+%end
+%hook UIActivityContentViewController
+// iOS may want to refresh a row that isn't in its list any more. Then it gets its whole list back, for as long as this helper runs.
+- (void)dataSourceManager:(id)m didPublishDataSourceWithChangeDetails:(id)d { @try { %orig; } @catch (NSException *e) { if (sNoRounds) @throw; sNoRounds = YES; %orig; } }
+- (void)reloadActivity:(id)a { @try { %orig; } @catch (NSException *e) { if (sNoRounds) @throw; } }
+%end
+%hook SHSheetContentLayoutProvider
+- (id)_layoutForActionsSectionWithContext:(id)context {
+    id s = %orig;
+    @try {
+        if (On() && !sNoRounds && sFirstCard && [Get(context, @"sectionIdentifier") isEqual:sFirstCard] && [s isKindOfClass:NSCollectionLayoutSection.class]) { NSDirectionalEdgeInsets i = ((NSCollectionLayoutSection *)s).contentInsets; i.top += kRoundH; ((NSCollectionLayoutSection *)s).contentInsets = i; }
+    } @catch (NSException *e) {}
+    return s;
+}
+%end
+%end
+static void StartRounds(void) {
+    Class s = NSClassFromString(@"SHSheetContentDataSource"), c = NSClassFromString(@"UIActivityContentViewController"), l = NSClassFromString(@"SHSheetContentLayoutProvider");
+    if (!Owns(s, @"diffableSnapshot") || !Owns(s, @"actionProxyForIdentifier:") || !Owns(c, @"dataSourceManager:didPublishDataSourceWithChangeDetails:") || !Owns(c, @"reloadActivity:") || !Owns(l, @"_layoutForActionsSectionWithContext:")
+        || !class_getInstanceMethod(NSClassFromString(@"SHSheetPresenter"), NSSelectorFromString(@"performActionActivityProxy:"))) return;
+    %init(RoundButtons);
+}
+
 static void SharePage(UIView *drop) {
     NSHashTable *found = objc_getAssociatedObject(drop, &kListKey);
     UICollectionView *list = found.anyObject;
@@ -668,10 +872,11 @@ static void SharePage(UIView *drop) {
         objc_setAssociatedObject(drop, &kListKey, found, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     OpensAtOnce(drop, list);
+    Rounds(drop, list);
     static Class line, foot, plain; if (!line) { line = NSClassFromString(@"_UICollectionViewListSeparatorView"); foot = NSClassFromString(@"_UIActivityContentFooterView"); plain = UICollectionReusableView.class; }
     BOOL ltr = list.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionLeftToRight;
     for (UIView *k in list.subviews) {
-        if (k.hidden) continue;
+        if (k.hidden || [k isKindOfClass:RGRounds.class]) continue;
         if (line && [k isKindOfClass:line]) { if (k.backgroundColor && CGColorGetAlpha(k.backgroundColor.CGColor) > 0) k.backgroundColor = UIColor.clearColor; }   // no lines between the rows
         else if (k.class == plain && k.bounds.size.height < 1 && k.bounds.size.width > list.bounds.size.width - 2) {   // the one between people and apps keeps off the edge
             CGRect f = CGRectMake(16, 0, k.bounds.size.width - 32, k.bounds.size.height);
@@ -719,7 +924,7 @@ static void SharePage(UIView *drop) {
 static void HelperPage(UIView *drop) {
     if (Shares(drop) && On()) {
         SharePage(drop);
-        if (RGIsShareHelper()) CloseButton(drop, 4);
+        CloseButton(drop, 4);   // Photos draws the sheet itself: until 0.3.23 it kept iOS's small grey cross
         return;
     }
     static int kind;   // 1: neither, 2: Look Up, 3: Translate
@@ -738,7 +943,7 @@ static void StartSheet(void) {
     if (NSClassFromString(@"UIDimmingView")) %init(Dim);
     CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000008, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
         if (!gSheets.count) return;
-        for (UIView *d in gSheets.allObjects) if (d.window) Safe(^{ HelperPage(d); });
+        for (UIView *d in gSheets.allObjects) if (d.window) Safe(^{ HelperPage(d); if (!Shares(d)) GlassRows(d); });
         for (UIView *d in gSheets.allObjects) if (d.window && ((UIView *)objc_getAssociatedObject(d, &kEdgeKey)).superview == d) Safe(^{
             static CFTimeInterval last;
             if (Dragging() && CACurrentMediaTime() - last < .1) return;
@@ -809,6 +1014,7 @@ NSString *RGSheetNote(UIView *d) {
     if (Shares(d)) {
         UINavigationBar *bar = BarIn(d, 8);
         UIView *head = FindKind(bar, NSClassFromString(@"LPCaptionBarView"), 8), *pic = FindKind(head, NSClassFromString(@"LPImageView"), 6);
+        [s appendFormat:@"\nround buttons off %d first card %@", sNoRounds, sFirstCard];
         [s appendFormat:@"\nshare: opened %d sheet %@ floats %.2f safe %.0f scale %.3f header %d options %d picture {%.0f %.0f}\n%@", sOpened, NSStringFromClass(SheetOf(((NSHashTable *)objc_getAssociatedObject(d, &kListKey)).anyObject).class), Floats(d, all), d.window.safeAreaInsets.top, d.layer.sublayerTransform.m11, head != nil,
             FindKind(head, NSClassFromString(@"LPCaptionBarButtonView"), 6) != nil, pic.bounds.size.width, pic.bounds.size.height, bar ? RGDescribeView(bar) : @"no bar"];   // first: the lists after it are long
     }
