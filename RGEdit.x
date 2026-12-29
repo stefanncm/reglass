@@ -113,6 +113,7 @@ static NSString *Symbol(NSString *n) {
 @property (nonatomic, copy) NSString *ident, *name;
 @property (nonatomic, strong) UIImage *icon;   // with its own colours, or
 @property (nonatomic, copy) NSString *symbol;
+@property (nonatomic) BOOL there;   // in Control Center already
 @end
 @implementation RGControl
 @end
@@ -124,7 +125,8 @@ static NSBundle *BundleOf(NSString *n) {
 }
 static NSString *TitleOf(NSString *n) {
     static NSMutableDictionary *known; if (!known) known = [NSMutableDictionary new]; if (known[n]) return known[n];
-    NSString *t = [BundleOf(n) objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+    NSBundle *b = BundleOf(n); NSString *t = [b objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+    if (!([t isKindOfClass:NSString.class] && t.length) && ![n hasPrefix:@"com.apple."]) t = [b objectForInfoDictionaryKey:@"CFBundleName"];   // some tweaks have only this one
     return known[n] = [t isKindOfClass:NSString.class] && t.length ? t : Plain(n);
 }
 static NSArray<RGControl *> *Others(void) {
@@ -134,16 +136,23 @@ static NSArray<RGControl *> *Others(void) {
     if ([off isKindOfClass:NSArray.class]) [all addObjectsFromArray:off];
     id store = Of(Ask(NSClassFromString(@"CCUIModuleInstanceManager"), @"sharedInstance"), @"_repository");
     NSSet *can = Ask(store, @"loadableModuleIdentifiers");
+    // What Settings lists: everything that can be loaded. The "disabled" ones above are only those that were taken out by hand, so the
+    // controls that nobody has touched yet were missing (until 0.3.26).
+    NSMutableSet *seen = [NSMutableSet new], *fixed = [NSMutableSet new];
+    for (UIView *t in Tiles()) [seen addObject:Name(t)];
+    for (NSString *g in @[ @"orderedFixedModuleIdentifiers", @"orderedUserEnabledFixedModuleIdentifiers" ]) { NSArray *f = Ask(Settings(), g); if ([f isKindOfClass:NSArray.class]) [fixed addObjectsFromArray:f]; }
+    if ([can isKindOfClass:NSSet.class]) for (NSString *n in can) if ([n isKindOfClass:NSString.class] && !RGForCalls(n) && (![fixed containsObject:n] || [seen containsObject:n])) [all addObject:n];
+    for (NSString *n in seen) if (!RGForCalls(n)) [all addObject:n];
     NSMutableArray *out = [NSMutableArray new];
     for (NSString *n in all) {
-        if (![n isKindOfClass:NSString.class] || (![sHidden containsObject:n] && [on containsObject:n]) || ([can isKindOfClass:NSSet.class] && ![can containsObject:n])) continue;
-        RGControl *c = [RGControl new]; c.ident = n;
+        if (![n isKindOfClass:NSString.class] || ([can isKindOfClass:NSSet.class] && ![can containsObject:n])) continue;
+        RGControl *c = [RGControl new]; c.ident = n; c.there = ![sHidden containsObject:n] && ([on containsObject:n] || [seen containsObject:n]);
         NSBundle *b = BundleOf(n); c.name = TitleOf(n);
         c.icon = b ? [UIImage imageNamed:@"SettingsIcon" inBundle:b compatibleWithTraitCollection:nil] : nil; for (NSString *k in @[ @"Icon", @"icon", @"AppIcon", @"ModuleIcon" ]) if (b && !c.icon) c.icon = [UIImage imageNamed:k inBundle:b compatibleWithTraitCollection:nil];
         c.symbol = Symbol(n);
         [out addObject:c];
     }
-    [out sortUsingComparator:^NSComparisonResult(RGControl *a, RGControl *b) { return [a.name localizedCaseInsensitiveCompare:b.name]; }];
+    [out sortUsingComparator:^NSComparisonResult(RGControl *a, RGControl *b) { if (a.there != b.there) return a.there ? NSOrderedDescending : NSOrderedAscending; return [a.name localizedCaseInsensitiveCompare:b.name]; }];
     return out;
 }
 
@@ -247,23 +256,28 @@ static void CloseAdd(void) {
 - (BOOL)textFieldShouldReturn:(UITextField *)f { [f resignFirstResponder]; return YES; }
 - (void)close { CloseAdd(); }
 - (void)show {
-    for (UIView *v in _list.subviews.copy) if ([v isKindOfClass:UIControl.class]) [v removeFromSuperview];
-    NSString *q = [_find.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]; int i = 0;
+    for (UIView *v in _list.subviews.copy) if ([v isKindOfClass:UIControl.class] || v.tag == 7) [v removeFromSuperview];
+    NSString *q = [_find.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]; int i = 0; CGFloat more = 0;   // the room for the title above those that are there already
     CGFloat w = _list.bounds.size.width, step = (w - 24) / 4, tall = 112;
     for (NSUInteger k = 0; k < _all.count; k++) {
         RGControl *c = _all[k]; if (q.length && [c.name rangeOfString:q options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].location == NSNotFound) continue;
-        UIControl *b = [[UIControl alloc] initWithFrame:CGRectMake(12 + step * (i % 4), 8 + tall * (i / 4), step, tall)]; b.tag = k; i++;
+        if (c.there && !more) {
+            i = (i + 3) / 4 * 4; more = 40;
+            UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(24, 8 + tall * (i / 4) + 6, w - 48, 24)]; t.tag = 7; t.text = @"In Control Center already"; t.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold]; t.textColor = [UIColor colorWithWhite:1 alpha:.6]; [_list addSubview:t];
+        }
+        UIControl *b = [[UIControl alloc] initWithFrame:CGRectMake(12 + step * (i % 4), 8 + more + tall * (i / 4), step, tall)]; b.tag = 1000 + k; i++;
+        if (c.there) { b.alpha = .45; b.enabled = NO; }
         UIView *disc = [[UIView alloc] initWithFrame:CGRectMake(step / 2 - 32, 4, 64, 64)]; disc.backgroundColor = [UIColor colorWithWhite:1 alpha:.2]; disc.layer.cornerRadius = 32; disc.userInteractionEnabled = NO; [b addSubview:disc];
         UIImageView *im = [[UIImageView alloc] initWithFrame:CGRectMake(15, 15, 34, 34)]; im.contentMode = UIViewContentModeScaleAspectFit; im.tintColor = UIColor.whiteColor;
         im.image = c.icon ?: [UIImage systemImageNamed:c.symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:24 weight:UIImageSymbolWeightMedium]]; if (!c.icon) im.contentMode = UIViewContentModeCenter; else { im.layer.cornerRadius = 8; im.layer.cornerCurve = kCACornerCurveContinuous; im.clipsToBounds = YES; } [disc addSubview:im];
         UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(2, 72, step - 4, 32)]; l.numberOfLines = 2; l.textAlignment = NSTextAlignmentCenter; l.font = [UIFont systemFontOfSize:12]; l.textColor = [UIColor colorWithWhite:1 alpha:.75]; l.text = c.name; CGSize z = [l sizeThatFits:CGSizeMake(step - 4, 32)]; l.frame = CGRectMake(2, 72, step - 4, MIN(z.height, 32)); [b addSubview:l];
-        b.isAccessibilityElement = YES; b.accessibilityLabel = c.name; b.accessibilityTraits = UIAccessibilityTraitButton;
+        b.isAccessibilityElement = YES; b.accessibilityLabel = c.name; b.accessibilityTraits = UIAccessibilityTraitButton | (c.there ? UIAccessibilityTraitNotEnabled : 0);
         [b addTarget:self action:@selector(take:) forControlEvents:UIControlEventTouchUpInside]; [_list addSubview:b];
     }
-    _list.contentSize = CGSizeMake(w, 16 + tall * ((i + 3) / 4));
-    _none.hidden = i > 0; _none.text = _all.count ? @"No control with that name" : @"All controls are in Control Center already";
+    _list.contentSize = CGSizeMake(w, 16 + more + tall * ((i + 3) / 4));
+    _none.hidden = i > 0; _none.text = _all.count ? @"No control with that name" : @"No controls found";
 }
-- (void)take:(UIControl *)b { if ((NSUInteger)b.tag < _all.count && _chosen) { _chosen(_all[b.tag]); _chosen = nil; } CloseAdd(); }
+- (void)take:(UIControl *)b { if (b.tag >= 1000 && (NSUInteger)b.tag - 1000 < _all.count && _chosen) { _chosen(_all[b.tag - 1000]); _chosen = nil; } CloseAdd(); }
 @end
 
 // ------------------------------------------------------------ the editing ---
