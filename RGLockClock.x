@@ -762,7 +762,10 @@ static void Widgets(UIView *screen) {
 // The highest of all that is to be seen in the list, in points of the sheet. Animated layers count as they are on the
 // screen at this moment, all others as they were just set: so the clock isn't a frame behind the finger.
 // zero: where the layer's own y = 0 lies.
-static CALayer *Seen(CALayer *k) { return k.animationKeys.count ? k.presentationLayer ?: k : k; }
+// A layer with modifiers (below) counts as it was put: what they do is added by Shift(), and the presentation layer has it in
+// it already. Counted twice, the clock was up to 350 points off for a second after a stack was mended (0.3.17).
+static BOOL Modified(CALayer *l);
+static CALayer *Seen(CALayer *k) { return k.animationKeys.count && !Modified(k) ? k.presentationLayer ?: k : k; }
 // iOS 17 can move a layer on the screen without an animation of the layer: a "presentation modifier", whose value UIKit
 // sets anew for each frame. The layer itself says it is at its end already. Here how far such ones have it from there.
 //
@@ -775,8 +778,10 @@ static char kMend;
 @implementation RGMend
 @end
 static double Glide(double off, double *v, double t);
+static CFTimeInterval sFrame;   // when the frame that is being made will be shown
+static CFTimeInterval Shown(void) { CFTimeInterval n = CACurrentMediaTime(); return fabs(sFrame - n) < .05 ? sFrame : n; }
 static CGFloat Mended(CALayer *l) {   // what we add ourselves, see Mend()
-    RGMend *m = objc_getAssociatedObject(l, &kMend); double v = 0, t = m ? CACurrentMediaTime() - m->began : 9;
+    RGMend *m = objc_getAssociatedObject(l, &kMend); double v = 0, t = m ? Shown() - m->began : 9;
     return t < 1.2 ? Glide(m->off, &v, MAX(t, 0)) : 0;
 }
 CGFloat RGModified(CALayer *l, int *count) {
@@ -812,6 +817,7 @@ CGFloat RGModified(CALayer *l, int *count) {
     if (count) *count += many;
     return p - p0 + move - t0.m42 - a * (h * scale - h0 * t0.m22) + Mended(l);
 }
+static BOOL Modified(CALayer *l) { int many = 0; RGModified(l, &many); return many > 0; }
 static BOOL sTouch;   // a finger moves the list
 static CGFloat sEnd;   // the lower end of the lowest notification seen
 static void Touched(id v) { if ([v isKindOfClass:UIScrollView.class] && ((UIScrollView *)v).tracking) sTouch = YES; }
@@ -943,7 +949,8 @@ static double Glide(double off, double *v, double t) {   // how far it is from i
     *v = e * ((k * b - a * off) * c - (off * b + a * k) * s);
     return o;
 }
-// `bare`: under a finger, and nothing moves the list that could be read: then it is exactly where it is put. Without older
+// `bare`: nothing moves the list that could be read, though it could be before: then it is exactly where it is put, also when
+// the finger has let go (0.3.17 made up a slide of 140 points there). Without older
 // notifications the whole list follows the finger that way, and a spring of up to 78 points was made up for it (0.3.12: the
 // notifications slid over the clock).
 static CGFloat Settle(CGFloat top, CGFloat scrolled, BOOL touch, BOOL bare, CFTimeInterval n) {
@@ -975,17 +982,37 @@ static CGFloat Shift(CALayer *sheet, int *count) {
     for (CALayer *l = sFirstLayer; l && l != sheet && i < 24; l = l.superlayer, i++) y += RGModified(l, count);
     return y;
 }
+// Old by whole frames, not by the clock on the wall: our looks come 12 and 21 thousandths of a second apart, the pictures always
+// the same. And as fast as it was from the one reading to the next. (0.3.17 took the speed from Settle(): in every second frame
+// the digits were 7 points too low or too high, they shook.)
 static CGFloat Read(CGFloat place, CGFloat settled, CALayer *sheet, CFTimeInterval n) {
-    static CFTimeInterval since; BOOL had = sRead > 0; CGFloat was = sReadOff;
+    static double last, before; static CFTimeInterval at, earlier; static int known;   // the last two readings, where on the screen and for which frame
+    static CGFloat put, was; BOOL had = sRead > 0;
     sRead = 0; sReadOff = 0; sByRead = NO;
-    if (place > 1e5 || settled > 1e5) return settled;
+    if (place > 1e5 || settled > 1e5) { known = 0; return settled; }
     sReadOff = Shift(sheet, &sRead);
-    if (!sRead) return settled;
+    if (!sRead) { known = 0; return settled; }
     sByRead = YES;
-    if (!had || fabs(sReadOff - was) > .05) since = n;
-    double off = sReadOff, v = sSpeed, old = MIN(n - since, .02);
-    if (old > .004 && fabs(off) > .3) off = Glide(off, &v, old);
-    return place + off;
+    CFTimeInterval frame = Shown();
+    double ours = 0; int i = 0;   // exactly known for each frame, and added last
+    for (CALayer *l = sFirstLayer; l && l != sheet && i < 24; l = l.superlayer, i++) ours += Mended(l);
+    CGFloat raw = sReadOff - ours;
+    double shown = place + raw;
+    if (!had) known = 0;
+    if (!known || fabs(raw - was) > .05 || fabs(place - put) > .05) {   // a new one
+        if (known && frame - at > .002) { before = last; earlier = at; known = 2; }
+        last = shown; at = frame; put = place; was = raw; if (!known) known = 1;
+        return shown + ours;
+    }
+    double old = MIN(frame - at, .04), dt = at - earlier;
+    if (old < .002) return shown + ours;
+    double v = 0, off = last - place;
+    if (known == 2 && dt > .004 && dt < .05) {   // how fast it was, on iOS's own spring, to come from there to here
+        double one = 0, rest = 1, a = Glide(1, &one, dt), b = Glide(0, &rest, dt);   // one, rest: how fast after dt
+        v = one * (before - place) + rest * (off - a * (before - place)) / b;
+    }
+    double y = place + Glide(off, &v, old);
+    return (fabs(y - shown) < 45 ? y : shown) + ours;
 }
 // iOS also animates the view the clock is in, the other way than the list. Made up for a frame late, that put the digits up to
 // 25 points too low after the finger was gone (0.3.6). While the clock goes by the list, that view is where it is put, at once.
@@ -1020,7 +1047,7 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
         static __weak UIView *scroller; if (!scroller || ![scroller isDescendantOfView:list]) scroller = Scroller(list, 4);
         CGFloat place = top;
         static BOOL readable; int count = 0; Shift(sheet.layer, &count); if (count) readable = YES;
-        top = Settle(top, scroller ? Seen(scroller.layer).bounds.origin.y : 0, sTouch, sTouch && readable && !count, CACurrentMediaTime());
+        top = Settle(top, scroller ? Seen(scroller.layer).bounds.origin.y : 0, sTouch, readable && !count, CACurrentMediaTime());
         top = Read(place, top, sheet.layer, CACurrentMediaTime());
     } else sByRead = NO;
     double w = Taller(); sBare = w;
@@ -1214,13 +1241,15 @@ static void Step(void) {
         touch = sTouch;
         if (sTouch || sChase || sGrows || fabs(sTopNow - before) > .05) sUntil = MAX(sUntil, t + .4);
         before = sTopNow;
-        if (fabs(want - sNow) > .0005) { sNow = want; Clock(time); }
+        static CFTimeInterval drawn;   // drawn once for this frame: again only for what can be seen
+        if (fabs(want - sNow) > (drawn == sFrame ? .008 : .0005)) { sNow = want; drawn = sFrame; Clock(time); }
         Widgets(screen);
         Hold(time, screen);
     });
 }
 @implementation RGClockTick
 + (void)tick:(CADisplayLink *)l {
+    sFrame = l.targetTimestamp;
     Step();
     if (CACurrentMediaTime() < sUntil) return;
     [l invalidate]; sLink = nil;

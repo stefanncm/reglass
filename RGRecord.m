@@ -108,7 +108,8 @@ static void Looks(UIView *v, CALayer *l, CALayer *p, RGSeen *s, BOOL is, BOOL bu
 static void Look(UIView *v, RGSeen *parent, BOOL first, BOOL fresh, BOOL button, int deep, NSMutableArray *out) {
     if (deep > 45 || sLeft-- <= 0) return;
     CALayer *l = v.layer, *p = l.animationKeys.count ? l.presentationLayer ?: l : l;
-    CGRect f = p.frame; CGPoint o = p.bounds.origin; float a = p.opacity, r = p.cornerRadius, push = p.sublayerTransform.m42; BOOL h = p.hidden;
+    int mods = 0; if (p != l) RGModified(l, &mods);   // those are written down on their own, and already in the presentation layer
+    CGRect f = (mods ? l : p).frame; CGPoint o = p.bounds.origin; float a = p.opacity, r = p.cornerRadius, push = p.sublayerTransform.m42; BOOL h = p.hidden;
     RGSeen *s = [sKnown objectForKey:v]; BOOL is = NO;
     if (!s) {
         NSString *k = NSStringFromClass(v.class);
