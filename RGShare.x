@@ -26,9 +26,11 @@ static BOOL Owns(Class c, NSString *sel) {
 
 // ------------------------------------------------------- the upper corners ---
 
-static char kShareKey, kTryKey, kEdgeKey, kOldKey;
+static char kShareKey, kTryKey, kEdgeKey, kLowKey, kOldKey;
 static NSHashTable<UIView *> *gSheets;
 static const CGFloat kEdgeH = 60;   // the line is only along the top
+
+static BOOL Same(CGSize a, CGSize b) { return fabs(a.width - b.width) < 1 && fabs(a.height - b.height) < 1; }
 
 static BOOL Holds(UIView *v, Class c, int depth) {
     if ([v.nextResponder isKindOfClass:c]) return YES;
@@ -90,6 +92,34 @@ static void Edge(UIView *drop, CGRect f, CGFloat round) {
     NoOtherEdge(drop.layer, drop.layer, 8);
 }
 
+// The same line along the lower end, for the share sheet while it floats.
+static void LowEdge(UIView *drop, CGRect f, CGFloat round, BOOL on) {
+    UIView *box = objc_getAssociatedObject(drop, &kLowKey);
+    if (!on || Hosts(drop, 12)) { if (box.superview) [box removeFromSuperview]; return; }
+    if (!box) {
+        box = [UIView new];
+        box.userInteractionEnabled = NO; box.clipsToBounds = YES; box.isAccessibilityElement = NO;
+        if ([box.layer respondsToSelector:NSSelectorFromString(@"setAllowsHitTesting:")]) [box.layer setValue:@NO forKey:@"allowsHitTesting"];
+        RGGlassView *e = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+        e.keepsEdge = YES; e.strength = 0; e.corner = round;
+        [box addSubview:e];
+        objc_setAssociatedObject(drop, &kLowKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    RGGlassView *e = box.subviews.firstObject;
+    CGRect b = CGRectMake(f.origin.x, CGRectGetMaxY(f) - kEdgeH, f.size.width, kEdgeH), g = CGRectMake(0, -140, f.size.width, kEdgeH + 140);
+    if (box.superview != drop) [UIView performWithoutAnimation:^{   // it starts where the end of the sheet is seen now
+        CALayer *seen = drop.layer.presentationLayer; CGFloat more = seen ? seen.bounds.size.height - drop.bounds.size.height : 0;
+        box.frame = CGRectOffset(b, 0, more);
+        [drop addSubview:box];
+    }];
+    if (!CGRectEqualToRect(box.frame, b)) box.frame = b;   // inside iOS's animation, if there is one
+    [UIView performWithoutAnimation:^{
+        if (fabs(e.corner - round) > .1) e.corner = round;
+        if (!CGRectEqualToRect(e.frame, g)) { e.frame = g; [e layoutIfNeeded]; }
+        e.layer.shadowOpacity = 0;
+    }];
+}
+
 static void StartInside(void);
 
 static BOOL IsShare(UIView *drop, UIView *content) {
@@ -110,9 +140,13 @@ static BOOL IsShare(UIView *drop, UIView *content) {
 static const CGFloat kAir = 8;
 static char kBackKey, kClearedKey;
 
+static BOOL Shares(UIView *drop) { return [objc_getAssociatedObject(drop, &kShareKey) boolValue]; }
+
 static CGFloat Floats(UIView *drop, CGSize all) {   // 0 - 1
-    if (!AnySheet() || RGInHome || RGIsShareHelper() || Hosts(drop, 12)) return 0;
+    BOOL share = Shares(drop);
+    if (!(share ? On() : AnySheet()) || RGInHome || (RGIsShareHelper() && !share) || Hosts(drop, 12)) return 0;
     CGFloat full = all.height - MAX(drop.window.safeAreaInsets.top, 20) - 10;
+    if (share) full = MIN(full, all.height * .915);   // the helper's window need not know about the status bar; measured: 783 of 852
     return drop.window ? MIN(MAX((full - drop.bounds.size.height - 4) / 40, 0), 1) : 0;
 }
 
@@ -124,7 +158,7 @@ static void Lift(UIView *drop, CGFloat f) {
     CALayer *l = drop.layer;
     if (CATransform3DEqualToTransform(l.sublayerTransform, t)) return;
     CATransform3D from = (l.presentationLayer ?: l).sublayerTransform;
-    BOOL seen = objc_getAssociatedObject(drop, &kBackKey) != nil;
+    BOOL seen = objc_getAssociatedObject(drop, &kBackKey) || objc_getAssociatedObject(drop, &kLowKey);
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     l.sublayerTransform = t;
     [l removeAnimationForKey:@"RGLift"];
@@ -223,7 +257,7 @@ static void RoundTop(UIView *drop) {
             was.cornerRadius = [old[1] doubleValue]; was.maskedCorners = [old[2] unsignedIntegerValue]; was.masksToBounds = [old[3] boolValue]; was.cornerCurve = old[4];
             objc_setAssociatedObject(drop, &kOldKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             ((UIView *)objc_getAssociatedObject(drop, &kEdgeKey)).hidden = YES;
-            Lift(drop, 0); Backing(drop, content, CGRectZero, kTop, NO);
+            Lift(drop, 0); Backing(drop, content, CGRectZero, kTop, NO); LowEdge(drop, CGRectZero, kTop, NO);
             [gSheets removeObject:drop];
             return;
         }
@@ -239,13 +273,32 @@ static void RoundTop(UIView *drop) {
         if (![l.cornerCurve isEqual:kCACornerCurveCircular]) l.cornerCurve = kCACornerCurveCircular;   // the curve of the line
         CGRect at = Within(cut, drop);
         Lift(drop, air);
-        Backing(drop, content, at, round, air > 0);
+        Backing(drop, content, at, round, air > 0 && !Shares(drop));   // the share sheet has iOS's own blur behind everything
+        LowEdge(drop, at, round, air > 0 && Shares(drop));
         Edge(drop, at, round);
     } @finally { busy = NO; }
 }
 
 // The page behind a sheet is darker on iOS 27: .20 instead of .12, in dark mode .48 instead of .29. Only those two.
+// Behind the share sheet nothing is darker while it is low. iOS mixes black with grey on the way up: the greyer, the higher.
+static BOOL ShareOpen(void) {
+    if (!On() || RGInHome) return NO;
+    for (UIScene *c in UIApplication.sharedApplication.connectedScenes) if ([c isKindOfClass:UIWindowScene.class])
+        for (UIWindow *w in ((UIWindowScene *)c).windows) {
+            if (w.bounds.size.width > 500 || w.bounds.size.width > w.bounds.size.height) continue;
+            UIViewController *v = w.rootViewController;
+            for (int i = 0; v && i < 12; i++, v = v.presentedViewController) if ([v isKindOfClass:UIActivityViewController.class]) return YES;
+        }
+    return NO;
+}
+static UIColor *Lighter(UIColor *c) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+        UIColor *k = [c resolvedColorWithTraitCollection:t]; CGFloat r, g, b, a;
+        return [k getRed:&r green:&g blue:&b alpha:&a] ? [UIColor colorWithRed:r green:g blue:b alpha:a * MIN(MAX((r + g) / 2 / .2, 0), 1)] : k;
+    }];
+}
 static UIColor *Darker(UIColor *c) {
+    if (c && ShareOpen()) return Lighter(c);
     if (!c || !AnySheet()) return c;
     UIColor *(^one)(UIColor *) = ^UIColor *(UIColor *k) {
         CGFloat w, a;
@@ -298,9 +351,38 @@ static void RoundRow(UIView *v, CGFloat width, int depth) {
     if (depth > 0) for (UIView *k in v.subviews) RoundRow(k, width, depth - 1);
 }
 
+// The picture in front of the name, as on iOS 27: 32 points from the edge of the card, the name at 58. Only moved: iOS goes
+// on laying them out where it wants. The card is a little lighter there (73 instead of 63 in dark mode).
+static char kLightKey;
+static void Shift(UIView *v, CGFloat x) {
+    if (!v || v.bounds.size.width < 1) return;
+    CGAffineTransform t = CGAffineTransformMakeTranslation(x, 0);
+    if (fabs(v.transform.tx - x) > .25) [UIView performWithoutAnimation:^{ v.transform = t; }];
+}
+static void IconFirst(UIView *cell) {
+    if (cell.effectiveUserInterfaceLayoutDirection != UIUserInterfaceLayoutDirectionLeftToRight) return;
+    UIView *icon = ViewOf(cell, @"imageStackView"), *name = ViewOf(cell, @"titleStackView"), *body = icon.superview;
+    if (!body || name.superview != body || icon.center.x < cell.bounds.size.width / 2) return;   // not laid out yet, or not as we know it
+    for (UIView *v in @[ icon, ViewOf(cell, @"activitySlotView") ?: icon ]) if (v.superview == body) Shift(v, 32 - v.center.x);
+    for (UIView *v in @[ name, ViewOf(cell, @"titleSlotView") ?: name ]) if (v.superview == body) Shift(v, 58 - (v.center.x - v.bounds.size.width / 2));
+    UIView *light = objc_getAssociatedObject(cell, &kLightKey);
+    BOOL dark = cell.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    if (!light && !dark) return;
+    if (!light) {
+        light = [UIView new]; light.userInteractionEnabled = NO; light.backgroundColor = [UIColor colorWithWhite:1 alpha:.052];
+        objc_setAssociatedObject(cell, &kLightKey, light, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [UIView performWithoutAnimation:^{
+        UIView *low = [body.subviews indexOfObject:name] < [body.subviews indexOfObject:icon] ? name : icon;
+        if (light.superview != body) [body insertSubview:light belowSubview:low];
+        if (!CGRectEqualToRect(light.frame, body.bounds)) light.frame = body.bounds;
+        if (light.hidden == dark) light.hidden = !dark;
+    }];
+}
+
 static void Row(UIView *cell) {
     static Class c; if (!c) c = NSClassFromString(@"UIActivityActionGroupCell");
-    if (c && On() && [cell isKindOfClass:c] && cell.bounds.size.width > 200) RoundRow(cell, cell.bounds.size.width, 4);
+    if (c && On() && [cell isKindOfClass:c] && cell.bounds.size.width > 200) { RoundRow(cell, cell.bounds.size.width, 4); IconFirst(cell); }
 }
 
 %group Contents
@@ -312,6 +394,21 @@ static void Row(UIView *cell) {
 - (void)collectionView:(UICollectionView *)v willDisplayCell:(UICollectionViewCell *)cell forItemAtIndexPath:(NSIndexPath *)path {
     %orig;
     Safe(^{ Row(cell); });
+}
+%end
+%end
+
+%group Gaps
+%hook SHSheetContentLayoutProvider
+- (id)_layoutForActionsSectionWithContext:(id)context {   // 20 points between the cards instead of 10
+    id s = %orig;
+    @try {
+        if (On() && [s isKindOfClass:NSCollectionLayoutSection.class]) {
+            NSDirectionalEdgeInsets i = ((NSCollectionLayoutSection *)s).contentInsets;
+            if (i.top + i.bottom < 15) { i.bottom += 10; ((NSCollectionLayoutSection *)s).contentInsets = i; }
+        }
+    } @catch (NSException *e) {}
+    return s;
 }
 %end
 %end
@@ -336,6 +433,7 @@ static void StartInside(void) {
     if (done || !c) return;
     done = YES;
     if (Owns(c, @"viewDidLayoutSubviews") && Owns(c, @"collectionView:willDisplayCell:forItemAtIndexPath:")) %init(Contents);
+    if (Owns(NSClassFromString(@"SHSheetContentLayoutProvider"), @"_layoutForActionsSectionWithContext:")) %init(Gaps);
     StartSections();
 }
 
@@ -395,7 +493,7 @@ static void OutOfSight(UIView *v) {
     v.layer.mask = m;
 }
 
-static void CloseButton(UIView *drop) {
+static void CloseButton(UIView *drop, CGFloat lower) {
     UINavigationBar *bar = BarIn(drop, 8);
     if (!bar || bar.effectiveUserInterfaceLayoutDirection != UIUserInterfaceLayoutDirectionLeftToRight) return;
     UIImageView *cross = CrossIn(bar, 9), *plate = nil;
@@ -429,7 +527,7 @@ static void CloseButton(UIView *drop) {
     CGPoint p = [plate.superview convertPoint:plate.center toView:content];
     CGAffineTransform t = stack.transform;
     CGFloat want = x - (p.x - t.tx);
-    CGRect f = CGRectMake(x - 22, p.y - 22, 44, 44);
+    CGRect f = CGRectMake(x - 22, p.y - 22 + lower, 44, 44);
     [UIView performWithoutAnimation:^{
         [CATransaction begin]; [CATransaction setDisableActions:YES];
         if (fabs(t.tx - want) > .25 && fabs(want) < 30) { CGAffineTransform n = t; n.tx = want; stack.transform = n; }
@@ -454,11 +552,97 @@ static void Boxes(UIView *v, CGFloat width, int depth) {
     }
 }
 
+// Glass under a button that keeps its own text: Options and Edit Actions.
+static char kPillKey, kListKey;
+static UIView *FindKind(UIView *v, Class c, int depth) {
+    if (!c) return nil;
+    for (UIView *k in v.subviews) {
+        if ([k isKindOfClass:c]) return k;
+        UIView *f = depth > 0 ? FindKind(k, c, depth - 1) : nil;
+        if (f) return f;
+    }
+    return nil;
+}
+static void Pill(UIView *button, UIView *home, CGRect f) {   // f in home, which holds the button
+    RGGlassView *g = objc_getAssociatedObject(button, &kPillKey);
+    if (!g) {
+        g = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+        objc_setAssociatedObject(button, &kPillKey, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [UIView performWithoutAnimation:^{
+        UIView *under = button; while (under.superview && under.superview != home) under = under.superview;
+        if (g.superview != home) [home insertSubview:g belowSubview:under];
+        if (!CGRectEqualToRect(g.frame, f)) { g.corner = f.size.height / 2; g.frame = f; [g layoutIfNeeded]; }
+    }];
+}
+static NSString *NoDots(NSString *t) {
+    for (NSString *d in @[ @"\u2026", @"..." ]) if ([t hasSuffix:d]) return [t substringToIndex:t.length - d.length];
+    return t;
+}
+static void SharePage(UIView *drop) {
+    NSHashTable *found = objc_getAssociatedObject(drop, &kListKey);
+    UICollectionView *list = found.anyObject;
+    if (![list isDescendantOfView:drop]) {
+        list = (UICollectionView *)FindKind(ViewOf(drop, @"contentView"), NSClassFromString(@"_UIActivityContentCollectionView") ?: UICollectionView.class, 9);
+        if (!list) return;
+        found = [NSHashTable weakObjectsHashTable]; [found addObject:list];
+        objc_setAssociatedObject(drop, &kListKey, found, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    static Class line, foot, plain; if (!line) { line = NSClassFromString(@"_UICollectionViewListSeparatorView"); foot = NSClassFromString(@"_UIActivityContentFooterView"); plain = UICollectionReusableView.class; }
+    BOOL ltr = list.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionLeftToRight;
+    for (UIView *k in list.subviews) {
+        if (k.hidden) continue;
+        if (line && [k isKindOfClass:line]) OutOfSight(k);   // no lines between the rows
+        else if (k.class == plain && k.bounds.size.height < 1 && k.bounds.size.width > list.bounds.size.width - 2) {   // the one between people and apps keeps off the edge
+            CGRect f = CGRectMake(16, 0, k.bounds.size.width - 32, k.bounds.size.height);
+            if (![k.layer.mask.name isEqualToString:@"RGInset"]) { CALayer *m = [CALayer layer]; m.name = @"RGInset"; m.backgroundColor = UIColor.blackColor.CGColor; k.layer.mask = m; }
+            if (!CGRectEqualToRect(k.layer.mask.frame, f)) { [CATransaction begin]; [CATransaction setDisableActions:YES]; k.layer.mask.frame = f; [CATransaction commit]; }
+        } else if (foot && [k isKindOfClass:foot] && ltr) {
+            UIButton *b = (UIButton *)ViewOf(k, @"editButton");
+            if (![b isKindOfClass:UIButton.class] || b.bounds.size.width < 100) continue;
+            if (b.contentHorizontalAlignment != UIControlContentHorizontalAlignmentCenter) b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
+            if (![b.tintColor isEqual:UIColor.labelColor]) b.tintColor = UIColor.labelColor;
+            if (b.configuration) {
+                UIButtonConfiguration *c = b.configuration; NSString *t = c.title;
+                if (t && ![NoDots(t) isEqualToString:t]) { c.title = NoDots(t); b.configuration = c; }
+            } else {
+                NSString *t = [b titleForState:UIControlStateNormal];
+                if (t && ![NoDots(t) isEqualToString:t]) [b setTitle:NoDots(t) forState:UIControlStateNormal];
+                if (![[b titleColorForState:UIControlStateNormal] isEqual:UIColor.labelColor]) [b setTitleColor:UIColor.labelColor forState:UIControlStateNormal];
+            }
+            CGFloat w = b.titleLabel.bounds.size.width + 34, h = 42;
+            if (w > 60 && w < k.bounds.size.width) Pill(b, k, CGRectMake(rint(b.center.x - w / 2), rint(b.center.y - h / 2), w, h));
+        } else Row(k);
+    }
+    // The top: Options, and the picture of what is shared.
+    UINavigationBar *bar = BarIn(drop, 8);
+    UIView *head = FindKind(bar, NSClassFromString(@"LPCaptionBarView"), 8), *options = FindKind(head, NSClassFromString(@"LPCaptionBarButtonView"), 6);
+    UIButton *b = (UIButton *)FindKind(options, UIButton.class, 2);
+    CGSize z = b.bounds.size;
+    if (b && !b.hidden && z.width > 50 && z.height > 24 && z.height < 60) {
+        for (UIView *k in b.subviews) if (![k isKindOfClass:UILabel.class] && (![k isKindOfClass:UIImageView.class] || Same(k.bounds.size, z)) && !FindKind(k, UILabel.class, 3)) OutOfSight(k);   // the box iOS draws
+        if (b.layer.borderWidth > 0) b.layer.borderWidth = 0;
+        if (b.backgroundColor && CGColorGetAlpha(b.backgroundColor.CGColor) > 0) b.backgroundColor = nil;
+        Pill(b, b.superview, b.frame);
+    }
+    UIView *pic = FindKind(head, NSClassFromString(@"LPImageView"), 6);
+    CGSize q = pic.bounds.size;
+    if (pic && q.width > 44 && q.width < 90 && fabs(q.width - q.height) < 2) {
+        CGFloat r = rint(q.width * .215);
+        for (UIView *v in @[ pic, pic.subviews.firstObject ?: pic ]) if (Same(v.bounds.size, q) && fabs(v.layer.cornerRadius - r) > .5) { v.layer.cornerRadius = r; v.layer.cornerCurve = kCACornerCurveContinuous; v.layer.masksToBounds = YES; }
+    }
+}
+
 static void HelperPage(UIView *drop) {
+    if (Shares(drop) && On()) {
+        SharePage(drop);
+        if (RGIsShareHelper()) CloseButton(drop, 4);
+        return;
+    }
     static int kind;   // 1: neither, 2: Look Up, 3: Translate
     if (!kind) { NSString *me = NSBundle.mainBundle.bundleIdentifier.lowercaseString; kind = [me hasSuffix:@"ddactionsservice"] ? 2 : [me hasSuffix:@"translationuiservice"] ? 3 : 1; }
     if (kind == 1 || !AnySheet()) return;
-    CloseButton(drop);
+    CloseButton(drop, 0);
     if (kind == 3) [UIView performWithoutAnimation:^{ [CATransaction begin]; [CATransaction setDisableActions:YES]; Boxes(ViewOf(drop, @"contentView"), drop.bounds.size.width, 11); [CATransaction commit]; }];
 }
 
@@ -536,6 +720,12 @@ NSString *RGSheetNote(UIView *d) {
         NSStringFromClass(content.class), NSStringFromClass(content.superview.class), cut.layer.cornerRadius, cut.layer.masksToBounds, (unsigned long)cut.layer.maskedCorners];
     for (UIResponder *r = content; r; r = r.nextResponder) if ([r isKindOfClass:UIViewController.class]) [s appendFormat:@"page %@\n", NSStringFromClass(r.class)];
     for (UIView *u = d.superview; u; u = u.superview) [s appendFormat:@" < %@ radius %.1f", NSStringFromClass(u.class), u.layer.cornerRadius];
+    if (Shares(d)) {
+        UINavigationBar *bar = BarIn(d, 8);
+        UIView *head = FindKind(bar, NSClassFromString(@"LPCaptionBarView"), 8), *pic = FindKind(head, NSClassFromString(@"LPImageView"), 6);
+        [s appendFormat:@"\nshare: floats %.2f safe %.0f scale %.3f header %d options %d picture {%.0f %.0f}\n%@", Floats(d, all), d.window.safeAreaInsets.top, d.layer.sublayerTransform.m11, head != nil,
+            FindKind(head, NSClassFromString(@"LPCaptionBarButtonView"), 6) != nil, pic.bounds.size.width, pic.bounds.size.height, bar ? RGDescribeView(bar) : @"no bar"];   // first: the lists after it are long
+    }
     [s appendString:@"\n"];
     return s;
 }
