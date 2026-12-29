@@ -200,21 +200,30 @@ static void OpenPower(UIView *from) {
 
 static char kButton;
 static __weak UIView *sHead;
-// It sits in the head of Control Center and does what the status bar there does: comes, goes and slides with it.
+static double sOpen = 1;   // how far Control Center is open, once that is known: 0 to 1
+static CGFloat Seen(void) { double t = MIN(MAX((sOpen - .15) / .6, 0), 1); return t * t * (3 - 2 * t); }
+// It sits in the head of Control Center. As on iOS 27 it stays where it is while everything else slides, and only fades.
+// (0.3.20 did what the status bar there does, but on a phone with an island that never fades.)
 static void Along(UIView *head) {
     RGPowerButton *b = objc_getAssociatedObject(head, &kButton);
     if (!On()) { b.hidden = YES; return; }
-    UIView *bar = Ask(head, @"statusBar"); if (![bar isKindOfClass:UIView.class]) return;
-    if (!b) { b = [RGPowerButton new]; objc_setAssociatedObject(head, &kButton, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    if (!b) { b = [RGPowerButton new]; b.alpha = Seen(); objc_setAssociatedObject(head, &kButton, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     if (b.superview != head) { [head addSubview:b]; sHead = head; }
     CGSize z = head.bounds.size; CGFloat top = head.window.safeAreaInsets.top;
-    CGFloat y = top > 55 ? 30 : top > 30 ? 26 : 21.5, x = top > 30 ? 38 : 24;
+    CGFloat y = top > 55 ? 30 : top > 30 ? 26 : 21.5, x = top > 30 ? 47 : 24;   // 1.5 mm further in than in 0.3.20
     CGRect r = CGRectMake(z.width - x - 26, y - 26, 52, 52);
     if (!CGRectEqualToRect(b.bounds, CGRectMake(0, 0, 52, 52))) b.bounds = CGRectMake(0, 0, 52, 52);
     CGPoint c = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)); if (!CGPointEqualToPoint(b.center, c)) b.center = c;
     b.hidden = z.width > z.height && z.height > 200;
-    b.alpha = bar.alpha; if (!CGAffineTransformEqualToTransform(b.transform, bar.transform)) b.transform = bar.transform;
     if (head.subviews.lastObject != b) [head bringSubviewToFront:b];
+}
+static void Opened(id state) {
+    SEL p = NSSelectorFromString(@"clampedPresentationProgress"), i = NSSelectorFromString(@"isInteractive");
+    if (![state respondsToSelector:p]) return;
+    sOpen = ((double (*)(id, SEL))objc_msgSend)(state, p);
+    UIView *b = sHead ? objc_getAssociatedObject(sHead, &kButton) : nil; CGFloat a = Seen(); if (!b) return;
+    if ([state respondsToSelector:i] && ((BOOL (*)(id, SEL))objc_msgSend)(state, i)) [UIView performWithoutAnimation:^{ b.alpha = a; }];   // with the finger
+    else [UIView animateWithDuration:.22 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{ b.alpha = a; } completion:nil];
 }
 static BOOL OnButton(UIGestureRecognizer *g) {
     UIView *b = sHead ? objc_getAssociatedObject(sHead, &kButton) : nil;
@@ -222,14 +231,12 @@ static BOOL OnButton(UIGestureRecognizer *g) {
 }
 NSString *RGPowerNote(void) {
     UIView *h = sHead, *b = h ? objc_getAssociatedObject(h, &kButton) : nil;
-    return [NSString stringWithFormat:@"power button %@ in %@ alpha %.2f, helper %@", b ? NSStringFromCGRect([b convertRect:b.bounds toView:nil]) : @"-", h ? NSStringFromCGRect([h convertRect:h.bounds toView:nil]) : @"-", b.alpha, Helper().lastPathComponent ?: @"missing"];
+    return [NSString stringWithFormat:@"power button %@ in %@ alpha %.2f open %.2f, helper %@", b ? NSStringFromCGRect([b convertRect:b.bounds toView:nil]) : @"-", h ? NSStringFromCGRect([h convertRect:h.bounds toView:nil]) : @"-", b.alpha, sOpen, Helper().lastPathComponent ?: @"missing"];
 }
 
 %group Power
 %hook CCUIHeaderPocketView
 - (void)layoutSubviews { %orig; TRY(Along((UIView *)self)); }
-- (void)_updateAlpha { %orig; TRY(Along((UIView *)self)); }
-- (void)_updateContentTransform { %orig; TRY(Along((UIView *)self)); }
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
     RGPowerButton *b = objc_getAssociatedObject(self, &kButton);
     if (b && b.superview == (UIView *)self && !b.hidden && b.alpha > .5 && [b pointInside:[b convertPoint:p fromView:(UIView *)self] withEvent:e]) return b;
@@ -237,6 +244,7 @@ NSString *RGPowerNote(void) {
 }
 %end
 %hook CCUIModularControlCenterOverlayViewController
+- (void)_updatePresentationForTransitionState:(id)s withCompletionHander:(id)h { %orig; TRY(Opened(s)); }
 - (BOOL)_dismissalTapGestureRecognizerShouldBegin:(id)g { if (OnButton(g)) return NO; return %orig; }
 - (BOOL)_dismissalPanGestureRecognizerShouldBegin:(id)g { if (OnButton(g)) return NO; return %orig; }
 %end
@@ -245,7 +253,7 @@ NSString *RGPowerNote(void) {
 void RGStartPower(void) {
     if (!RG.controlCenter) return;
     if (!NSClassFromString(@"CCUIHeaderPocketView")) dlopen("/System/Library/PrivateFrameworks/ControlCenterUI.framework/ControlCenterUI", RTLD_LAZY);
-    NSDictionary *need = @{ @"CCUIHeaderPocketView" : @[ @"layoutSubviews", @"_updateAlpha", @"_updateContentTransform", @"hitTest:withEvent:", @"statusBar" ], @"CCUIModularControlCenterOverlayViewController" : @[ @"_dismissalTapGestureRecognizerShouldBegin:", @"_dismissalPanGestureRecognizerShouldBegin:" ] };
+    NSDictionary *need = @{ @"CCUIHeaderPocketView" : @[ @"layoutSubviews", @"hitTest:withEvent:" ], @"CCUIModularControlCenterOverlayViewController" : @[ @"_updatePresentationForTransitionState:withCompletionHander:", @"_dismissalTapGestureRecognizerShouldBegin:", @"_dismissalPanGestureRecognizerShouldBegin:" ] };
     for (NSString *n in need) for (NSString *s in need[n]) if (!class_getInstanceMethod(NSClassFromString(n), NSSelectorFromString(s))) return;
     %init(Power);
 }
