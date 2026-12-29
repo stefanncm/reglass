@@ -5,6 +5,7 @@
 // at any time (settings, landscape); bars an app draws itself are left alone.
 #import "RGShared.h"
 #import <objc/runtime.h>
+#import <objc/message.h>
 #import <notify.h>
 #import <sys/utsname.h>
 
@@ -182,7 +183,9 @@ static void HideOuter(UIView *bar, BOOL hide) { if ([bar.superview isKindOfClass
 static const CGFloat kTabHeight = 62, kTabMargin = 21, kTabInset = 4, kTabBubble = 94, kTabLabelPad = 49.5;
 static const CGFloat kMiniSize = 48, kMiniMargin = 28, kButtonHeight = 48;
 
+@class RGTabSlide;
 @interface RGTabState : NSObject
+@property (nonatomic, strong) RGTabSlide *slide;
 @property (nonatomic, strong) RGGlassView *glass;
 @property (nonatomic, strong) UIView *bubble;      // behind the selected tab
 @property (nonatomic, strong) UIControl *expand;   // takes the tap that brings a shrunk bar back
@@ -355,9 +358,186 @@ static void WhiteTab(UIView *v, UITraitCollection *t, BOOL any) {
     for (UIView *k in v.subviews) WhiteTab(k, t, any);
 }
 
+// ------------------------------------------- a finger that slides along the tabs ---
+
+// iOS 27, measured on the SE: hold the bar and slide, the bubble stays under the finger and is as wide as the tab it is at. What is in it
+// looks picked, cut off right at its edge. The bar gets lighter. The page changes only when the finger lets go; nothing is picked before.
+// A short tap stays iOS's.
+@interface RGTabSlide : NSObject <UIGestureRecognizerDelegate>
+@property (nonatomic, weak) UIView *bar;
+@property (nonatomic, weak) RGGlassView *glass;
+@property (nonatomic, weak) UIView *bubble;
+@property (nonatomic, copy) NSArray<UIView *> *tabs;
+@property (nonatomic, copy) NSArray<NSValue *> *places;   // where the bubble stands at each of them
+@property (nonatomic) NSInteger selected;
+@property (nonatomic) BOOL looks;   // iOS's own tabs: these can be shown as picked
+@property (nonatomic, readonly) BOOL runs;
+- (void)stop; - (void)drop;
+@end
+@interface RGPart : NSObject
+@property (nonatomic, strong) UIView *real, *twin;
+@property (nonatomic, strong) CAShapeLayer *hole;
+@end
+@implementation RGPart
+@end
+
+static UIImageView *Symbol(UIView *v) {
+    if (IsClass(v, @"UITabBarSwappableImageView")) return (UIImageView *)v;
+    for (UIView *k in v.subviews) { UIImageView *i = Symbol(k); if (i) return i; }
+    return nil;
+}
+static void Picked(UIImageView *i, BOOL on) { SEL s = NSSelectorFromString(@"showAlternateImage:"); if ([i respondsToSelector:s]) ((void (*)(id, SEL, BOOL))objc_msgSend)(i, s, on); }
+// What takes the tap in a tab: the tab itself, or a button in it (YouTube).
+static UIControl *Taps(UIView *v, int depth) {
+    if ([v isKindOfClass:UIControl.class] && ((UIControl *)v).allControlEvents & UIControlEventTouchUpInside) return (UIControl *)v;
+    if (depth > 0) for (UIView *k in v.subviews) { UIControl *c = Taps(k, depth - 1); if (c) return c; }
+    return nil;
+}
+
+@implementation RGTabSlide { CADisplayLink *_link; CGFloat _x, _to, _from; CFTimeInterval _last; NSInteger _at; BOOL _moved; UIView *_lit, *_window, *_shine; NSMutableArray<RGPart *> *_parts; UISelectionFeedbackGenerator *_tick; UILongPressGestureRecognizer *_hold; }
+
+- (void)setBar:(UIView *)bar {
+    _bar = bar; if (_hold || !bar) return;
+    _hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
+    _hold.minimumPressDuration = .17; _hold.allowableMovement = 10000; _hold.delegate = self;   // however far it has gone by then
+    [bar addGestureRecognizer:_hold];
+}
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+    UIView *b = self.bar; NSUInteger n = self.tabs.count;
+    if (!b.window || n < 2 || self.places.count != n || self.bubble.alpha < .5 || self.selected < 0 || self.selected >= (NSInteger)n) return NO;
+    if (!CGRectContainsPoint(CGRectInset(self.glass.frame, -6, -6), [g locationInView:b])) return NO;
+    for (UIView *v in self.tabs) if (!v.window || !Taps(v, 3)) return NO;
+    return YES;
+}
+// The apps' own long presses on a tab still work: when one begins, this one ends without picking anything.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)o { return ![o isKindOfClass:UIPanGestureRecognizer.class]; }
+- (BOOL)theirs {
+    NSMutableArray<UIView *> *all = [self.tabs mutableCopy]; for (UIView *v in self.tabs) { UIControl *c = Taps(v, 3); if (c && c != v) [all addObject:c]; } if (self.bar) [all addObject:self.bar];
+    for (UIView *v in all) for (UIGestureRecognizer *g in v.gestureRecognizers) if (g != _hold && [g isKindOfClass:UILongPressGestureRecognizer.class] && (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged)) return YES;
+    return NO;
+}
+- (BOOL)runs { return _link != nil; }
+- (CGFloat)middle:(NSInteger)i { return CGRectGetMidX(self.places[i].CGRectValue); }
+- (NSInteger)nearest:(CGFloat)x { NSInteger k = 0; for (NSInteger i = 1; i < (NSInteger)self.places.count; i++) if (fabs([self middle:i] - x) < fabs([self middle:k] - x)) k = i; return k; }
+- (CGRect)frameAt:(CGFloat)x {   // between two tabs its width is between theirs
+    NSInteger n = self.places.count, i = 0; CGRect a = self.places[0].CGRectValue, z = self.places[n - 1].CGRectValue;
+    x = MIN(MAX(x, CGRectGetMidX(a)), CGRectGetMidX(z));
+    while (i < n - 2 && x > [self middle:i + 1]) i++;
+    CGRect p = self.places[i].CGRectValue, q = self.places[i + 1].CGRectValue; CGFloat way = MAX(CGRectGetMidX(q) - CGRectGetMidX(p), 1), t = (x - CGRectGetMidX(p)) / way, w = p.size.width + (q.size.width - p.size.width) * t;
+    return CGRectMake(x - w / 2, p.origin.y, w, p.size.height);
+}
+
+- (void)held:(UIGestureRecognizer *)g {
+    if (g.state == UIGestureRecognizerStateBegan) TRY([self begin:[g locationInView:self.bar].x])
+    else if (!self.runs) return;
+    else if (g.state == UIGestureRecognizerStateChanged) {
+        _to = [g locationInView:self.bar].x; if (fabs(_to - _from) > 10) _moved = YES;
+        NSInteger k = [self nearest:_to];
+        if (k != _at) { _at = k; if (RG.tabTick) { [_tick selectionChanged]; [_tick prepare]; } }
+    } else if (g.state == UIGestureRecognizerStateEnded) TRY([self end:YES])
+    else TRY([self end:NO])
+}
+- (void)begin:(CGFloat)x {
+    if (self.runs) return;
+    UIView *b = self.bar; _from = _to = x; _at = [self nearest:x]; _moved = NO; _x = [self middle:self.selected];
+    CALayer *now = self.bubble.layer.presentationLayer; if (now) _x = CGRectGetMidX(now.frame);
+    if (RG.tabTick) { _tick = [UISelectionFeedbackGenerator new]; [_tick prepare]; }
+    _shine = [[UIView alloc] initWithFrame:self.glass.frame]; _shine.userInteractionEnabled = NO; _shine.layer.cornerRadius = _shine.bounds.size.height / 2; _shine.layer.cornerCurve = kCACornerCurveContinuous;
+    _shine.backgroundColor = [UIColor colorWithWhite:1 alpha:b.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? .095 : .3]; _shine.alpha = 0;
+    [b insertSubview:_shine aboveSubview:self.glass];
+    [self.bubble.layer removeAllAnimations];
+    if (self.looks) [self dress];
+    [UIView animateWithDuration:.2 delay:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{ self->_shine.alpha = 1; self.bubble.alpha = .82; } completion:nil];
+    _last = 0; _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(step:)]; _link.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
+    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    [self put];
+}
+// A second set of symbols and names over the real ones, all as if picked, seen only inside the bubble; the real ones are cut out there.
+- (void)dress {
+    UIView *b = self.bar, *old = self.tabs[self.selected]; UITraitCollection *t = b.traitCollection;
+    UIColor *is = FindLabel(old).textColor; if (!is) is = Symbol(old).tintColor ?: b.tintColor; is = [is resolvedColorWithTraitCollection:t];
+    _parts = [NSMutableArray new]; _lit = [[UIView alloc] initWithFrame:b.bounds]; _lit.userInteractionEnabled = NO; _lit.accessibilityElementsHidden = YES;
+    _window = [UIView new]; _window.backgroundColor = UIColor.blackColor; _window.layer.cornerCurve = self.bubble.layer.cornerCurve;
+    SEL alt = NSSelectorFromString(@"_selectedImage");
+    for (UIView *v in self.tabs) {
+        UIImageView *i = Symbol(v); UILabel *l = FindLabel(v);
+        if (i.image) {
+            UIImage *m = [i respondsToSelector:alt] ? ((id (*)(id, SEL))objc_msgSend)(i, alt) : nil; if (![m isKindOfClass:UIImage.class]) m = i.image;
+            UIImageView *c = [[UIImageView alloc] initWithImage:m]; c.contentMode = i.contentMode; c.preferredSymbolConfiguration = i.preferredSymbolConfiguration; c.tintColor = is; [self add:c for:i];
+        }
+        if (l.text.length && l.alpha > .01) {
+            UILabel *c = [UILabel new]; c.attributedText = l.attributedText; c.font = l.font; c.textAlignment = l.textAlignment; c.numberOfLines = l.numberOfLines; c.lineBreakMode = l.lineBreakMode; c.adjustsFontSizeToFitWidth = l.adjustsFontSizeToFitWidth; c.minimumScaleFactor = l.minimumScaleFactor; c.textColor = is; [self add:c for:l];
+        }
+    }
+    _lit.maskView = _window; [b addSubview:_lit];
+    // The tab that is picked looks like the others now, where the bubble isn't.
+    Picked(Symbol(old), NO); objc_setAssociatedObject(old, &kDullKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); 
+    UILabel *l = FindLabel(old); if (l) l.textColor = UIColor.labelColor;
+    UIImageView *i = Symbol(old); if (i) { gOurs = YES; i.tintColor = UIColor.labelColor; gOurs = NO; }
+}
+- (void)add:(UIView *)c for:(UIView *)real {
+    c.frame = [real convertRect:real.bounds toView:self.bar]; [_lit addSubview:c];
+    RGPart *p = [RGPart new]; p.real = real; p.twin = c; p.hole = [CAShapeLayer layer]; p.hole.fillRule = kCAFillRuleEvenOdd; real.layer.mask = p.hole; [_parts addObject:p];
+}
+- (void)step:(CADisplayLink *)k {
+    if (!self.bar.window) { [self end:NO]; return; }
+    CFTimeInterval d = _last ? MIN(k.timestamp - _last, .05) : 1 / 120.; _last = k.timestamp;
+    if (!_moved && [self theirs]) { _hold.enabled = NO; _hold.enabled = YES; [self end:NO]; return; }
+    _x += (_to - _x) * (1 - exp(-d / .045)); TRY([self put]);
+}
+- (void)put {
+    CGRect f = [self frameAt:_x]; CGFloat r = f.size.height / 2;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    [UIView performWithoutAnimation:^{ self.bubble.frame = f; self->_window.frame = f; self->_window.layer.cornerRadius = r; }];
+    for (RGPart *p in _parts) {
+        CGRect b = p.real.bounds, h = [p.real convertRect:f fromView:self.bar]; CGMutablePathRef c = CGPathCreateMutable();
+        CGPathAddRect(c, NULL, CGRectInset(b, -20, -20));
+        CGRect in = CGRectIntersection(h, CGRectInset(b, -20 - r, -20 - r));
+        if (!CGRectIsEmpty(in)) CGPathAddPath(c, NULL, [UIBezierPath bezierPathWithRoundedRect:h cornerRadius:r].CGPath);
+        p.hole.frame = b; p.hole.bounds = b; p.hole.path = c; CGPathRelease(c);
+        CGRect at = [p.real convertRect:b toView:self.bar]; if (!CGRectEqualToRect(p.twin.frame, at)) p.twin.frame = at;
+    }
+    [CATransaction commit];
+}
+- (void)end:(BOOL)pick {
+    if (!self.runs) return;
+    [_link invalidate]; _link = nil;
+    NSInteger to = pick ? _at : self.selected; if (to < 0 || to >= (NSInteger)self.tabs.count) to = self.selected;
+    for (RGPart *p in _parts) if (p.real.layer.mask == p.hole) p.real.layer.mask = nil;
+    _parts = nil; [_lit removeFromSuperview]; _lit = nil; _window = nil; _tick = nil;
+    if (self.looks && self.selected >= 0 && self.selected < (NSInteger)self.tabs.count) {   // as it was; iOS changes it itself if another one is picked now
+        UIView *old = self.tabs[self.selected]; objc_setAssociatedObject(old, &kDullKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); Picked(Symbol(old), YES); AsAsked(old);
+        UILabel *l = FindLabel(old); SEL again = NSSelectorFromString(@"_updateToMatchCurrentState"); if ([old respondsToSelector:again]) ((void (*)(id, SEL))objc_msgSend)(old, again); else l.textColor = self.bar.tintColor;
+        BlueTab(old, self.bar.traitCollection, YES);
+    }
+    UIView *shine = _shine; _shine = nil;
+    [UIView animateWithDuration:.25 delay:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{ shine.alpha = 0; } completion:^(BOOL done) { [shine removeFromSuperview]; }];
+    if (pick && (to != self.selected || !_moved)) {   // held without sliding: the same as a tap
+        UIControl *c = Taps(self.tabs[to], 3);
+        if (c.allControlEvents & UIControlEventTouchDown) [c sendActionsForControlEvents:UIControlEventTouchDown];
+        [c sendActionsForControlEvents:UIControlEventTouchUpInside];
+    }
+    // To the tab that is picked now; an app may have said no, and then it goes back.
+    CGRect now = self.bubble.frame;
+    [self.bar setNeedsLayout]; [self.bar layoutIfNeeded];
+    NSInteger is = self.selected; if (is < 0 || is >= (NSInteger)self.places.count) return;
+    CGRect f = self.places[is].CGRectValue; UIView *bubble = self.bubble;
+    [UIView performWithoutAnimation:^{ [bubble.layer removeAllAnimations]; bubble.frame = now; bubble.alpha = .82; }];   // the layout has put it there at once
+    [UIView animateWithDuration:.42 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{ bubble.frame = f; bubble.alpha = 1; } completion:nil];
+}
+- (void)drop { if (_hold) [_hold.view removeGestureRecognizer:_hold]; _hold = nil; }
+- (void)stop { if (self.runs) { _hold.enabled = NO; _hold.enabled = YES; TRY([self end:NO]); } self.tabs = nil; self.places = nil; }
+@end
+
+static void Slides(RGTabSlide *l, UIView *bar, RGGlassView *glass, UIView *bubble, NSArray<UIView *> *tabs, NSArray<NSValue *> *places, NSInteger selected, BOOL looks) {
+    if (l.runs) { if (l.tabs.count != tabs.count) { [l stop]; } else { l.selected = selected; l.places = places; return; } }
+    l.glass = glass; l.bubble = bubble; l.tabs = tabs; l.places = places; l.selected = selected; l.looks = looks; l.bar = bar;
+}
+
 static char kCellKey;
 static void ResetTabBar(UITabBar *b, RGTabState *s) {
     if (!s.on) return;
+    [s.slide stop];
     s.on = s.mini = NO; s.selected = -1;
     [s.glass removeFromSuperview]; [s.bubble removeFromSuperview]; [s.expand removeFromSuperview];
     HideBackground(b, NO);
@@ -420,7 +600,7 @@ static void LayoutTabBar(UITabBar *b) {
     // Has the app drawn its own tabs over iOS's?
     BOOL empty = YES;
     for (UIView *v in buttons) { BOOL t = NO; if (!CGRectIsNull(Glyphs(v, v, &t))) empty = NO; }
-    NSArray<UIView *> *own = OwnTabs(b, b, n, 3);
+    NSArray<UIView *> *own = s.slide.runs ? s.own : OwnTabs(b, b, n, 3);
     if (empty && !own) { if (s) ResetTabBar(b, s); return; }   // nothing here that could be moved onto glass
 
     s = TabState(b, YES);
@@ -511,7 +691,7 @@ static void LayoutTabBar(UITabBar *b) {
         if (!Same(v.alpha * 100, al * 100)) v.alpha = al;
         UILabel *l = FindLabel(v);
         if (!Same(l.alpha * 100, ll * 100)) l.alpha = ll;
-        BOOL dull = sel >= 0 && i != sel;
+        BOOL dull = (sel >= 0 && i != sel) || (s.slide.runs && s.slide.looks);   // while a finger slides, only what is in the bubble looks picked
         BOOL wasDull = objc_getAssociatedObject(v, &kDullKey) != nil;
         objc_setAssociatedObject(v, &kDullKey, dull ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (dull) WhiteTab(v, b.traitCollection, NO);
@@ -520,8 +700,18 @@ static void LayoutTabBar(UITabBar *b) {
     }
 
     // The bubble glides to the tab that was picked.
-    s.bubble.alpha = sel >= 0 && !s.mini ? 1 : 0;
-    if (sel >= 0 && !s.mini) {
+    BOOL held = s.slide.runs;
+    if (sel < 0 || s.mini) [s.slide stop];
+    else {
+        if (!s.slide) s.slide = [RGTabSlide new];
+        NSMutableArray *places = [NSMutableArray new];
+        for (NSInteger i = 0; i < n; i++) [places addObject:[NSValue valueWithCGRect:CGRectMake(centre[i] - width[i] / 2, CGRectGetMinY(r) + kTabInset, width[i], kTabHeight - 2 * kTabInset)]];
+        Slides(s.slide, b, s.glass, s.bubble, buttons, places, sel, !s.own);
+        if (held) s.selected = sel;   // it is under the finger
+    }
+    held = s.slide.runs;
+    if (!held) s.bubble.alpha = sel >= 0 && !s.mini ? 1 : 0;
+    if (sel >= 0 && !s.mini && !held) {
         CGRect to = CGRectMake(centre[sel] - width[sel] / 2, CGRectGetMinY(r) + kTabInset, width[sel], kTabHeight - 2 * kTabInset);
         BOOL moved = s.selected >= 0 && s.selected != sel && b.window;
         s.selected = sel;
@@ -626,6 +816,7 @@ static UIColor *TabColour(UIView *v, UIColor *c) {
 
 // Their tab bar isn't iOS's. Its buttons are moved onto the same piece of glass.
 @interface RGPivotState : NSObject
+@property (nonatomic, strong) RGTabSlide *slide;
 @property (nonatomic, strong) RGGlassView *glass;
 @property (nonatomic, strong) UIView *bubble;
 @property (nonatomic, strong) NSMapTable<UIView *, id> *colours;   // backgrounds taken away, to give back
@@ -734,7 +925,7 @@ static void LayoutPivot(UIView *b) {
         for (UIView *v in s.colours) v.backgroundColor = [s.colours objectForKey:v];
         for (UIView *v in s.hidden) v.hidden = NO;
         for (UIView *v in items) Move(v, 0, 0);
-        [s.glass removeFromSuperview]; [s.bubble removeFromSuperview];
+        [s.slide stop]; [s.slide drop]; [s.glass removeFromSuperview]; [s.bubble removeFromSuperview];
         objc_setAssociatedObject(b, &kStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
@@ -806,11 +997,17 @@ static void LayoutPivot(UIView *b) {
         __weak UIView *weakBar = b;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakBar setNeedsLayout]; });
     }
-    s.bubble.alpha = picked == 1 ? 1 : 0;
+    if (picked != 1) [s.slide stop];
+    CGFloat bw = MIN(kTabBubble, slot + 12);
+    CGRect (^at)(NSInteger) = ^(NSInteger i) { return CGRectMake(MIN(MAX(CGRectGetMinX(r) + kTabInset + slot * (i + .5) - bw / 2, CGRectGetMinX(r) + kTabInset), CGRectGetMaxX(r) - kTabInset - bw), CGRectGetMinY(r) + kTabInset, bw, kTabHeight - 2 * kTabInset); };
     if (picked == 1) {
-        CGFloat bw = MIN(kTabBubble, slot + 12);
-        CGFloat bx = MIN(MAX(CGRectGetMinX(r) + kTabInset + slot * (sel + .5) - bw / 2, CGRectGetMinX(r) + kTabInset), CGRectGetMaxX(r) - kTabInset - bw);
-        CGRect to = CGRectMake(bx, CGRectGetMinY(r) + kTabInset, bw, kTabHeight - 2 * kTabInset);
+        if (!s.slide) s.slide = [RGTabSlide new];
+        NSMutableArray *places = [NSMutableArray new]; for (NSInteger i = 0; i < n; i++) [places addObject:[NSValue valueWithCGRect:at(i)]];
+        Slides(s.slide, b, s.glass, s.bubble, items, places, sel, NO);
+    }
+    if (!s.slide.runs) s.bubble.alpha = picked == 1 ? 1 : 0;
+    if (picked == 1 && !s.slide.runs) {
+        CGRect to = at(sel);
         if (s.bubble.bounds.size.width > 1 && b.window && !Same(to.origin.x, s.bubble.frame.origin.x))
             [UIView animateWithDuration:.42 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:0
                                 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction

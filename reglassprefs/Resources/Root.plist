@@ -102,6 +102,20 @@
 			<key>defaults</key>
 			<string>com.stefanncm.reglass.prefs</string>
 			<key>key</key>
+			<string>tabTick</string>
+			<key>label</key>
+			<string>Vibrate When Sliding Tabs</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.stefanncm.reglass.changed</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.stefanncm.reglass.prefs</string>
+			<key>key</key>
 			<string>navBars</string>
 			<key>label</key>
 			<string>Navigation Bars</string>
