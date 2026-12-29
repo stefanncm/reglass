@@ -1063,13 +1063,32 @@ static void Still(CALayer *l, CALayer *sheet) {
             if ([p hasPrefix:@"position"] || [p hasPrefix:@"transform"] || [p hasPrefix:@"bounds"]) [l removeAnimationForKey:k];
         }
 }
+// The status bar shows the time once iOS takes the clock to be scrolled away. It is kept (see below), so for a moment both could be
+// seen. The small one is for when nothing of the large one is left.
+static BOOL sTells; static __weak id sCover;
+static void AskBar(void) {
+    SEL s = NSSelectorFromString(@"_updateStatusBar"); id c = sCover;
+    if (RGRecording) RGRec([NSString stringWithFormat:@"large clock %@", sTells ? @"to be seen" : @"away"]);
+    if ([c respondsToSelector:s]) @try { ((void (*)(id, SEL))objc_msgSend)(c, s); } @catch (NSException *e) {}
+}
+static BOOL TimeInBar(void) {
+    Class c = NSClassFromString(@"CSCoverSheetViewController"); SEL s = NSSelectorFromString(@"shouldShowLockStatusBarTime");
+    Method m = c ? class_getInstanceMethod(c, s) : NULL; if (!m || m == class_getInstanceMethod(class_getSuperclass(c), s) || ![c instancesRespondToSelector:NSSelectorFromString(@"_updateStatusBar")]) return NO;
+    BOOL (*was)(id, SEL) = (BOOL (*)(id, SEL))method_getImplementation(m);
+    method_setImplementation(m, imp_implementationWithBlock(^BOOL(id me) {
+        BOOL y = was(me, s); sCover = me;
+        static int told = -1; int now = y * 2 + sTells; if (RGRecording && now != told) { told = now; RGRec([NSString stringWithFormat:@"time in the status bar: iOS says %d, large clock %d", y, sTells]); }
+        return y && !(sTells && RG.enabled && RG.lockClock);
+    }));
+    return YES;
+}
 static BOOL Wanted(UIView **time, UIView **screen, double *want) {
     UIView *t = nil; for (UIView *k in sTimes.allObjects) if (k.window && Sheet(k)) t = k;
     UIView *d = t; while (d && ![NSStringFromClass(d.class) isEqualToString:@"CSProminentDisplayView"]) d = d.superview;
     UIView *sheet = Sheet(t);
-    if (!d || !sheet || sheet.window.hidden || sheet.window.alpha < .01) return NO;
+    if (!d || !sheet || sheet.window.hidden || sheet.window.alpha < .01) { sTells = NO; return NO; }
     CGFloat y = [sheet convertPoint:CGPointZero toView:nil].y, high = sheet.bounds.size.height, top = 1e6;
-    if (y <= 1 - high || y >= high - 1) return NO;   // pushed away: the phone is in use
+    if (y <= 1 - high || y >= high - 1) { sTells = NO; return NO; }   // pushed away: the phone is in use
     UIView *list = sList.viewIfLoaded; sTouch = NO; sEnd = 0;
     // When the finger lets go, iOS puts the whole list at its end at once and only animates it there: what counts is
     // where it is on the screen (0.2.72 asked where it was put, and the clock jumped ahead of the notifications).
@@ -1119,6 +1138,10 @@ static BOOL Wanted(UIView **time, UIView **screen, double *want) {
         sPlace = MAX(MIN(sAt - needs, 0), -needs - 20);
     }
     sPush = sPlace - own; sPushed = d; sSheet = sheet; sShown = t;
+    // Is any of the digits below the status bar? See TimeInBar().
+    CGFloat lower = sTop + (sBottom - sTop) / MAX(sNow, 1) + sPlace;
+    BOOL told = g && !g.hidden && sBottom > 0 && !Dim(d) && lower > (sTells ? 62 : 74);
+    if (told != sTells) { sTells = told; dispatch_async(dispatch_get_main_queue(), ^{ AskBar(); }); }
     *time = t; *screen = d; *want = w;
     return YES;
 }
@@ -1450,6 +1473,7 @@ void RGStartLockClock(void) {
     for (NSString *m in @[ @"_layoutListView", @"viewDidLoad" ]) if (After(list, m, ^(id c) { sList = c; Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
     for (NSString *m in @[ @"scrollViewDidScroll:", @"notificationStructuredListViewControllerDidUpdateVisibleContentExtent:" ]) if (AfterSet(list, m, ^(id c) { sList = c; if ([m hasPrefix:@"scroll"]) sScroll = CACurrentMediaTime(); Follow(); if (sLink) Step(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", m];
     // Each layout of a list or of the whole sheet, and the Lock Screen coming back.
+    if (TimeInBar()) sHooks = [sHooks stringByAppendingString:@" bar"];
     for (NSString *c in @[ @"NCNotificationListView", @"CSCoverSheetView" ]) if (After(c, @"layoutSubviews", ^(UIView *v) { Fit(); Follow(); })) sHooks = [sHooks stringByAppendingFormat:@" %@", c];
     for (NSString *m in @[ @"setFrame:", @"setCenter:", @"setTransform:" ]) if (FitAfter(m)) sHooks = [sHooks stringByAppendingFormat:@" fit %@", m];
     // And whatever else moved it: the last look before the frame goes out (Core Animation's own comes at 2000000).

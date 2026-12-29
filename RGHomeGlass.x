@@ -661,6 +661,54 @@ static void RoundTile(UIView *tile) {
     busy = NO;
 }
 
+// --------------------------------------------- Mic Mode and Video Effects ---
+
+// iOS shows these two while an app uses the microphone or the camera. After a WhatsApp call it can forget to take them away again
+// (also on phones without a jailbreak). So they are left out of what Control Center is built from while nothing uses either.
+static BOOL sUsed = YES, sBuilt = YES;   // the microphone or the camera is in use; and what Control Center was built with
+static __weak UIViewController *sModules;
+static NSMutableSet<NSString *> *sCallTiles; static NSString *sTileNames = @"-";
+static id Got(id o, NSString *getter) { SEL s = NSSelectorFromString(getter); return [o respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(o, s) : nil; }
+static BOOL ForCalls(id instance) {
+    id m = Got(instance, @"metadata"); NSString *n = Got(m, @"moduleIdentifier"); NSURL *u = Got(m, @"moduleBundleURL");
+    if (![n isKindOfClass:NSString.class]) return NO;
+    NSString *all = [[NSString stringWithFormat:@"%@ %@", n, [u isKindOfClass:NSURL.class] ? u.lastPathComponent : @""] lowercaseString];
+    for (NSString *w in @[ @"conference", @"micmode", @"microphonemode", @"videoeffect" ]) if ([all containsString:w]) { [sCallTiles addObject:n]; return YES; }
+    return NO;
+}
+static NSArray *WithoutCalls(NSArray *all) {
+    if (![all isKindOfClass:NSArray.class]) return all;
+    NSMutableArray *k = [NSMutableArray new], *names = [NSMutableArray new];
+    for (id i in all) { BOOL c = ForCalls(i); [names addObject:[NSString stringWithFormat:@"%@%@", Got(Got(i, @"metadata"), @"moduleIdentifier"), c ? @"*" : @""]]; if (!c || sUsed || !CCOn()) [k addObject:i]; }
+    sTileNames = [names componentsJoinedByString:@" "];
+    if ([sTileNames containsString:@"*"]) sBuilt = sUsed;
+    return k.count == all.count ? all : k;
+}
+static void LookAtUse(void) {   // main thread only
+    Class c = NSClassFromString(@"SBControlCenterController");
+    id p = Got(Got(c, @"sharedInstanceIfExists"), @"sensorActivityDataProvider"); SEL a = NSSelectorFromString(@"activeCameraAndMicrophoneActivityAttributions");
+    id set = Got(p, NSStringFromSelector(a));
+    sUsed = ![p respondsToSelector:a] || [set count] > 0;   // not to be known: as iOS has it
+    UIViewController *v = sModules; SEL anew = NSSelectorFromString(@"moduleInstancesChangedForModuleInstanceManager:");
+    if (sUsed == sBuilt || !v.isViewLoaded || !sCallTiles.count || ![v respondsToSelector:anew]) return;
+    sBuilt = sUsed;
+    id manager = Got(NSClassFromString(@"CCUIModuleInstanceManager"), @"sharedInstance");
+    if (manager) ((void (*)(id, SEL, id))objc_msgSend)(v, anew, manager);
+}
+static NSString *CallNote(void) { return [NSString stringWithFormat:@"microphone or camera used %d, built with %d, tiles %@", sUsed, sBuilt, sTileNames]; }
+
+%group CallTiles
+%hook CCUIModuleInstanceManager
+- (NSArray *)moduleInstances { NSArray *all = %orig; @try { @synchronized (NSNull.null) { return WithoutCalls(all); } } @catch (NSException *e) { return all; } }
+%end
+%hook CCUIModuleCollectionViewController
+- (void)viewWillAppear:(BOOL)a { sModules = (UIViewController *)self; TRY(LookAtUse()); %orig; }
+%end
+%hook SBControlCenterController
+- (void)activityDidChangeForSensorActivityDataProvider:(id)p { %orig; TRY(LookAtUse()); }
+%end
+%end
+
 // ----------------------------------------------------------- Wi-Fi & co. ---
 
 static void Recolour(UIView *button) {
@@ -1409,6 +1457,9 @@ void RGStartHomeGlass(void) {
     if (RG.library || RG.widgets) HookLibrary();
     if (RG.lockScreen) HookButtons();
     if (!RG.controlCenter || !sTile) return;
+    sCallTiles = [NSMutableSet new];
+    NSString *many = @"CCUIModuleCollectionViewController";
+    if (Owns(@"CCUIModuleInstanceManager", @"moduleInstances", 0) && Owns(many, @"viewWillAppear:", 1) && Owns(@"SBControlCenterController", @"activityDidChangeForSensorActivityDataProvider:", 1)) %init(CallTiles);
     if (Owns(@"CCUIContentModuleContentContainerView", @"layoutSubviews", 0)) %init(Tile);
     if (class_getInstanceMethod(sTile, NSSelectorFromString(corner))) %init(TileCorner);
     if (Owns(slider, @"layoutSubviews", 0)) %init(SliderLayout);
@@ -1450,5 +1501,5 @@ NSString *RGHomeGlassNote(void) {
     for (RGPane *p in sPanes.allObjects) if (p.window) n[p.part]++;
     NSString *more = [NSString stringWithFormat:@"\npill %@\nwidgets elsewhere:\n%@", [sPill componentsJoinedByString:@", "] ?: @"-", [sElsewhere.array componentsJoinedByString:@"\n"] ?: @"-"];
     return [[NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d stacks %d held %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d, library %d panes %d+%d widgets %d panes %d+%d copies %d %d hooks %@, lock screen %d panes %d hooks %@", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote], sOpened, sHeld,
-        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu, RG.library, n[RGPartSearch], n[RGPartPod], RG.widgets, n[RGPartWidget], n[RGPartPlate], sZooms, sCrossed, sLibrary, RG.lockScreen, n[RGPartButton], sButtons] stringByAppendingString:more];
+        RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu, RG.library, n[RGPartSearch], n[RGPartPod], RG.widgets, n[RGPartWidget], n[RGPartPlate], sZooms, sCrossed, sLibrary, RG.lockScreen, n[RGPartButton], sButtons] stringByAppendingFormat:@"%@\n%@", more, CallNote()];
 }
