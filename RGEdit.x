@@ -236,15 +236,17 @@ static const CGFloat kApart = 56;
 - (void)light { CGFloat w = Way(); for (UIButton *b in _all) { CGFloat a = .38 + .62 * MAX(1 - fabs(w - b.tag), 0); if (fabs(b.alpha - a) > .005) b.alpha = a; } }
 - (void)go:(UIButton *)b { [RGPager to:(int)b.tag]; }
 @end
+static CGFloat sSeen = 0;
+static void Show(void) { CGFloat a = sOneOpen ? 0 : sSeen; if (fabs(sSigns.alpha - a) > .002) sSigns.alpha = a; }
 static void Signs(void) {
     UIView *v = sHost.viewIfLoaded; if (!v) return;
     if (Pages() < 2) { sSigns.hidden = YES; return; }
     if (!sSigns) { sSigns = [RGPageSigns new]; sSigns.alpha = 0; }
     if (sSigns.superview != v) [v addSubview:sSigns];
-    sSigns.hidden = NO; [UIView performWithoutAnimation:^{ [sSigns renew]; }];
+    BOOL fresh = sSigns.hidden || sSigns.alpha < .01; sSigns.hidden = NO; [UIView performWithoutAnimation:^{ [sSigns renew]; }];
+    // A page that comes while Control Center is open: until 0.3.38 its symbols were only seen the next time.
+    if (fresh && !sOneOpen && sSeen > .01) { sSigns.alpha = 0; [UIView animateWithDuration:.25 delay:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{ Show(); } completion:nil]; } else Show();
 }
-static CGFloat sSeen = 0;
-static void Show(void) { CGFloat a = sOneOpen ? 0 : sSeen; if (fabs(sSigns.alpha - a) > .002) sSigns.alpha = a; }
 void RGPageSeen(CGFloat a) { sSeen = a; Show(); }
 void RGPageOpened(BOOL one) { sOneOpen = one; [UIView animateWithDuration:.25 animations:^{ Show(); }]; }   // a control has been opened
 void RGPageLaid(UIViewController *over) { sHost = over; Fit(); Signs(); }

@@ -266,12 +266,23 @@ static double Signal(void) {   // 0 to 1, -1: not known
     if (![i respondsToSelector:a] || ![i respondsToSelector:b]) return -1;
     double n = ((unsigned long long (*)(id, SEL))objc_msgSend)(i, a), most = ((unsigned long long (*)(id, SEL))objc_msgSend)(i, b); return most > 0 ? MIN(n / most, 1) : -1;
 }
+static UIImage *Crossed(NSString *name, UIImageSymbolConfiguration *z) {   // iOS 17 has no hotspot with a line through it
+    UIImage *i = [[UIImage systemImageNamed:name withConfiguration:z] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal]; if (!i) return nil;
+    CGSize s = i.size; CGFloat a = 25; CGSize all = CGSizeMake(MAX(s.width, a) + 2, MAX(s.height, a) + 2);
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:all] imageWithActions:^(UIGraphicsImageRendererContext *x) {
+        [i drawAtPoint:CGPointMake((all.width - s.width) / 2, (all.height - s.height) / 2)];
+        CGContextRef c = x.CGContext; CGFloat l = (all.width - a) / 2 + 2, t = (all.height - a) / 2 + 2, d = a - 4; CGContextSetLineCap(c, kCGLineCapRound); [UIColor.whiteColor setStroke];
+        CGContextSetBlendMode(c, kCGBlendModeClear); CGContextSetLineWidth(c, 6.5); CGContextMoveToPoint(c, l, t); CGContextAddLineToPoint(c, l + d, t + d); CGContextStrokePath(c);
+        CGContextSetBlendMode(c, kCGBlendModeNormal); CGContextSetLineWidth(c, 2.4); CGContextMoveToPoint(c, l, t); CGContextAddLineToPoint(c, l + d, t + d); CGContextStrokePath(c);
+    }];
+}
 - (void)sign:(UIControl *)b as:(NSString *)name value:(double)v {   // nil: iOS's own again
     UIImageView *mine = objc_getAssociatedObject(b, &kSign); if (!b || (!name && !mine)) return;
     UIImage *i = nil; UIImageSymbolConfiguration *z = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightSemibold];
     if (name) {
         SEL s = NSSelectorFromString(@"systemImageNamed:variableValue:withConfiguration:");
         i = v >= 0 && [UIImage respondsToSelector:s] ? ((id (*)(id, SEL, id, double, id))objc_msgSend)(UIImage.class, s, name, v, z) : [UIImage systemImageNamed:name withConfiguration:z];
+        static UIImage *own; if (!i && [name hasSuffix:@".slash"]) i = own = own ?: Crossed(name.stringByDeletingPathExtension, z);
     }
     for (NSString *n in @[ @"glyphImageView", @"glyphPackageContainerView", @"glyphPackageView", @"selectedGlyphView" ]) { UIView *k = Ask(b, n); if ([k isKindOfClass:UIView.class] && k.hidden != (i != nil)) k.hidden = i != nil; }
     if (!i) { mine.hidden = YES; return; }
