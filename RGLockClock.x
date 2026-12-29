@@ -1037,49 +1037,24 @@ static CGFloat Settle(CGFloat top, CGFloat scrolled, BOOL touch, BOOL bare, CFTi
     return seen - scrolled;
 }
 // The same, read: what moves the title and all it is in. Seen to be there on 0.3.8, and right within a point. But UIKit
-// often sets it anew just after this look, and what it sets is still shown in the same frame: the clock was one step behind
-// in every second frame, up to 13 points. So a value that was there before is carried on by the time it is old.
+// often sets it anew just after this look, and what it sets is still shown in the same frame: see LastLook() and OnCommit().
 static int sRead; static CGFloat sReadOff; static BOOL sByRead;
 static CGFloat Shift(CALayer *sheet, int *count) {
     CGFloat y = 0; int i = 0;
     for (CALayer *l = sFirstLayer; l && l != sheet && i < 24; l = l.superlayer, i++) y += RGModified(l, count);
     return y;
 }
-// What is read can be of this frame or of the one before, and nothing tells which: taken as it came, the digits stood still for a
-// frame and then went two steps (0.3.18, when the phone was busy). So we keep the same spring ourselves, in time with the
-// frames, and the readings only keep it right: what lies between the last frame and this one is as it should be.
-static double Carry(double raw, double place, double frame, BOOL fresh) {   // fresh: nothing was read before
-    static double x, v, at, was, put, read, seen; static int many;   // x: how far it is from its place; read: the last reading, seen: when
-    if (fresh || frame - at > .1 || frame < at - .05) { x = was = raw; v = 0; at = read = seen = frame; put = place; many = 0; return raw; }
-    double moved = place - put, step = raw - was; put = place;
-    // Put somewhere else, while what is seen goes on from where it was.
-    if (fabs(moved) > 2 && fabs(step + moved) < fabs(moved) * .5) { x -= moved; was -= moved; step = raw - was; }
-    if (frame > at) { x = Glide(x, &v, frame - at); at = frame; }
-    if (fabs(step) > .05) {
-        double u = v, old = Glide(x, &u, -1 / 60.), low = MIN(old, x), high = MAX(old, x), off = raw < low ? raw - low : raw > high ? raw - high : 0;
-        if (fabs(off) > (many < 2 ? 2 : 14)) {   // it goes another way than we thought: from here on as fast as it has just been
-            double dt = frame - read;
-            if (dt > .004 && dt < .05) {   // the speed that brings it from the one reading to the other, on the spring
-                double one = 0, rest = 1, a = Glide(1, &one, dt), b = Glide(0, &rest, dt), from = (raw - a * was) / b;
-                v = one * was + rest * from;
-            } else v = 0;
-            x = raw;
-        } else { x += off * .4; v += off * 12; }
-        was = raw; read = seen = frame; many++;
-    } else if (frame - seen > .05) x += (raw - x) * .3;   // it stands still
-    return x;
-}
 static CGFloat Read(CGFloat place, CGFloat settled, CALayer *sheet, CFTimeInterval n) {
-    BOOL had = sRead > 0;
     sRead = 0; sReadOff = 0; sByRead = NO;
     if (place > 1e5 || settled > 1e5) return settled;
     sReadOff = Shift(sheet, &sRead);
     if (!sRead) return settled;
     sByRead = YES;
-    double ours = 0; int i = 0;   // exactly known for each frame, and added last
-    for (CALayer *l = sFirstLayer; l && l != sheet && i < 24; l = l.superlayer, i++) ours += Mended(l);
-    static __weak CALayer *whose; BOOL other = whose != sFirstLayer; whose = sFirstLayer;
-    return place + Carry(sReadOff - ours, place, Shown(), !had || other) + ours;
+    // Taken as it is. Measured on 0.3.31, frame by frame, the first notification is on the screen exactly where this says (within .6
+    // points in 95 of 100 of 305 frames), also when it moves in every second frame only. From 0.3.19 on a spring of our own went in between. Under a
+    // finger iOS moves the list first and tells only then that it is still seen where it was; the spring took that for an error of
+    // 13 points and made up for a part of it, 60 times a second: the clock shook. What was late in 0.3.18 is seen by OnCommit().
+    return place + sReadOff;
 }
 // iOS also animates the view the clock is in, the other way than the list. Made up for a frame late, that put the digits up to
 // 25 points too low after the finger was gone (0.3.6). While the clock goes by the list, that view is where it is put, at once.
@@ -1334,15 +1309,25 @@ static void Step(void) {
         if (sTouch || sChase || sGrows || fabs(sTopNow - before) > .05) sUntil = MAX(sUntil, t + .4);
         before = sTopNow;
         static CFTimeInterval drawn;   // drawn once for this frame: again only for what can be seen
-        if (fabs(want - sNow) > (drawn == sFrame ? .008 : .0005)) { sNow = want; drawn = sFrame; Clock(time); }
+        if (fabs(want - sNow) > (drawn == sFrame ? .004 : .0005)) { sNow = want; drawn = sFrame; Clock(time); }
         Widgets(screen);
         Hold(time, screen);
     });
+}
+// UIKit can move the list after our look and send the frame out at once, without the run loop coming to rest: LastLook() was not
+// asked then, and the clock was one step behind (0.3.18, when the phone was busy). So it is asked when the frame goes out, too.
+static void OnCommit(void) {
+    static SEL s; if (!s) s = NSSelectorFromString(@"addCommitHandler:forPhase:");
+    static BOOL waiting; if (waiting || ![CATransaction respondsToSelector:s]) return;
+    waiting = YES;
+    void (^then)(void) = ^{ waiting = NO; if (sLink) TRY(LastLook()); };
+    ((void (*)(id, SEL, id, int))objc_msgSend)(CATransaction.class, s, then, 1);   // after all layouts
 }
 @implementation RGClockTick
 + (void)tick:(CADisplayLink *)l {
     sFrame = l.targetTimestamp;
     Step();
+    OnCommit();
     if (CACurrentMediaTime() < sUntil) return;
     [l invalidate]; sLink = nil;
     Beat();
