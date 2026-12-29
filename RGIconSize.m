@@ -25,16 +25,24 @@ static BOOL Here(UIView *v) {
     return [l containsString:@"Root"] || [l containsString:@"Dock"] || [l containsString:@"Folder"];
 }
 
+// iOS uses the same views for apps and widgets in turn. What a view is now is known from its icon at once; the picture in
+// it can still be the one from before (0.3.4: a widget grew by a fifth like an app, and went back a third of a second later).
+static BOOL Widget(UIView *v) {
+    id icon = Ask(v, @"icon"); SEL s = NSSelectorFromString(@"isWidgetIcon");
+    return [icon respondsToSelector:s] && ((BOOL (*)(id, SEL))objc_msgSend)(icon, s);
+}
+
 // What stands for the icon: its picture, or the widget.
 static UIView *Inner(UIView *v) {
     UIViewController *c = Ask(v, @"customIconImageViewController");
     UIView *i = c ? ([c isKindOfClass:UIViewController.class] ? c.viewIfLoaded : nil) : Ask(v, @"_iconImageView");
-    return [i isKindOfClass:UIView.class] && i.bounds.size.width > 20 ? i : nil;
+    if (![i isKindOfClass:UIView.class] || i.bounds.size.width <= 20) return nil;
+    return Widget(v) == (i.bounds.size.width > 100) ? i : nil;   // not the right one yet
 }
 // A widget only grows as far as the icons beside it stick out: 4 points on each side.
 static CGFloat Growth(UIView *v) {
     CGSize z = Inner(v).bounds.size; CGFloat w = MAX(z.width, z.height);
-    return w > 100 ? 1 + 8 / w : kGrow;
+    return w > 100 ? 1 + 8 / w : Widget(v) ? 1.05 : kGrow;
 }
 static BOOL Grows(UIView *v) { return sLarge && !sPlain && Here(v); }
 
@@ -221,13 +229,15 @@ static int sQuick;
 static void Shrunk(UIView *v) {
     if (!sLarge || sFitting || !Grown(v) || !Here(v) || v == sZoomed || CACurrentMediaTime() - sZoomAt < 3) return;
     CGRect now = Picture(v); CGFloat plain = [objc_getAssociatedObject(v, &kPlain) doubleValue];
-    if (CGRectIsNull(now) || plain < 20 || now.size.width > plain * Growth(v) - 2) return;
+    if (CGRectIsNull(now) || plain < 20) return;
+    CGFloat want = plain * Growth(v);
+    if (now.size.width > want - 2 && now.size.width < want * 1.06) return;   // shaking makes them a little wider
     static char kQuick; NSArray *q = objc_getAssociatedObject(v, &kQuick);   // when, how often
     CFTimeInterval t = CACurrentMediaTime(); BOOL same = q && t - [q[0] doubleValue] < 1; int n = same ? [q[1] intValue] : 0;
     if (n >= 4) return;   // iOS insists: the look a moment later has to do
     objc_setAssociatedObject(v, &kQuick, @[ same ? q[0] : @(t), @(n + 1) ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(v, &kState, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); sQuick++;
-    if (RGRecording) RGRec([NSString stringWithFormat:@"icon was small %.0f of %.0f, enlarged", now.size.width, plain * Growth(v)]);
+    if (RGRecording) RGRec([NSString stringWithFormat:@"icon was %.0f instead of %.0f, put right", now.size.width, plain * Growth(v)]);
     Fit(v, NO);
 }
 static int sReused;
@@ -456,7 +466,7 @@ BOOL RGStartIconSize(void) {
     HookLanding();
     if (RGAfter(@"SBIconView", @"_updateIconContentScale", ^(UIView *v) { if (sLarge && !sFitting && v.window) { TRY(Seen(v)); Look(); } })) sHooks = [sHooks stringByAppendingString:@"rescale "];
     if (RGAfter(@"SBIconView", @"prepareForReuse", ^(UIView *v) { TRY(Forget(v)); })) sHooks = [sHooks stringByAppendingString:@"reuse "];
-    for (NSString *n in @[ @"setLocation:", @"_insertIconImageView:" ]) {   // the place is what decides, and without a picture there is nothing to enlarge
+    for (NSString *n in @[ @"setLocation:", @"_insertIconImageView:", @"setIcon:", @"setCustomIconImageViewController:" ]) {   // the place is what decides, and without a picture there is nothing to enlarge
         SEL s = NSSelectorFromString(n); Method m = class_getInstanceMethod(c, s);
         if (!Gives(m, "v") || method_getNumberOfArguments(m) != 3 || !Takes(m, 2, "@")) continue;
         void (*was)(id, SEL, id) = (void *)method_getImplementation(m);
