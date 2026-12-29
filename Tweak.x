@@ -89,6 +89,20 @@ static BOOL Grey(UIColor *c, UITraitCollection *t) {
     return sat < .2;
 }
 
+// iOS's own blue, in the dark: 92, 184, 255 on the SE with iOS 27.0.1. An app's own colour stays, and so does the blue in light mode.
+static UIColor *SEBlue(void) { static UIColor *c; if (!c) c = [UIColor colorWithRed:92 / 255. green:184 / 255. blue:1 alpha:1]; return c; }
+static BOOL PlainBlue(UIColor *c, UITraitCollection *t) {
+    if (!c || t.userInterfaceStyle != UIUserInterfaceStyleDark) return NO;
+    static NSArray<UIColor *> *all;   // in the dark, in light mode, and in the dark with more contrast
+    if (!all) all = @[ [UIColor colorWithRed:10 / 255. green:132 / 255. blue:1 alpha:1], [UIColor colorWithRed:0 green:122 / 255. blue:1 alpha:1], [UIColor colorWithRed:64 / 255. green:156 / 255. blue:1 alpha:1] ];
+    for (UIColor *k in all) if (SameColour(c, k, t)) return YES;
+    return NO;
+}
+static UIColor *Lighter(UIColor *c, UITraitCollection *t) {
+    if (!PlainBlue(c, t)) return c;
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *n) { return n.userInterfaceStyle == UIUserInterfaceStyleDark ? SEBlue() : [c resolvedColorWithTraitCollection:n]; }];
+}
+
 // An app's accent colour that is as dark (or as light) as what is behind it. The file picker takes the colour of the app that opened
 // it: nearly black, also in the dark, and its buttons were empty glass. Any other grey says that a button can't be used.
 static BOOL Unseen(UIColor *c, UIColor *app, UITraitCollection *t) {
@@ -294,13 +308,25 @@ static void AsAsked(UIView *v) {
 static BOOL BarColour(UIView *v, UIColor *c) {
     UIView *b = v;
     for (int i = 0; b && i < 8 && ![b isKindOfClass:UITabBar.class]; i++) b = b.superview;
-    return [b isKindOfClass:UITabBar.class] && SameColour(c, b.tintColor, v.traitCollection);
+    return [b isKindOfClass:UITabBar.class] && (SameColour(c, b.tintColor, v.traitCollection) || (PlainBlue(b.tintColor, v.traitCollection) && SameColour(c, SEBlue(), v.traitCollection)));
+}
+
+// The selected tab in the SE's blue, or back in iOS's own.
+static void BlueTab(UIView *v, UITraitCollection *t, BOOL on) {
+    if (IsClass(v, @"UITabBarButtonLabel")) {
+        UILabel *l = (UILabel *)v;
+        if (on ? PlainBlue(l.textColor, t) : SameColour(l.textColor, SEBlue(), t)) l.textColor = on ? Lighter(l.textColor, t) : UIColor.systemBlueColor;
+    } else if (IsClass(v, @"UITabBarSwappableImageView")) {
+        if (on && PlainBlue(v.tintColor, t)) { gOurs = YES; v.tintColor = Lighter(v.tintColor, t); gOurs = NO; }
+        else if (!on && SameColour(v.tintColor, SEBlue(), t)) { id c = objc_getAssociatedObject(v, &kAskedKey); gOurs = YES; v.tintColor = !c || c == NSNull.null ? nil : c; gOurs = NO; }
+    }
+    for (UIView *k in v.subviews) BlueTab(k, t, on);
 }
 
 static void WhiteTab(UIView *v, UITraitCollection *t, BOOL any) {
     if ([v isKindOfClass:UILabel.class]) {
         UILabel *l = (UILabel *)v;
-        if ((any || IsClass(l, @"UITabBarButtonLabel")) && l.textColor && Grey(l.textColor, t) && !SameColour(l.textColor, UIColor.labelColor, t)) l.textColor = UIColor.labelColor;
+        if ((any || IsClass(l, @"UITabBarButtonLabel")) && l.textColor && (Grey(l.textColor, t) || BarColour(l, l.textColor)) && !SameColour(l.textColor, UIColor.labelColor, t)) l.textColor = UIColor.labelColor;
     } else if (IsClass(v, @"UITabBarSwappableImageView")) {
         if ((Grey(v.tintColor, t) || BarColour(v, v.tintColor)) && !SameColour(v.tintColor, UIColor.labelColor, t)) { gOurs = YES; v.tintColor = UIColor.labelColor; gOurs = NO; }
     }
@@ -320,6 +346,7 @@ static void ResetTabBar(UITabBar *b, RGTabState *s) {
     s.own = nil;
     for (UIView *v in b.subviews) if (IsClass(v, @"UITabBarButton")) {
         v.alpha = 1; v.transform = CGAffineTransformIdentity; FindLabel(v).alpha = 1;
+        BlueTab(v, b.traitCollection, NO);
         objc_setAssociatedObject(v, &kWantKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(v, &kDullKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -459,6 +486,7 @@ static void LayoutTabBar(UITabBar *b) {
         objc_setAssociatedObject(v, &kDullKey, dull ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (dull) WhiteTab(v, b.traitCollection, NO);
         else if (wasDull) AsAsked(v);
+        if (!dull) BlueTab(v, b.traitCollection, YES);
     }
 
     // The bubble glides to the tab that was picked.
@@ -485,6 +513,15 @@ static UIColor *NotGrey(UIView *v, UIColor *c) {
     // tabs that aren't selected turned blue.
     if (!b || !objc_getAssociatedObject(b, &kDullKey) || (c && !Grey(c, v.traitCollection) && !(IsClass(v, @"UITabBarSwappableImageView") && BarColour(v, c)))) return c;
     return UIColor.labelColor;
+}
+// The same for the picked tab, when iOS colours it once more after the layout. Its symbol often has no colour of its own: the bar's.
+static UIColor *TabColour(UIView *v, UIColor *c) {
+    UIColor *k = NotGrey(v, c); UIView *b = v.superview;
+    if (k != c) return k;
+    for (int i = 0; b && i < 8 && ![b isKindOfClass:UITabBar.class]; i++) b = b.superview;
+    if (![b isKindOfClass:UITabBar.class] || !TabState((UITabBar *)b, NO).on) return c;
+    UIColor *is = c ?: IsClass(v, @"UITabBarSwappableImageView") ? b.tintColor : nil;
+    return PlainBlue(is, v.traitCollection) ? Lighter(is, v.traitCollection) : c;
 }
 
 %group TabBars
@@ -517,10 +554,10 @@ static UIColor *NotGrey(UIView *v, UIColor *c) {
 // iOS colours the tabs again after the bar was laid out; a grey for a tab that isn't picked turns
 // into white (or black) right there.
 %hook UITabBarButtonLabel
-- (void)setTextColor:(UIColor *)c { %orig(NotGrey((UIView *)self, c)); }
+- (void)setTextColor:(UIColor *)c { %orig(TabColour((UIView *)self, c)); }
 %end
 %hook UITabBarSwappableImageView
-- (void)setTintColor:(UIColor *)c { if (!gOurs) objc_setAssociatedObject(self, &kAskedKey, c ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC); %orig(NotGrey((UIView *)self, c)); }
+- (void)setTintColor:(UIColor *)c { if (!gOurs) objc_setAssociatedObject(self, &kAskedKey, c ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC); %orig(gOurs ? c : TabColour((UIView *)self, c)); }
 %end
 %hook UIVisualEffectView
 - (void)setEffect:(UIVisualEffect *)e { %orig(e && IsClass(self.superview, @"UITabBarButton") && objc_getAssociatedObject(self.superview, &kDullKey) ? nil : e); }
@@ -946,7 +983,7 @@ static void Platter(UIView *v, BOOL on, BOOL back) {
         [arrow sizeToFit];
     }
     UIColor *paint = !done || !Usable(v) || Grey(ButtonBar(v, 9).tintColor, v.traitCollection) ? UIColor.labelColor
-        : v.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark && UIAccessibilityDarkerSystemColorsEnabled() ? UIColor.blackColor : UIColor.whiteColor;
+        : v.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark && (UIAccessibilityDarkerSystemColorsEnabled() || PlainBlue(ButtonBar(v, 9).tintColor, v.traitCollection)) ? UIColor.blackColor : UIColor.whiteColor;
     if (![arrow.tintColor isEqual:paint]) arrow.tintColor = paint;
     CGFloat there = done && !Usable(v) ? .35 : 1;
     if (fabs(arrow.alpha - there) > .01) arrow.alpha = there;
@@ -1441,7 +1478,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             if (g.superview != host) [host insertSubview:g atIndex:0];
             Hide(g, NO);
             UIView *only = group.count == 1 && ShowsCheck(group[0]) && Usable(group[0]) && !Grey(bar.tintColor, bar.traitCollection) ? group[0] : nil;
-            g.fill = only ? [bar.tintColor resolvedColorWithTraitCollection:bar.traitCollection] : nil;
+            g.fill = only ? [Lighter(bar.tintColor, bar.traitCollection) resolvedColorWithTraitCollection:bar.traitCollection] : nil;
             CGRect to = CGRectOffset(r, dx, drop - lift);
             if (fresh) [UIView performWithoutAnimation:^{ g.frame = to; [g layoutIfNeeded]; }]; else Place(g, to);
             used++;
