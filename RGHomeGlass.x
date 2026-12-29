@@ -584,6 +584,7 @@ static CGFloat TileRadius(UIView *tile) {
     if (mn <= 0) return -1;
     if (mx / mn >= 1.8 && HasSlider(tile, 5)) return mn / 2;
     if (mx > 170) return -1;
+    if (mn > 80 && mn < 130) return 40 - (mn - 80) / 50 * (40 - 130 * .187);   // while one is being made larger
     return mn <= 80 ? mn / 2 : mn * .187;
 }
 
@@ -723,9 +724,10 @@ static void Recolour(UIView *button) {
     UIView *v = [button respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(button, s) : nil;
     CGFloat r, g, b, a;
     if (![v isKindOfClass:UIView.class] || ![[v.backgroundColor resolvedColorWithTraitCollection:v.traitCollection] getRed:&r green:&g blue:&b alpha:&a] || a < .9) return;
+    // Measured on the SE at rest; until 0.3.22 they were those of its editing mode, where everything is paler.
     // Also the darker ones iOS takes with Increase Contrast: blue 0 64 221, orange 201 52 0.
-    if (b > .8 && r < .3 && g > .2 && g < .7) v.backgroundColor = [UIColor colorWithRed:83 / 255. green:131 / 255. blue:239 / 255. alpha:1];
-    else if ((r > .95 && b < .4 && g > .5 && g < .8) || (r > .7 && r < .95 && b < .05 && g > .15 && g < .4)) v.backgroundColor = [UIColor colorWithRed:221 / 255. green:112 / 255. blue:45 / 255. alpha:1];
+    if (b > .8 && r < .3 && g > .2 && g < .7) v.backgroundColor = [UIColor colorWithRed:56 / 255. green:119 / 255. blue:245 / 255. alpha:1];
+    else if ((r > .95 && b < .4 && g > .5 && g < .8) || (r > .7 && r < .95 && b < .05 && g > .15 && g < .4)) v.backgroundColor = [UIColor colorWithRed:232 / 255. green:93 / 255. blue:12 / 255. alpha:1];
 }
 
 // ----------------------------------------------------------------- hooks ---

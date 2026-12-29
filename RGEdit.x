@@ -10,6 +10,7 @@
 
 #define TRY(...) @try { __VA_ARGS__; } @catch (NSException *e) { sFailed = [NSString stringWithFormat:@"%@ %@", e.name, e.reason]; }
 #define kPlaces @"ccPlaces"   // identifier -> [column, row]
+#define kSizes @"ccSizes"     // identifier -> [columns, rows], only of those that were made larger
 #define kHidden @"ccHidden"   // the ones that iOS has no switch for (sound, brightness ...)
 static NSString *sFailed;
 
@@ -22,17 +23,19 @@ static id Of(id o, NSString *ivar) { Ivar v = o ? class_getInstanceVariable(obje
 
 // ----------------------------------------------------------- what is kept ---
 
-static NSMutableDictionary<NSString *, NSArray *> *sPlaces; static NSMutableOrderedSet<NSString *> *sHidden;
+static NSMutableDictionary<NSString *, NSArray *> *sPlaces, *sSizes; static NSMutableOrderedSet<NSString *> *sHidden;
 static id Stored(NSString *k) { return CFBridgingRelease(CFPreferencesCopyValue((__bridge CFStringRef)k, (__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)); }
 static void Load(void) {
     CFPreferencesSynchronize((__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    sPlaces = [NSMutableDictionary new]; sHidden = [NSMutableOrderedSet new];
-    NSDictionary *p = Stored(kPlaces); NSArray *h = Stored(kHidden);
+    sPlaces = [NSMutableDictionary new]; sSizes = [NSMutableDictionary new]; sHidden = [NSMutableOrderedSet new];
+    NSDictionary *p = Stored(kPlaces), *z = Stored(kSizes); NSArray *h = Stored(kHidden);
     if ([p isKindOfClass:NSDictionary.class]) for (NSString *k in p) { NSArray *a = p[k]; if ([k isKindOfClass:NSString.class] && [a isKindOfClass:NSArray.class] && a.count == 2) sPlaces[k] = a; }
+    if ([z isKindOfClass:NSDictionary.class]) for (NSString *k in z) { NSArray *a = z[k]; if ([k isKindOfClass:NSString.class] && [a isKindOfClass:NSArray.class] && a.count == 2) sSizes[k] = a; }
     if ([h isKindOfClass:NSArray.class]) for (NSString *k in h) if ([k isKindOfClass:NSString.class]) [sHidden addObject:k];
 }
 static void Store(void) {
     CFPreferencesSetValue((__bridge CFStringRef)kPlaces, (__bridge CFPropertyListRef)(sPlaces.count ? sPlaces.copy : nil), (__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSetValue((__bridge CFStringRef)kSizes, (__bridge CFPropertyListRef)(sSizes.count ? sSizes.copy : nil), (__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSetValue((__bridge CFStringRef)kHidden, (__bridge CFPropertyListRef)(sHidden.count ? sHidden.array : nil), (__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize((__bridge CFStringRef)kRGDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 }
@@ -58,8 +61,9 @@ static NSDictionary<NSString *, NSValue *> *Map(id provider) {
     NSArray *ids = objc_getAssociatedObject(provider, &kOrder); int n = (int)ids.count; if (!n || n > 200) return nil;
     RGCell c[200];
     for (int i = 0; i < n; i++) {
-        RGRect2 r = Raw(provider, ids[i]); NSArray *p = sPlaces[ids[i]];
+        RGRect2 r = Raw(provider, ids[i]); NSArray *p = sPlaces[ids[i]], *z = sSizes[ids[i]];
         if (r.size.width < 1 || r.size.width > kColumns || r.size.height < 1 || r.size.height > 20) return nil;   // not the grid we know
+        if (z && r.size.width == 1 && r.size.height == 1) { r.size.width = MIN(MAX([z[0] intValue], 1), 2); r.size.height = MIN(MAX([z[1] intValue], 1), 2); }
         c[i] = (RGCell){ p ? [p[0] intValue] : -1, p ? [p[1] intValue] : -1, (int)r.size.width, (int)r.size.height };
     }
     RGPlaceRest(c, n, kColumns);
@@ -111,27 +115,92 @@ static NSString *Symbol(NSString *n) {
 @implementation RGControl
 @end
 static id Settings(void) { return Ask(NSClassFromString(@"CCSModuleSettingsProvider"), @"sharedProvider"); }
+static NSBundle *BundleOf(NSString *n) {
+    id store = Of(Ask(NSClassFromString(@"CCUIModuleInstanceManager"), @"sharedInstance"), @"_repository"); SEL meta = NSSelectorFromString(@"moduleMetadataForModuleIdentifier:");
+    id m = [store respondsToSelector:meta] ? ((id (*)(id, SEL, id))objc_msgSend)(store, meta, n) : nil; NSURL *u = Ask(m, @"moduleBundleURL");
+    return [u isKindOfClass:NSURL.class] ? [NSBundle bundleWithURL:u] : nil;
+}
+static NSString *TitleOf(NSString *n) {
+    static NSMutableDictionary *known; if (!known) known = [NSMutableDictionary new]; if (known[n]) return known[n];
+    NSString *t = [BundleOf(n) objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+    return known[n] = [t isKindOfClass:NSString.class] && t.length ? t : Plain(n);
+}
 static NSArray<RGControl *> *Others(void) {
     NSMutableOrderedSet *all = [NSMutableOrderedSet new];
     [all addObjectsFromArray:sHidden.array];
     NSArray *off = Ask(Settings(), @"userDisabledModuleIdentifiers"), *on = Ask(Settings(), @"orderedUserEnabledModuleIdentifiers");
     if ([off isKindOfClass:NSArray.class]) [all addObjectsFromArray:off];
-    id store = Of(Ask(NSClassFromString(@"CCUIModuleInstanceManager"), @"sharedInstance"), @"_repository"); SEL meta = NSSelectorFromString(@"moduleMetadataForModuleIdentifier:");
+    id store = Of(Ask(NSClassFromString(@"CCUIModuleInstanceManager"), @"sharedInstance"), @"_repository");
     NSSet *can = Ask(store, @"loadableModuleIdentifiers");
     NSMutableArray *out = [NSMutableArray new];
     for (NSString *n in all) {
         if (![n isKindOfClass:NSString.class] || (![sHidden containsObject:n] && [on containsObject:n]) || ([can isKindOfClass:NSSet.class] && ![can containsObject:n])) continue;
         RGControl *c = [RGControl new]; c.ident = n;
-        id m = [store respondsToSelector:meta] ? ((id (*)(id, SEL, id))objc_msgSend)(store, meta, n) : nil; NSURL *u = Ask(m, @"moduleBundleURL");
-        NSBundle *b = [u isKindOfClass:NSURL.class] ? [NSBundle bundleWithURL:u] : nil;
-        NSString *t = [b objectForInfoDictionaryKey:@"CFBundleDisplayName"];
-        c.name = [t isKindOfClass:NSString.class] && t.length ? t : Plain(n);
+        NSBundle *b = BundleOf(n); c.name = TitleOf(n);
         c.icon = b ? [UIImage imageNamed:@"SettingsIcon" inBundle:b compatibleWithTraitCollection:nil] : nil; for (NSString *k in @[ @"Icon", @"icon", @"AppIcon", @"ModuleIcon" ]) if (b && !c.icon) c.icon = [UIImage imageNamed:k inBundle:b compatibleWithTraitCollection:nil];
         c.symbol = Symbol(n);
         [out addObject:c];
     }
     [out sortUsingComparator:^NSComparisonResult(RGControl *a, RGControl *b) { return [a.name localizedCaseInsensitiveCompare:b.name]; }];
     return out;
+}
+
+// ---------------------------------------------------------- larger controls ---
+
+// iOS 17 has only the round ones. As on iOS 27 a larger one keeps its symbol where it was, and gets its name and whether it is on:
+// beside the symbol when it is two wide, at the bottom left when it is two high as well.
+static NSString *sSizing; static CGSize sLive;   // the one whose corner is being pulled
+static char kText;
+static CGFloat Edge(void) { RGRect2 one = { { 0, 0 }, { 1, 1 } }; return Grid() ? FrameOf(one).size.width : 0; }
+
+@interface RGText : UIView
+@property (nonatomic, strong) UILabel *title, *state;
+@end
+@implementation RGText
+- (instancetype)initWithFrame:(CGRect)f {
+    if (!(self = [super initWithFrame:f])) return nil;
+    self.userInteractionEnabled = NO; self.isAccessibilityElement = NO;
+    _title = [UILabel new]; _title.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold]; _title.numberOfLines = 2; _title.lineBreakMode = NSLineBreakByTruncatingTail; [self addSubview:_title];
+    _state = [UILabel new]; _state.font = [UIFont systemFontOfSize:14]; [self addSubview:_state];
+    return self;
+}
+@end
+
+static UIView *ContainerOf(UIView *v) { for (UIView *s = v.superview; s; s = s.superview) if ([NSStringFromClass(s.class) isEqualToString:@"CCUIContentModuleContainerView"]) return s; return nil; }
+static BOOL Alike(CGSize a, CGSize b) { return fabs(a.width - b.width) < 2 && fabs(a.height - b.height) < 2; }
+
+static void Write(UIControl *button) {
+    RGText *x = objc_getAssociatedObject(button, &kText); CGSize z = button.bounds.size; CGFloat e = Edge(); UIView *tile = ContainerOf(button); NSString *n = tile ? Name(tile) : nil;
+    BOOL large = e > 40 && n && (sSizes[n] || [sSizing isEqual:n]) && RG.enabled && RG.controlCenter && Alike(z, tile.bounds.size) && (z.width > e + 2 || z.height > e + 2) && z.width < e * 2.6;
+    if (!large && !x) return;   // most of them, always
+    UIView *back = Of(button, @"_highlightedBackgroundView");
+    // Small again: the middle. Opened: wherever iOS has just put it.
+    if (large || Alike(z, CGSizeMake(e, e))) for (UIView *v in button.subviews) if (v != back && v != x) v.center = CGPointMake(e / 2, e / 2);
+    if (!large) { x.alpha = 0; return; }
+    if (!x) { x = [RGText new]; x.alpha = 0; objc_setAssociatedObject(button, &kText, x, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    if (x.superview != button) [button addSubview:x];
+    BOOL on = button.selected, toggle = NO;
+    for (UIResponder *r = button; r && r != tile; r = r.nextResponder) if ([r isKindOfClass:NSClassFromString(@"CCUIToggleViewController")]) toggle = YES;
+    x.title.text = TitleOf(n); x.state.text = on ? @"On" : toggle ? @"Off" : nil;
+    x.title.textColor = on ? UIColor.blackColor : UIColor.whiteColor; x.state.textColor = [x.title.textColor colorWithAlphaComponent:.6];
+    BOOL high = z.height > e * 1.45; CGFloat left = high ? 18.5 : e * .93, room = MAX(e * 2.2 - left - 14, 40), line = x.state.text ? 17 : 0;   // laid out for the full width; the control's edge cuts it off meanwhile
+    CGFloat tall = MIN(ceil([x.title sizeThatFits:CGSizeMake(room, 200)].height), 37), top = high ? z.height - 16 - tall - line : (z.height - tall - line) / 2;
+    x.frame = CGRectMake(0, 0, z.width, z.height); x.title.frame = CGRectMake(left, top, room, tall); x.state.frame = CGRectMake(left, top + tall, room, 17);
+    x.alpha = MIN(MAX((MAX(z.width, z.height) - e * 1.25) / (e * .4), 0), 1);
+}
+static UIControl *ButtonIn(UIView *v, CGSize z, int depth) {   // only controls that are one button can be made larger
+    static Class c; if (!c) c = NSClassFromString(@"CCUIButtonModuleView");
+    for (UIView *k in v.subviews) if ([k isKindOfClass:c] && !k.hidden && k.alpha > .1 && Alike(k.bounds.size, z)) return (UIControl *)k;
+    if (depth > 0) for (UIView *k in v.subviews) { UIControl *b = !k.hidden && k.alpha > .1 ? ButtonIn(k, z, depth - 1) : nil; if (b) return b; }
+    return nil;
+}
+static BOOL CanSize(UIView *t) { CGFloat e = Edge(); return (sSizes[Name(t)] || Alike(t.bounds.size, CGSizeMake(e, e))) && ButtonIn(t, t.bounds.size, 9); }
+static void LayInside(NSString *n) {   // iOS asks again how large its content is
+    if (!n) return;
+    for (UIViewController *v in RGModules().childViewControllers) if (v.isViewLoaded && [Ask(v, @"moduleIdentifier") isEqual:n]) {
+        [v.view setNeedsLayout]; [v.view layoutIfNeeded];
+        UIView *tile = ContainerOf(v.view); UIControl *b = tile ? ButtonIn(tile, tile.bounds.size, 9) : nil; [b setNeedsLayout]; [b layoutIfNeeded];
+    }
 }
 
 // --------------------------------------------------------------- the page ---
@@ -202,7 +271,7 @@ static void CloseAdd(void) {
 @end
 static RGEditView *sEdit; static __weak UIViewController *sOver; static UIView *sSlots; static CFTimeInterval sEnded; static BOOL sClips;
 static const CGFloat kLift = 46;   // the grid goes up where the status bar was
-static void EndEdit(BOOL calm);
+static void EndEdit(BOOL calm); static NSString *sTouched;
 // iOS puts the grid back at its place whenever it lays Control Center out. (With a transform, as in 0.3.21, only the outlines went up.)
 static BOOL sLifted; static CGFloat sTop;
 static CGRect Lifted(UIView *g, CGRect f) { if (sLifted && g == Grid()) f.origin.y = sTop - kLift; return f; }
@@ -210,7 +279,7 @@ static void Lift(BOOL up) { UIScrollView *g = Grid(); CGRect f = g.frame; sLifte
 
 static void Settle(BOOL calm) {   // everything to its place, with what is drawn around it
     UIScrollView *g = Grid(); [g setNeedsLayout];
-    void (^go)(void) = ^{ [g layoutIfNeeded]; [sEdit place]; };
+    void (^go)(void) = ^{ [g layoutIfNeeded]; LayInside(sTouched); [sEdit place]; };
     if (calm) [UIView animateWithDuration:.38 delay:0 usingSpringWithDamping:.84 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:go completion:nil];
     else [UIView performWithoutAnimation:go];
 }
@@ -224,6 +293,7 @@ static void Keep(void) {
 @interface RGFrame : UIView   // over one control: the minus. (The rim that it had until 0.3.22 was not wanted.)
 @property (nonatomic, copy) NSString *ident;
 @property (nonatomic, strong) UIButton *minus;
+@property (nonatomic, strong) UIView *grip; @property (nonatomic) BOOL sizes; @property (nonatomic, readonly) CGPoint corner;   // the handle at the lower right
 @end
 @implementation RGFrame
 - (instancetype)initWithFrame:(CGRect)f {
@@ -231,15 +301,24 @@ static void Keep(void) {
     _minus = [UIButton buttonWithType:UIButtonTypeCustom]; _minus.backgroundColor = [UIColor colorWithWhite:.72 alpha:1]; _minus.layer.cornerRadius = 13; _minus.tintColor = UIColor.whiteColor; _minus.accessibilityLabel = @"Remove";
     _minus.layer.shadowOpacity = .25; _minus.layer.shadowRadius = 2; _minus.layer.shadowOffset = CGSizeZero;
     [_minus setImage:[UIImage systemImageNamed:@"minus" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightBold]] forState:UIControlStateNormal];
-    _minus.bounds = CGRectMake(0, 0, 26, 26); [self addSubview:_minus];
+    _minus.bounds = CGRectMake(0, 0, 26, 26);
+    _grip = [UIView new]; _grip.bounds = CGRectMake(0, 0, 60, 60); _grip.userInteractionEnabled = NO; _grip.hidden = YES;
+    CAShapeLayer *s = [CAShapeLayer layer]; s.fillColor = nil; s.strokeColor = [UIColor colorWithWhite:.72 alpha:1].CGColor; s.lineWidth = 12.5; s.lineCap = kCALineCapRound; s.shadowOpacity = .25; s.shadowRadius = 1.5; s.shadowOffset = CGSizeZero; [_grip.layer addSublayer:s];
+    [self addSubview:_grip]; [self addSubview:_minus];
     return self;
 }
-- (void)layoutSubviews { [super layoutSubviews]; CGSize z = self.bounds.size; CGFloat m = MIN(z.width, z.height); _minus.center = CGPointMake(m > 100 ? 9 : 10, m > 100 ? 9 : 10); }
+- (void)layoutSubviews { [super layoutSubviews]; CGSize z = self.bounds.size; CGFloat m = MIN(z.width, z.height); _minus.center = CGPointMake(m > 100 ? 9 : 10, m > 100 ? 9 : 10);
+    CGFloat edge = MIN(z.width, z.height) - 6, r = edge > 100 ? 30 : MIN(edge / 2, 36), half = r < 33 ? .42 : .38;   // the lower right corner of the view is that of the control
+    _grip.center = CGPointMake(z.width - 3 - 30, z.height - 3 - 30);
+    [CATransaction begin]; [CATransaction setDisableActions:YES]; ((CAShapeLayer *)_grip.layer.sublayers.firstObject).path = [UIBezierPath bezierPathWithArcCenter:CGPointMake(60 - r, 60 - r) radius:r - 1 startAngle:M_PI_4 - half endAngle:M_PI_4 + half clockwise:YES].CGPath; [CATransaction commit];
+}
+- (void)setSizes:(BOOL)y { _sizes = y; _grip.hidden = !y; }
+- (CGPoint)corner { CGSize z = self.bounds.size; CGFloat m = MIN(z.width, z.height) - 6, r = m > 100 ? 30 : m / 2, in = r * (1 - M_SQRT1_2) - 3; return CGPointMake(CGRectGetMaxX(self.frame) - 3 - in, CGRectGetMaxY(self.frame) - 3 - in); }
 @end
 
 @implementation RGEditView {
     NSMutableDictionary<NSString *, RGFrame *> *_frames; UIButton *_add; UIImpactFeedbackGenerator *_soft, *_firm; UISelectionFeedbackGenerator *_tick;
-    UIView *_tile; NSString *_name; CGPoint _from; NSArray *_ids; RGCell _base[200], _now[200]; int _n, _k, _x, _y, _turn;
+    UIView *_tile; NSString *_name; CGPoint _from; NSArray *_ids; RGCell _base[200], _now[200]; int _n, _k, _x, _y, _turn, _w, _h; BOOL _size;
 }
 - (instancetype)initWithFrame:(CGRect)f {
     if (!(self = [super initWithFrame:f])) return nil;
@@ -260,12 +339,16 @@ static void Keep(void) {
         RGFrame *f = _frames[n]; if (f && _tile == t) continue;   // goes with the finger
         if (!f) {
             f = [[RGFrame alloc] initWithFrame:r]; f.ident = n; _frames[n] = f; [f.minus addTarget:self action:@selector(remove:) forControlEvents:UIControlEventTouchUpInside];
-            [UIView performWithoutAnimation:^{ [self insertSubview:f belowSubview:self->_add]; f.frame = r; [f layoutIfNeeded]; f.alpha = 0; }];
+            [UIView performWithoutAnimation:^{ [self insertSubview:f belowSubview:self->_add]; f.frame = r; [f layoutIfNeeded]; f.alpha = 0; if (CanSize(t)) f.sizes = YES; }];
             [UIView animateWithDuration:.25 animations:^{ f.alpha = 1; }]; continue;
         }
-        f.frame = r; [f layoutIfNeeded];
+        f.frame = r; [f layoutIfNeeded]; if (!f.sizes && CanSize(t)) f.sizes = YES;
     }
     for (NSString *n in gone) { UIView *f = _frames[n]; [_frames removeObjectForKey:n]; [UIView animateWithDuration:.2 animations:^{ f.alpha = 0; } completion:^(BOOL y) { [f removeFromSuperview]; }]; }
+}
+- (UIView *)gripAt:(CGPoint)p {
+    for (UIView *t in Tiles()) { RGFrame *f = _frames[Name(t)]; if (f.sizes && hypot(p.x - f.corner.x, p.y - f.corner.y) < 21) return t; }
+    return nil;
 }
 - (UIView *)tileAt:(CGPoint)p { for (UIView *t in Tiles()) if (CGRectContainsPoint([self convertRect:t.frame fromView:t.superview], p)) return t; return nil; }
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
@@ -281,7 +364,7 @@ static void Keep(void) {
 - (void)drag:(UIPanGestureRecognizer *)g {
     CGPoint at = [g locationInView:self], by = [g translationInView:self];
     if (g.state == UIGestureRecognizerStateBegan) {
-        CGPoint start = CGPointMake(at.x - by.x, at.y - by.y); UIView *t = [self tileAt:start]; NSString *n = t ? Name(t) : nil;
+        CGPoint start = CGPointMake(at.x - by.x, at.y - by.y); UIView *t = [self gripAt:start]; _size = t != nil; if (!t) t = [self tileAt:start]; NSString *n = t ? Name(t) : nil;
         if (!t || RGForCalls(n)) { g.enabled = NO; g.enabled = YES; return; }
         Keep(); Forget();
         id p = Provider(); NSDictionary *m = Map(p); _ids = objc_getAssociatedObject(p, &kOrder); _n = (int)_ids.count; _k = -1; if (!m || _n > 200) { g.enabled = NO; g.enabled = YES; return; }
@@ -290,9 +373,12 @@ static void Keep(void) {
         memcpy(_now, _base, sizeof _now); _x = _base[_k].x; _y = _base[_k].y;
         _tile = t; _name = n; sDragged = n; [t.superview bringSubviewToFront:t]; [self bringSubviewToFront:_frames[n]]; _from = _frames[n].center;
         [_firm impactOccurred]; [_tick prepare]; RGFrame *f = _frames[n];
-        [UIView animateWithDuration:.2 animations:^{ f.minus.alpha = 0; f.alpha = .0; }];
+        _w = _base[_k].w; _h = _base[_k].h;
+        if (_size) { sTouched = n; sLive = FrameOf(sDraggedAt).size; sSizing = n; NSArray *all = _frames.allValues; [UIView animateWithDuration:.2 animations:^{ for (RGFrame *o in all) if (o != f) o.alpha = 0; f.minus.alpha = 0; }]; }   // as on iOS 27 only its own handle stays
+        else [UIView animateWithDuration:.2 animations:^{ f.minus.alpha = 0; f.alpha = .0; }];
     }
     if (!_tile) return;
+    if (_size) { [self pull:g by:by]; return; }
     if (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) {
         [CATransaction begin]; [CATransaction setDisableActions:YES];
         CATransform3D m = CATransform3DMakeTranslation(by.x, by.y, 0); _tile.layer.sublayerTransform = CATransform3DScale(m, 1.06, 1.06, 1);
@@ -317,18 +403,39 @@ static void Keep(void) {
     [CATransaction begin]; [CATransaction setDisableActions:YES]; t.layer.sublayerTransform = CATransform3DIdentity; [t.layer addAnimation:a forKey:@"RGDrop"]; [CATransaction commit];
     [UIView animateWithDuration:.25 delay:.2 options:0 animations:^{ f.alpha = 1; f.minus.alpha = 1; } completion:nil];
 }
+// The corner goes with the finger, the others make room as soon as it is clear which size it will be: 1 x 1, 2 x 1 or 2 x 2.
+- (void)pull:(UIGestureRecognizer *)g by:(CGPoint)by {
+    int rows = MAX([self rows], RGPlaceRows(_base, _n)); RGFrame *f = _frames[_name];
+    if (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) {
+        RGRect2 a = { { 0, 0 }, { 1, 1 } }, b = { { 1, 1 }, { 1, 1 } }; CGRect o = FrameOf(a), s = FrameOf(b), was = FrameOf(sDraggedAt); CGFloat dx = s.origin.x - o.origin.x, dy = s.origin.y - o.origin.y, e = o.size.width; if (dx < 10 || dy < 10) return;
+        CGFloat (^soft)(CGFloat, CGFloat) = ^CGFloat(CGFloat v, CGFloat most) { return v < e ? e - (e - v) * .12 : v > most ? most + (v - most) * .12 : v; };
+        CGFloat w = was.size.width + by.x, h = was.size.height + by.y; sLive = CGSizeMake(soft(w, e + dx), soft(h, e + dy));
+        UIView *t = _tile; [UIView performWithoutAnimation:^{ t.frame = (CGRect){ was.origin, sLive }; LayInside(sSizing); f.frame = CGRectInset([self convertRect:t.frame fromView:t.superview], -3, -3); [f layoutIfNeeded]; }];
+        BOOL last = _base[_k].x + 2 > kColumns;   // there the finger has no room to the right
+        int tall = h > e + dy * .5 ? 2 : 1, wide = tall == 2 || w > e + dx * (last ? .25 : .5) ? 2 : 1;
+        if (wide == _w && tall == _h) return;
+        _w = wide; _h = tall; int mine = ++_turn; __weak RGEditView *me = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ RGEditView *v = me; if (v && v->_turn == mine && v->_tile) [v makeRoom:rows]; });
+        return;
+    }
+    _turn++; [self makeRoom:rows]; [self write]; _tile = nil; _name = nil; _size = NO; sDragged = nil; sSizing = nil;
+    [_soft impactOccurred]; Settle(YES); Store();
+    NSArray *all = _frames.allValues; [UIView animateWithDuration:.25 delay:.15 options:UIViewAnimationOptionAllowUserInteraction animations:^{ for (RGFrame *o in all) { o.alpha = 1; o.minus.alpha = 1; } } completion:nil];
+}
 - (void)makeRoom:(int)rows {
-    RGCell c[200]; memcpy(c, _base, sizeof c);
+    RGCell c[200]; memcpy(c, _base, sizeof c); c[_k].w = _w; c[_k].h = _h;
     if (!RGPlaceMove(c, _n, _k, _x, _y, kColumns, rows)) return;   // no room: all stay as they are
     if (!memcmp(c, _now, _n * sizeof *c)) return;
     memcpy(_now, c, sizeof _now); [self write]; [_tick selectionChanged]; [_tick prepare];
     Settle(YES);
 }
-- (void)write { for (int i = 0; i < _n; i++) if (!RGForCalls(_ids[i])) sPlaces[_ids[i]] = @[ @(_now[i].x), @(_now[i].y) ]; Forget(); }
+- (void)write {
+    if (_size) { if (_now[_k].w * _now[_k].h > 1) sSizes[_ids[_k]] = @[ @(_now[_k].w), @(_now[_k].h) ]; else [sSizes removeObjectForKey:_ids[_k]]; }
+    for (int i = 0; i < _n; i++) if (!RGForCalls(_ids[i])) sPlaces[_ids[i]] = @[ @(_now[i].x), @(_now[i].y) ]; Forget(); }
 
 - (void)remove:(UIButton *)b {
     RGFrame *f = (RGFrame *)b.superview; NSString *n = f.ident; if (!n || _tile) return;
-    [_soft impactOccurred]; Keep(); [sPlaces removeObjectForKey:n]; Forget();
+    [_soft impactOccurred]; Keep(); [sPlaces removeObjectForKey:n]; [sSizes removeObjectForKey:n]; Forget();
     UIView *t = nil; for (UIView *v in Tiles()) if ([Name(v) isEqualToString:n]) t = v;
     self.userInteractionEnabled = NO;
     [UIView animateWithDuration:.2 animations:^{ t.alpha = 0; f.alpha = 0; } completion:^(BOOL y) {
@@ -351,7 +458,7 @@ static void Keep(void) {
     [UIView animateWithDuration:.45 delay:0 usingSpringWithDamping:.9 initialSpringVelocity:0 options:0 animations:^{ v.transform = CGAffineTransformIdentity; } completion:nil];
 }
 - (void)take:(RGControl *)c {
-    [_soft impactOccurred]; Keep(); [sPlaces removeObjectForKey:c.ident]; Forget();   // the first free place
+    [_soft impactOccurred]; Keep(); [sPlaces removeObjectForKey:c.ident]; [sSizes removeObjectForKey:c.ident]; Forget();   // the first free place
     TRY({
         if ([sHidden containsObject:c.ident]) { [sHidden removeObject:c.ident]; RGRebuildModules(); }
         else {
@@ -398,7 +505,7 @@ void RGStartEdit(UIViewController *over) {
     });
 }
 static void EndEdit(BOOL calm) {
-    RGEditView *e = sEdit; if (!e) return; if (sPlaces.count) Keep(); sEdit = nil; sDragged = nil; sEnded = CACurrentMediaTime(); UIView *slots = sSlots; sSlots = nil; UIScrollView *g = Grid();
+    RGEditView *e = sEdit; if (!e) return; if (sPlaces.count) Keep(); sEdit = nil; sDragged = nil; if (sSizing) { sSizing = nil; [Grid() setNeedsLayout]; LayInside(sTouched); } sTouched = nil; sEnded = CACurrentMediaTime(); UIView *slots = sSlots; sSlots = nil; UIScrollView *g = Grid();
     CloseAdd(); Store(); e.userInteractionEnabled = NO; sLifted = NO;
     for (UIView *t in Tiles()) { t.layer.sublayerTransform = CATransform3DIdentity; if (t.alpha < 1) t.alpha = 1; }
     void (^go)(void) = ^{ Around(1); if (g) { Lift(NO); [e place]; } slots.transform = CGAffineTransformIdentity; slots.alpha = 0; e.alpha = 0; };
@@ -431,6 +538,17 @@ void RGWatchHold(UIViewController *over) {
 %group Edit
 %hook CCUIModuleCollectionView
 - (void)setFrame:(CGRect)f { %orig(Lifted((UIView *)self, f)); }
+- (void)layoutSubviews {
+    %orig; if (!sSizing || (UIView *)self != Grid()) return;
+    for (UIView *t in Tiles()) if ([Name(t) isEqualToString:sSizing]) t.frame = (CGRect){ FrameOf(sDraggedAt).origin, sLive };   // the finger has it
+}
+%end
+%hook CCUIModuleCollectionViewController
+- (CGRect)compactModeFrameForContentModuleContainerViewController:(id)v { CGRect r = %orig; if (sSizing && [Ask(v, @"moduleIdentifier") isEqual:sSizing]) r.size = sLive; return r; }
+%end
+%hook CCUIButtonModuleView
+- (void)layoutSubviews { %orig; TRY(Write((UIControl *)self)); }
+- (void)setSelected:(BOOL)on { %orig; TRY(Write((UIControl *)self)); }
 %end
 %hook CCUIControlCenterPositionProvider
 - (void)regenerateRectsWithOrderedIdentifiers:(NSArray *)ids orderedSizes:(NSArray *)sizes {
@@ -453,11 +571,11 @@ void RGWatchHold(UIViewController *over) {
 %end
 %end
 
-NSString *RGEditNote(void) { return [NSString stringWithFormat:@"control places %@, hidden %@, first rect %@, error %@", sPlaces ? [[sPlaces description] stringByReplacingOccurrencesOfString:@"\n" withString:@""] : @"-", [sHidden.array componentsJoinedByString:@" "], Grid() ? NSStringFromCGRect(FrameOf((RGRect2){ { 0, 0 }, { 1, 1 } })) : @"-", sFailed ?: @"-"]; }
+NSString *RGEditNote(void) { return [NSString stringWithFormat:@"control places %@, hidden %@, sizes %@, first rect %@, error %@", sPlaces ? [[sPlaces description] stringByReplacingOccurrencesOfString:@"\n" withString:@""] : @"-", [sHidden.array componentsJoinedByString:@" "], sSizes ? [[sSizes description] stringByReplacingOccurrencesOfString:@"\n" withString:@""] : @"-", Grid() ? NSStringFromCGRect(FrameOf((RGRect2){ { 0, 0 }, { 1, 1 } })) : @"-", sFailed ?: @"-"]; }
 
 void RGStartEditor(void) {
     if (!RG.controlCenter) return;
-    NSDictionary *need = @{ @"CCUIControlCenterPositionProvider" : @[ @"regenerateRectsWithOrderedIdentifiers:orderedSizes:", @"layoutRectForIdentifier:", @"layoutSize" ], @"CCUILayoutView" : @[ @"frameForLayoutRect:", @"subviewsToLayout" ], @"CCUIContentModuleContainerView" : @[ @"moduleIdentifier" ], @"CCUIModuleCollectionView" : @[ @"setFrame:" ] };
+    NSDictionary *need = @{ @"CCUIControlCenterPositionProvider" : @[ @"regenerateRectsWithOrderedIdentifiers:orderedSizes:", @"layoutRectForIdentifier:", @"layoutSize" ], @"CCUILayoutView" : @[ @"frameForLayoutRect:", @"subviewsToLayout" ], @"CCUIContentModuleContainerView" : @[ @"moduleIdentifier" ], @"CCUIModuleCollectionView" : @[ @"setFrame:", @"layoutSubviews" ], @"CCUIModuleCollectionViewController" : @[ @"compactModeFrameForContentModuleContainerViewController:" ], @"CCUIButtonModuleView" : @[ @"layoutSubviews", @"setSelected:" ] };
     for (NSString *n in need) for (NSString *s in need[n]) if (!class_getInstanceMethod(NSClassFromString(n), NSSelectorFromString(s))) return;
     Method m = class_getInstanceMethod(NSClassFromString(@"CCUIControlCenterPositionProvider"), @selector(layoutRectForIdentifier:)); char *t = method_copyReturnType(m); NSUInteger size = 0; NSGetSizeAndAlignment(t, &size, NULL); free(t);
     if (size != sizeof(RGRect2)) return;   // another iOS, another grid
