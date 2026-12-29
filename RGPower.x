@@ -214,7 +214,7 @@ static CGFloat Seen(void) { double t = MIN(MAX((sOpen - .15) / .6, 0), 1); retur
 static void Corner(UIView *head, char *key, BOOL plus) {
     RGPowerButton *b = objc_getAssociatedObject(head, key);
     if (!On()) { b.hidden = YES; return; }
-    if (!b) { b = [RGPowerButton new]; if (plus) b.plus = YES; b.alpha = Seen(); objc_setAssociatedObject(head, key, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    if (!b) { b = [RGPowerButton new]; if (plus) b.plus = YES; b.alpha = RGTileSeen(!plus, Seen()); objc_setAssociatedObject(head, key, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     if (b.superview != head) { [head addSubview:b]; sHead = head; }
     CGSize z = head.bounds.size; CGFloat top = head.window.safeAreaInsets.top;
     CGFloat y = top > 55 ? 30 : top > 30 ? 26 : 21.5, x = top > 30 ? 47 : 24;   // 1.5 mm further in than in 0.3.20
@@ -223,14 +223,37 @@ static void Corner(UIView *head, char *key, BOOL plus) {
     b.hidden = z.width > z.height && z.height > 200;
 }
 static void Along(UIView *head) { Corner(head, &kButton, NO); Corner(head, &kPlus, YES); }
+// Each of the two comes and goes with the control below it. iOS doesn't tie that to the finger: past a certain point a control fades by
+// itself, and coming back it does so at another point. 0.3.21 went by the finger and was .4 s late going, 1.3 s early coming.
+@interface RGFollow : NSObject
++ (void)go;
+@end
+@implementation RGFollow
+static CADisplayLink *sLink; static CFTimeInterval sMoved;
++ (void)go {
+    sMoved = CACurrentMediaTime(); [self step:nil]; if (sLink) return;
+    sLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(step:)];
+    if (@available(iOS 15, *)) sLink.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
+    [sLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
++ (void)step:(CADisplayLink *)l {
+    UIView *h = sHead; BOOL moved = NO;
+    for (int i = 0; h && i < 2; i++) {
+        UIView *b = objc_getAssociatedObject(h, i ? &kPlus : &kButton); if (!b) continue;
+        CGFloat a = Seen(); @try { a = RGTileSeen(i == 0, a); } @catch (NSException *e) {}
+        if (fabs(b.alpha - a) < .002) continue;
+        moved = YES; [UIView performWithoutAnimation:^{ b.alpha = a; }];
+    }
+    if (moved) sMoved = CACurrentMediaTime();
+    else if (!h || CACurrentMediaTime() - sMoved > 1) { [sLink invalidate]; sLink = nil; }
+}
+@end
 static void Opened(id state) {
-    SEL p = NSSelectorFromString(@"clampedPresentationProgress"), i = NSSelectorFromString(@"isInteractive");
+    SEL p = NSSelectorFromString(@"clampedPresentationProgress");
     if (![state respondsToSelector:p]) return;
     sOpen = ((double (*)(id, SEL))objc_msgSend)(state, p);
     if (sOpen < .9) RGStopEdit();   // Control Center is going away
-    UIView *b = sHead ? objc_getAssociatedObject(sHead, &kButton) : nil, *c = sHead ? objc_getAssociatedObject(sHead, &kPlus) : nil; CGFloat a = Seen(); if (!b) return;
-    if ([state respondsToSelector:i] && ((BOOL (*)(id, SEL))objc_msgSend)(state, i)) [UIView performWithoutAnimation:^{ b.alpha = a; c.alpha = a; }];   // with the finger
-    else [UIView animateWithDuration:.22 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{ b.alpha = a; c.alpha = a; } completion:nil];
+    if (sHead) [RGFollow go];
 }
 static BOOL OnButton(UIGestureRecognizer *g) {   // or everything is being edited: a tap or a stroke doesn't close it then
     if (RGEditing()) return YES;

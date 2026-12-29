@@ -59,6 +59,7 @@ void RGRebuildModules(void);
 void RGStartEditor(void);
 BOOL RGTileHidden(NSString *identifier);
 BOOL RGEditing(void);
+CGFloat RGTileSeen(BOOL right, CGFloat otherwise);   // how much of the control in that upper corner can be seen right now
 void RGStartEdit(UIViewController *over);
 void RGStopEdit(void);
 void RGWatchHold(UIViewController *over);

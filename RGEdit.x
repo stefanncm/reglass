@@ -79,6 +79,17 @@ static NSArray<UIView *> *Tiles(void) {
 }
 static NSString *Name(UIView *tile) { return Ask(tile, @"moduleIdentifier"); }
 
+CGFloat RGTileSeen(BOOL right, CGFloat otherwise) {
+    UIView *best = nil; CGPoint at = CGPointZero;
+    for (UIView *t in Tiles()) {
+        CGPoint c = CGPointMake(right ? -CGRectGetMaxX(t.frame) : t.frame.origin.x, t.frame.origin.y);
+        if (!best || c.y < at.y - 1 || (c.y < at.y + 1 && c.x < at.x)) { best = t; at = c; }
+    }
+    UIView *in = best.subviews.firstObject; if (!in) return otherwise;   // iOS fades and shrinks this one, the tile itself only slides
+    CALayer *a = best.layer.presentationLayer ?: best.layer, *b = in.layer.presentationLayer ?: in.layer;
+    return MIN(MAX(a.opacity * b.opacity, 0), 1);
+}
+
 // ------------------------------------------------- which ones there could be ---
 
 static NSString *Plain(NSString *n) {   // the ones without a name of their own
