@@ -3342,6 +3342,7 @@ static void StartHelperPages(void) {
         StartTurnCounter();
 
         RGStartTaps();
+        RGStartDisplay();
         if (RG.tabBars) %init(TabBars);
         if ((RG.tabBars || RG.toolbars) && RG.shrink) %init(Shrink);
         if (RG.tabBars && NSClassFromString(@"YTPivotBarView")) { %init(Pivot); WatchPivot(); }

@@ -107,6 +107,9 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
     dispatch_once(&once, ^{ cache = [NSCache new]; cache.countLimit = 24; });
     CGFloat scale = UIScreen.mainScreen.scale;
     float strength = RG.highlights / .7f;
+    // Light mode, on white: the outline is all that shows where the glass ends. Up to 70 % as measured (184 at the sides, 232 along
+    // the top), from there to 100 % darker, wider, and nearly the same all around.
+    float more = dark ? 0 : MIN(MAX((RG.highlights - .7f) / .3f, 0), 1);
     NSString *key = [NSString stringWithFormat:@"%.1f %.2f %d", height, strength, dark];
     UIImage *hit = [cache objectForKey:key];
     if (hit) return hit;
@@ -130,7 +133,7 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
             white = dark ? v / 228.f * (.6f * powf(ny, 6) + .4f * ny * ny) : MAX(1 + d / unit / 18, 0) * ny * .8f;
             white *= strength * inside;
         }
-        black = MAX(1 - fabsf(d / unit - .5f), 0) * (dark ? powf(1 - ny, .7f) * .7f : .25f - .17f * ny) * (1 - inside);
+        black = MIN(MAX(1 + .5f * more - fabsf(d / unit - .5f), 0), 1) * (dark ? powf(1 - ny, .7f) * .7f : .25f + .2f * more - (.17f - .05f * more) * ny) * (1 - inside);
         white = MIN(white, 1);
         uint8_t *p = px + 4 * ((size_t)y * w + x);
         p[0] = p[1] = p[2] = (uint8_t)lroundf(white * 255);
