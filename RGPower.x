@@ -241,6 +241,7 @@ static CADisplayLink *sLink; static CFTimeInterval sMoved;
     for (int i = 0; h && i < 2; i++) {
         UIView *b = objc_getAssociatedObject(h, i ? &kPlus : &kButton); if (!b) continue;
         CGFloat a = Seen(); @try { a = RGTileSeen(i == 0, a); } @catch (NSException *e) {}
+        if (!i) RGPageSeen(a);
         if (fabs(b.alpha - a) < .002) continue;
         moved = YES; [UIView performWithoutAnimation:^{ b.alpha = a; }];
     }
@@ -253,10 +254,12 @@ static void Opened(id state) {
     if (![state respondsToSelector:p]) return;
     sOpen = ((double (*)(id, SEL))objc_msgSend)(state, p);
     if (sOpen < .9) RGStopEdit();   // Control Center is going away
+    if (sOpen < .02) RGPageReset();   // and begins with the first page again
     if (sHead) [RGFollow go];
 }
 static BOOL OnButton(UIGestureRecognizer *g) {   // or everything is being edited: a tap or a stroke doesn't close it then
     if (RGEditing()) return YES;
+    if ([g isKindOfClass:UIGestureRecognizer.class] && (RGPageOn(g) || RGPageTakes(g, NO))) return YES;
     if (!sHead || ![g isKindOfClass:UIGestureRecognizer.class]) return NO;
     for (int i = 0; i < 2; i++) { UIView *b = objc_getAssociatedObject(sHead, i ? &kPlus : &kButton); if (b && !b.hidden && b.alpha > .1 && b.window && [b pointInside:[g locationInView:b] withEvent:nil]) return YES; }
     return NO;

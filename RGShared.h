@@ -73,6 +73,13 @@ NSString *RGEditNote(void);
 void RGStartBlocks(void);
 NSArray<NSArray<NSNumber *> *> *RGBlockSizes(NSString *identifier);   // [columns, rows] each, from small to large; nil: not one of them
 CGFloat RGBlockRadius(UIView *tile);
+CGFloat RGBlockStep(void);   // from one control to the next; 0: not known
+// RGEdit.x: the pages of Control Center
+int  RGPageRows(void);   // rows on one page, 0: no pages
+BOOL RGPageTakes(UIGestureRecognizer *g, BOOL scroll);   // this stroke turns the page
+BOOL RGPageOn(UIGestureRecognizer *g);   // it is on one of the symbols at the side
+void RGPageSeen(CGFloat alpha); void RGPageReset(void); void RGPageLaid(UIViewController *over); void RGPageOpened(BOOL one);
+NSString *RGPageNote(void);
 CGFloat RGBlockSide(void);   // how much is free beside the controls; 0: as iOS 17 has it
 NSString *RGBlocksNote(void);
 void RGRefreshLockClock(void);

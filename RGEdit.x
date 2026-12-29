@@ -58,18 +58,22 @@ static RGRect2 Raw(id provider, NSString *n) {
 static int sShift;   // rows that Mic Mode and Video Effects take at the top; the places that are kept don't count them
 // All of them with their places. nil: never edited, iOS decides.
 static NSDictionary<NSString *, NSValue *> *Map(id provider) {
-    if (!sPlaces.count || !Upright(provider)) return nil;
+    int page = RGPageRows(); if ((!sPlaces.count && !page) || !Upright(provider)) return nil;
+    static int with = -1; if (with != page) { objc_setAssociatedObject(provider, &kMap, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); with = page; }   // iOS can ask before the size of a control is known
     NSDictionary *m = objc_getAssociatedObject(provider, &kMap); if (m) return m;
     NSArray *ids = objc_getAssociatedObject(provider, &kOrder); int n = (int)ids.count; if (!n || n > 200) return nil;
-    RGCell c[200]; bool top[200];
+    RGCell c[200]; bool top[200]; int up = 1 << 20, deep = 0;
     for (int i = 0; i < n; i++) {
         top[i] = RGForCalls(ids[i]);   // only there during a call: at the top, where iOS has them, and all others go down
         RGRect2 r = Raw(provider, ids[i]); NSArray *p = sPlaces[ids[i]], *z = sSizes[ids[i]];
         if (r.size.width < 1 || r.size.width > kColumns || r.size.height < 1 || r.size.height > 20) return nil;   // not the grid we know
         if (z && r.size.width == 1 && r.size.height == 1) { r.size.width = MIN(MAX([z[0] intValue], 1), 2); r.size.height = MIN(MAX([z[1] intValue], 1), 2); }
         for (NSArray<NSNumber *> *one in z ? RGBlockSizes(ids[i]) : nil) if ([one isEqualToArray:z]) { r.size.width = one[0].intValue; r.size.height = one[1].intValue; }
+        if (!sPlaces.count) { if (!top[i]) up = MIN(up, (int)r.origin.y); deep = MAX(deep, (int)(r.origin.y + r.size.height)); c[i] = (RGCell){ (int)r.origin.x, (int)r.origin.y, (int)r.size.width, (int)r.size.height }; continue; }
         c[i] = (RGCell){ p ? [p[0] intValue] : -1, p ? [p[1] intValue] : -1, (int)r.size.width, (int)r.size.height };
     }
+    if (!sPlaces.count) { if (up > n) up = 0; if (deep - up <= page) return nil; for (int i = 0; i < n; i++) if (!top[i]) c[i].y -= up; }   // never edited, and more than fits on a page: the rest goes to the next one
+    RGPlacePages(page);
     sShift = RGPlaceTop(c, top, n, kColumns);
     NSMutableDictionary *all = [NSMutableDictionary new];
     for (int i = 0; i < n; i++) { RGRect2 r = { { (unsigned long long)MAX(c[i].x, 0), (unsigned long long)MAX(c[i].y, 0) }, { (unsigned long long)c[i].w, (unsigned long long)c[i].h } }; all[ids[i]] = [NSValue valueWithBytes:&r objCType:@encode(RGRect2)]; }
@@ -80,6 +84,114 @@ static id Provider(void) { return Of(RGModules(), @"_portraitPositionProvider");
 static void Forget(void) { id p = Provider(); if (p) objc_setAssociatedObject(p, &kMap, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 static UIScrollView *Grid(void) { UIView *v = Ask(RGModules(), @"moduleCollectionView"); return [v isKindOfClass:UIScrollView.class] ? (UIScrollView *)v : nil; }
 static CGRect FrameOf(RGRect2 r) { return ((CGRect (*)(id, SEL, RGRect2))objc_msgSend)(Grid(), @selector(frameForLayoutRect:), r); }
+
+// -------------------------------------------------------------- the pages ---
+
+// As on iOS 27: a page is as high as the screen and holds eight rows. To iOS it is one long grid; between two pages there is only more room.
+// While Mic Mode and Video Effects are there, the first page has their rows on top of its own.
+static BOOL sPaged; static int sNow, sExtra; static CGSize sWished; static __weak UIViewController *sHost;   // the page one is on; one more while editing; the size iOS wants
+static void Moved(void);
+static CGFloat High(void) { CGSize z = UIScreen.mainScreen.bounds.size; return MAX(z.width, z.height); }
+int RGPageRows(void) {
+    CGFloat s = RGBlockStep(); CGSize z = UIScreen.mainScreen.bounds.size;
+    if (!sPaged || s < 20 || !RG.enabled || !RG.controlCenter || z.width > z.height) return 0;
+    return z.height >= 800 ? 8 : MAX((int)((z.height - 150) / s), 4);
+}
+static int PageOf(unsigned long long y) { int r = RGPageRows(); return !r || (int)y < sShift ? 0 : ((int)y - sShift) / r; }
+static int Used(void) { int k = 0; if (RGPageRows()) for (NSValue *v in Map(Provider()).allValues) { RGRect2 r; [v getValue:&r size:sizeof r]; k = MAX(k, PageOf(r.origin.y)); } return k + 1; }
+static int Pages(void) { return RGPageRows() ? Used() + sExtra : 1; }
+static UIScrollView *Outer(void) { for (UIView *v = Grid().superview; v; v = v.superview) if ([v isKindOfClass:UIScrollView.class]) return (UIScrollView *)v; return nil; }
+static CGFloat Base(UIScrollView *o) { return -o.adjustedContentInset.top; }
+static CGFloat Full(UIScrollView *o) { UIEdgeInsets i = o.adjustedContentInset; return Pages() * High() - i.top - i.bottom; }
+static CGFloat Tall(void) { return FrameOf((RGRect2){ { 0, 0 }, { 1, 1 } }).origin.y + (Pages() - 1) * High() + (RGPageRows() + 1) * RGBlockStep(); }   // of the grid
+static void Fit(void) {
+    UIScrollView *g = Grid(), *o = Outer(); if (!g || !o) return;
+    if (Pages() < 2) { if (o.decelerationRate == UIScrollViewDecelerationRateFast) { o.decelerationRate = UIScrollViewDecelerationRateNormal; if (sWished.height > 0) o.contentSize = sWished; } return; }
+    CGFloat h = Tall(); UIView *in = g.superview;
+    if (in != o && in.bounds.size.height < h - 1) { CGRect f = in.frame; f.size.height = h; in.frame = f; }
+    if (g.frame.size.height < h - 1) { CGRect f = g.frame; f.size.height = h; g.frame = f; }
+    o.decelerationRate = UIScrollViewDecelerationRateFast;
+    if (fabs(o.contentSize.height - Full(o)) > .5) { CGSize z = sWished; o.contentSize = CGSizeMake(o.contentSize.width, Full(o)); sWished = z; }
+}
+static CGFloat Way(void) { UIScrollView *o = Outer(); return o ? (o.contentOffset.y - Base(o)) / High() : 0; }
+
+// Goes to a page on its own. Drawn step by step, so that a control under the finger can stay there.
+@interface RGPager : NSObject
+@end
+@implementation RGPager
+static CADisplayLink *sTurn; static CGFloat sFrom, sTo; static CFTimeInterval sSince;
++ (void)stop { [sTurn invalidate]; sTurn = nil; }
++ (void)to:(int)page {
+    UIScrollView *o = Outer(); if (!o || !RGPageRows()) return;
+    sNow = MIN(MAX(page, 0), Pages() - 1); Fit(); sFrom = o.contentOffset.y; sTo = Base(o) + sNow * High(); sSince = 0;
+    [o setContentOffset:o.contentOffset animated:NO];
+    if (!sTurn) { sTurn = [CADisplayLink displayLinkWithTarget:self selector:@selector(step:)]; if (@available(iOS 15, *)) sTurn.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120); [sTurn addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes]; }
+}
++ (void)step:(CADisplayLink *)l {
+    UIScrollView *o = Outer(); if (!o || o.tracking) { [self stop]; return; }
+    if (!sSince) sSince = l.timestamp;
+    CGFloat t = (l.timestamp - sSince) * 11, left = t > 9 ? 0 : (1 + t) * exp(-t);   // slows down without a bounce
+    o.contentOffset = CGPointMake(o.contentOffset.x, sTo + (sFrom - sTo) * left); Moved();
+    if (!left) [self stop];
+}
+@end
+
+// The symbols at the side: the heart is the first page; a note, an antenna or a dot for what is on the others; a ring for the new one.
+@interface RGPageSigns : UIView
+@end
+static RGPageSigns *sSigns; static BOOL sOneOpen;
+@implementation RGPageSigns { NSMutableArray<UIButton *> *_all; NSArray<NSString *> *_kinds; }
+static const CGFloat kApart = 56;
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e { UIView *v = [super hitTest:p withEvent:e]; return v == self ? nil : v; }
+- (void)renew {
+    int n = Pages(); NSMutableArray *k = [NSMutableArray new];
+    if (n > 1) {
+        for (int i = 0; i < n; i++) [k addObject:i ? (sExtra && i == n - 1 ? @"circle" : @"circle.fill") : @"heart.fill"];
+        NSDictionary *m = Map(Provider());
+        for (NSString *id in m) { RGRect2 r; [m[id] getValue:&r size:sizeof r]; int p = PageOf(r.origin.y); if (!p || p >= n) continue; if ([id hasSuffix:@"controlcenter.nowplaying"]) k[p] = @"music.note"; else if ([id hasSuffix:@"ConnectivityModule"] && ![k[p] isEqual:@"music.note"]) k[p] = @"antenna.radiowaves.left.and.right"; }
+    }
+    CGSize z = self.superview.bounds.size; CGRect f = CGRectMake(z.width - 45, (z.height - kApart * n) / 2, 44, kApart * n); if (!CGRectEqualToRect(self.frame, f)) self.frame = f;
+    if (![k isEqualToArray:_kinds]) {
+        _kinds = k; for (UIView *b in _all) [b removeFromSuperview]; _all = [NSMutableArray new];
+        for (int i = 0; i < (int)k.count; i++) {
+            UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom]; b.frame = CGRectMake(0, i * kApart, 44, kApart); b.tintColor = UIColor.whiteColor; b.tag = i; BOOL dot = [k[i] hasPrefix:@"circle"];
+            [b setImage:[UIImage systemImageNamed:k[i] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:dot ? 8 : 15 weight:dot ? UIImageSymbolWeightBold : UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
+            b.accessibilityLabel = [NSString stringWithFormat:@"Page %d", i + 1]; [b addTarget:self action:@selector(go:) forControlEvents:UIControlEventTouchUpInside]; [self addSubview:b]; [_all addObject:b];
+        }
+    }
+    [self light];
+}
+- (void)light { CGFloat w = Way(); for (UIButton *b in _all) { CGFloat a = .38 + .62 * MAX(1 - fabs(w - b.tag), 0); if (fabs(b.alpha - a) > .005) b.alpha = a; } }
+- (void)go:(UIButton *)b { [RGPager to:(int)b.tag]; }
+@end
+static void Signs(void) {
+    UIView *v = sHost.viewIfLoaded; if (!v) return;
+    if (Pages() < 2) { sSigns.hidden = YES; return; }
+    if (!sSigns) { sSigns = [RGPageSigns new]; sSigns.alpha = 0; }
+    if (sSigns.superview != v) [v addSubview:sSigns];
+    sSigns.hidden = NO; [UIView performWithoutAnimation:^{ [sSigns renew]; }];
+}
+static CGFloat sSeen = 0;
+static void Show(void) { CGFloat a = sOneOpen ? 0 : sSeen; if (fabs(sSigns.alpha - a) > .002) sSigns.alpha = a; }
+void RGPageSeen(CGFloat a) { sSeen = a; Show(); }
+void RGPageOpened(BOOL one) { sOneOpen = one; [UIView animateWithDuration:.25 animations:^{ Show(); }]; }   // a control has been opened
+void RGPageLaid(UIViewController *over) { sHost = over; Fit(); Signs(); }
+void RGPageReset(void) { sOneOpen = NO; [RGPager stop]; UIScrollView *o = Outer(); if (!o || !RGPageRows() || (!sNow && fabs(Way()) < .001)) return; sNow = 0; o.contentOffset = CGPointMake(o.contentOffset.x, Base(o)); [sSigns light]; }
+BOOL RGPageOn(UIGestureRecognizer *g) { return sSigns.window && !sSigns.hidden && sSigns.alpha > .1 && [sSigns hitTest:[g locationInView:sSigns] withEvent:nil]; }
+static BOOL OnSlider(UIGestureRecognizer *g) { UIView *w = g.view; for (UIView *v = [w hitTest:[g locationInView:w] withEvent:nil]; v && v != w; v = v.superview) if ([NSStringFromClass(v.class) containsString:@"Slider"]) return YES; return NO; }
+BOOL RGPageTakes(UIGestureRecognizer *g, BOOL scroll) {
+    if (Pages() < 2 || sOneOpen || ![g isKindOfClass:UIPanGestureRecognizer.class]) return NO;
+    UIView *w = g.view.window; UIPanGestureRecognizer *p = (UIPanGestureRecognizer *)g; CGPoint v = [p velocityInView:w], at = [p locationInView:w], by = [p translationInView:w];
+    if (at.y - by.y > w.bounds.size.height - 26 || fabs(v.y) < fabs(v.x) || OnSlider(g)) return NO;   // from the very bottom: closes, as always
+    if (!sTurn && !Outer().tracking) sNow = MIN(MAX((int)lround(Way()), 0), Pages() - 1);
+    return v.y < 0 ? sNow < Pages() - 1 : sNow > 0;
+}
+static void Lets(UIScrollView *o, CGFloat speed, CGPoint *to) {   // where the page comes to rest: never more than one further
+    CGFloat w = Way(); int k = speed > .25 ? (int)floor(w) + 1 : speed < -.25 ? (int)ceil(w) - 1 : (int)lround(w);
+    k = MIN(MAX(k, sNow - 1), sNow + 1); sNow = MIN(MAX(k, 0), Pages() - 1); to->y = Base(o) + sNow * High();
+}
+NSString *RGPageNote(void) { UIScrollView *o = Outer(), *g = Grid(); return [NSString stringWithFormat:@"pages %d of %d rows, on %d (%.2f), outer %@ content %@ wished %@ inset %.0f %.0f offset %.0f, grid %@ in %@", Pages(), RGPageRows(), sNow, Way(), NSStringFromCGRect(o.frame), NSStringFromCGSize(o.contentSize), NSStringFromCGSize(sWished), o.adjustedContentInset.top, o.adjustedContentInset.bottom, o.contentOffset.y, NSStringFromCGRect(g.frame), NSStringFromCGRect(g.superview.frame)]; }
+
 static NSArray<UIView *> *Tiles(void) {
     NSMutableArray *a = [NSMutableArray new];
     for (UIView *v in Ask(Grid(), @"subviewsToLayout") ?: Grid().subviews) if ([Ask(v, @"moduleIdentifier") isKindOfClass:NSString.class] && !v.hidden) [a addObject:v];
@@ -304,17 +416,29 @@ static void CloseAdd(void) {
 
 @interface RGEditView : UIView
 - (void)place;
+- (void)slid;
 @end
 static RGEditView *sEdit; static __weak UIViewController *sOver; static UIView *sSlots; static CFTimeInterval sEnded; static BOOL sClips;
 static const CGFloat kLift = 46;   // the grid goes up where the status bar was
 static void EndEdit(BOOL calm); static NSString *sTouched;
+static void Moved(void) { [sSigns light]; if (sEdit) TRY([UIView performWithoutAnimation:^{ [sEdit slid]; }]); }
 // iOS puts the grid back at its place whenever it lays Control Center out. (With a transform, as in 0.3.21, only the outlines went up.)
 static BOOL sLifted; static CGFloat sTop;
 static CGRect Lifted(UIView *g, CGRect f) { if (sLifted && g == Grid()) f.origin.y = sTop - kLift; return f; }
 static void Lift(BOOL up) { UIScrollView *g = Grid(); CGRect f = g.frame; sLifted = up; f.origin.y = up ? sTop - kLift : sTop; g.frame = f; }
 
+// The free cells, on every page.
+static int sDrawn;
+static void Slots(void) {
+    if (!sSlots || sDrawn == Pages()) return;
+    for (UIView *v in sSlots.subviews.copy) [v removeFromSuperview]; sDrawn = Pages();
+    [UIView performWithoutAnimation:^{ for (int i = 0, n = (sShift + RGPageRows() * sDrawn) * kColumns; i < n; i++) {
+        RGRect2 c = { { (unsigned long long)(i % kColumns), (unsigned long long)(i / kColumns) }, { 1, 1 } }; UIView *o = [[UIView alloc] initWithFrame:FrameOf(c)];
+        o.backgroundColor = [UIColor colorWithWhite:1 alpha:.055]; o.layer.cornerRadius = o.bounds.size.width / 2; [sSlots addSubview:o];
+    } }];
+}
 static void Settle(BOOL calm) {   // everything to its place, with what is drawn around it
-    UIScrollView *g = Grid(); [g setNeedsLayout];
+    UIScrollView *g = Grid(); [g setNeedsLayout]; if (RGPageRows()) { Fit(); Signs(); Slots(); }
     void (^go)(void) = ^{ [g layoutIfNeeded]; LayInside(sTouched); [sEdit place]; };
     if (calm) [UIView animateWithDuration:.38 delay:0 usingSpringWithDamping:.84 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:go completion:nil];
     else [UIView performWithoutAnimation:go];
@@ -356,7 +480,7 @@ static void Keep(void) {
 
 @implementation RGEditView {
     NSMutableDictionary<NSString *, RGFrame *> *_frames; UIButton *_add; UIImpactFeedbackGenerator *_soft, *_firm; UISelectionFeedbackGenerator *_tick;
-    UIView *_tile; NSString *_name; CGPoint _from; NSArray *_ids; RGCell _base[200], _now[200]; int _n, _k, _x, _y, _turn, _w, _h, _shift; BOOL _size;
+    UIView *_tile; NSString *_name; CGPoint _from; NSArray *_ids; RGCell _base[200], _now[200]; int _n, _k, _x, _y, _turn, _w, _h, _shift, _zone, _wait; BOOL _size, _paging; CGPoint _by; CGFloat _start;
 }
 - (instancetype)initWithFrame:(CGRect)f {
     if (!(self = [super initWithFrame:f])) return nil;
@@ -396,6 +520,7 @@ static void Keep(void) {
 - (void)tapped:(UITapGestureRecognizer *)g { if (![self tileAt:[g locationInView:self]]) EndEdit(YES); }
 
 - (int)rows {   // as many as fit above "Add a Control"
+    if (RGPageRows()) return sShift + RGPageRows() * Pages();
     RGRect2 a = { { 0, 0 }, { 1, 1 } }, b = { { 0, 1 }, { 1, 1 } }; CGFloat y = [self convertPoint:FrameOf(a).origin fromView:Grid()].y, step = FrameOf(b).origin.y - FrameOf(a).origin.y;
     return step > 10 ? MAX((int)((_add.frame.origin.y + 6 - y + 14) / step), 1) : 1;
 }
@@ -403,7 +528,9 @@ static void Keep(void) {
     CGPoint at = [g locationInView:self], by = [g translationInView:self];
     if (g.state == UIGestureRecognizerStateBegan) {
         CGPoint start = CGPointMake(at.x - by.x, at.y - by.y); UIView *t = [self gripAt:start]; _size = t != nil; if (!t) t = [self tileAt:start]; NSString *n = t ? Name(t) : nil;
+        if (!t && Pages() > 1) { _paging = YES; [RGPager stop]; _start = Outer().contentOffset.y; return; }   // beside the controls: turns the page
         if (!t || RGForCalls(n)) { g.enabled = NO; g.enabled = YES; return; }
+        _start = Outer().contentOffset.y; _zone = 0; _wait++;
         Keep(); Forget();
         id p = Provider(); NSDictionary *m = Map(p); _ids = objc_getAssociatedObject(p, &kOrder); _n = (int)_ids.count; _k = -1; if (!m || _n > 200) { g.enabled = NO; g.enabled = YES; return; }
         for (int i = 0; i < _n; i++) { RGRect2 r; [m[_ids[i]] getValue:&r size:sizeof r]; _base[i] = (RGCell){ (int)r.origin.x, (int)r.origin.y, (int)r.size.width, (int)r.size.height }; if ([_ids[i] isEqualToString:n]) { _k = i; sDraggedAt = r; } }
@@ -416,22 +543,22 @@ static void Keep(void) {
         if (_size) { sTouched = n; sLive = FrameOf(sDraggedAt).size; sSizing = n; NSArray *all = _frames.allValues; [UIView animateWithDuration:.2 animations:^{ for (RGFrame *o in all) if (o != f) o.alpha = 0; f.minus.alpha = 0; }]; }   // as on iOS 27 only its own handle stays
         else [UIView animateWithDuration:.2 animations:^{ f.minus.alpha = 0; f.alpha = .0; }];
     }
+    if (_paging) { [self turn:g by:by.y]; return; }
     if (!_tile) return;
     if (_size) { [self pull:g by:by]; return; }
     if (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) {
-        [CATransaction begin]; [CATransaction setDisableActions:YES];
-        CATransform3D m = CATransform3DMakeTranslation(by.x, by.y, 0); _tile.layer.sublayerTransform = CATransform3DScale(m, 1.06, 1.06, 1);
-        [CATransaction commit];
+        _by = by; [self carry]; [self edge:at.y];
         // The cell under its upper left corner, and only once the finger has stayed a moment: else everything runs about.
         RGRect2 a = { { 0, 0 }, { 1, 1 } }, b = { { 1, 1 }, { 1, 1 } }; CGRect o = FrameOf(a), s = FrameOf(b); CGFloat dx = s.origin.x - o.origin.x, dy = s.origin.y - o.origin.y; if (dx < 10 || dy < 10) return;
-        int x = _base[_k].x + (int)lround(by.x / dx), y = _base[_k].y + (int)lround(by.y / dy), rows = MAX([self rows], RGPlaceRows(_base, _n));
-        x = MIN(MAX(x, 0), kColumns - _base[_k].w); y = MAX(MIN(y, rows - _base[_k].h), _shift);
+        int x = _base[_k].x + (int)lround(by.x / dx), y = [self rowAt:dy], rows = MAX([self rows], RGPlaceRows(_base, _n));
+        x = MIN(MAX(x, 0), kColumns - _base[_k].w); if (!RGPageRows()) y = MAX(MIN(y, rows - _base[_k].h), _shift);
         if (x == _x && y == _y) return;
         _x = x; _y = y; int mine = ++_turn; __weak RGEditView *me = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ RGEditView *v = me; if (v && v->_turn == mine && v->_tile) [v makeRoom:rows]; });
         return;
     }
     // let go
+    _wait++; _zone = 0;
     int rows = MAX([self rows], RGPlaceRows(_base, _n)); _turn++; [self makeRoom:rows];
     UIView *t = _tile; NSString *n = _name; RGFrame *f = _frames[n]; _tile = nil; _name = nil; sDragged = nil;
     [self write]; [_soft impactOccurred];
@@ -442,9 +569,44 @@ static void Keep(void) {
     [CATransaction begin]; [CATransaction setDisableActions:YES]; t.layer.sublayerTransform = CATransform3DIdentity; [t.layer addAnimation:a forKey:@"RGDrop"]; [CATransaction commit];
     [UIView animateWithDuration:.25 delay:.2 options:0 animations:^{ f.alpha = 1; f.minus.alpha = 1; } completion:nil];
 }
+- (void)carry {   // under the finger, also while the page turns
+    if (!_tile || _size) return;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    CATransform3D m = CATransform3DMakeTranslation(_by.x, _by.y + Outer().contentOffset.y - _start, 0); _tile.layer.sublayerTransform = CATransform3DScale(m, 1.06, 1.06, 1);
+    [CATransaction commit];
+}
+- (void)slid { [self carry]; [self place]; }
+- (int)rowAt:(CGFloat)dy {   // the row the control in the finger is at, on the page that is shown
+    int r = RGPageRows(), h = _base[_k].h; if (!r) return _base[_k].y + (int)lround(_by.y / dy);
+    int first = sNow ? _shift + sNow * r : 0, most = (sNow ? r : r + _shift) - h; UIScrollView *o = Outer();
+    CGFloat top = FrameOf(sDraggedAt).origin.y + _by.y + Base(o) + sNow * High() - _start, at = FrameOf((RGRect2){ { 0, (unsigned long long)first }, { 1, 1 } }).origin.y;
+    return first + MIN(MAX((int)lround((top - at) / dy), sNow ? 0 : _shift), MAX(most, 0));
+}
+// Held at the upper or lower end for a moment: the page turns under it.
+- (void)edge:(CGFloat)y {
+    if (!RGPageRows()) return;
+    int z = y < 78 ? -1 : y > _add.frame.origin.y - 8 ? 1 : 0; if (z == _zone) return;
+    _zone = z; _wait++; if (z) [self await:.55];
+}
+- (void)await:(CGFloat)time {
+    int mine = ++_wait; __weak RGEditView *me = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(time * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        RGEditView *v = me; if (!v || v != sEdit || v->_wait != mine || !v->_tile || !v->_zone) return;
+        int to = sNow + v->_zone; if (to < 0 || to >= Pages()) return;
+        [v->_firm impactOccurred]; [RGPager to:to];
+        RGRect2 a = { { 0, 0 }, { 1, 1 } }, b = { { 0, 1 }, { 1, 1 } }; CGFloat dy = FrameOf(b).origin.y - FrameOf(a).origin.y; if (dy > 10) { v->_y = [v rowAt:dy]; [v makeRoom:MAX([v rows], RGPlaceRows(v->_base, v->_n))]; }
+        [v await:1.1];
+    });
+}
+- (void)turn:(UIPanGestureRecognizer *)g by:(CGFloat)y {
+    UIScrollView *o = Outer(); CGFloat least = Base(o), most = least + (Pages() - 1) * High(), at = _start - y;
+    if (at < least) at = least - (least - at) * .35; if (at > most) at = most + (at - most) * .35;
+    if (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) { o.contentOffset = CGPointMake(o.contentOffset.x, at); Moved(); return; }
+    _paging = NO; CGPoint to = o.contentOffset; Lets(o, -[g velocityInView:self].y / 1000, &to); [RGPager to:sNow];
+}
 // The corner goes with the finger, the others make room as soon as it is clear which size it will be: 1 x 1, 2 x 1 or 2 x 2.
 - (void)pull:(UIGestureRecognizer *)g by:(CGPoint)by {
-    int rows = MAX([self rows], RGPlaceRows(_base, _n)); RGFrame *f = _frames[_name];
+    int rows = MAX([self rows] + RGPageRows(), RGPlaceRows(_base, _n)); RGFrame *f = _frames[_name];
     if (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) {
         RGRect2 a = { { 0, 0 }, { 1, 1 } }, b = { { 1, 1 }, { 1, 1 } }; CGRect o = FrameOf(a), s = FrameOf(b), was = FrameOf(sDraggedAt); CGFloat dx = s.origin.x - o.origin.x, dy = s.origin.y - o.origin.y, e = o.size.width; if (dx < 10 || dy < 10) return;
         CGFloat (^soft)(CGFloat, CGFloat) = ^CGFloat(CGFloat v, CGFloat most) { return v < e ? e - (e - v) * .12 : v > most ? most + (v - most) * .12 : v; };
@@ -471,7 +633,7 @@ static void Keep(void) {
     RGCell c[200]; memcpy(c, _base, sizeof c); c[_k].w = _w; c[_k].h = _h;
     RGCell a[200]; int m = 0, k = 0;   // without Mic Mode and Video Effects: nothing goes beside them, and they stay
     for (int i = 0; i < _n; i++) if (!RGForCalls(_ids[i])) { if (i == _k) k = m; a[m] = c[i]; a[m++].y -= _shift; }
-    if (!RGPlaceMove(a, m, k, _x, _y - _shift, kColumns, rows - _shift) && !(_size && RGBlockSizes(_name) && RGPlaceMove(a, m, k, _x, _y - _shift, kColumns, rows - _shift + 8))) return;   // no room: all stay as they are. A block may push others down out of sight: one scrolls to them
+    if (!RGPlaceMove(a, m, k, _x, _y - _shift, kColumns, rows - _shift) && !(!RGPageRows() && _size && RGBlockSizes(_name) && RGPlaceMove(a, m, k, _x, _y - _shift, kColumns, rows - _shift + 8))) return;   // no room: all stay as they are. A block may push others down out of sight: one scrolls to them
     m = 0; for (int i = 0; i < _n; i++) if (!RGForCalls(_ids[i])) { c[i] = a[m++]; c[i].y += _shift; }
     if (!memcmp(c, _now, _n * sizeof *c)) return;
     memcpy(_now, c, sizeof _now); [self write]; [_tick selectionChanged]; [_tick prepare];
@@ -506,6 +668,8 @@ static void Keep(void) {
     [UIView animateWithDuration:.45 delay:0 usingSpringWithDamping:.9 initialSpringVelocity:0 options:0 animations:^{ v.transform = CGAffineTransformIdentity; } completion:nil];
 }
 - (void)take:(RGControl *)c {
+    NSString *ident = c.ident; __weak RGEditView *me = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ NSValue *v = me && me == sEdit ? Map(Provider())[ident] : nil; RGRect2 r; if (!v || !RGPageRows()) return; [v getValue:&r size:sizeof r]; if (PageOf(r.origin.y) != sNow) [RGPager to:PageOf(r.origin.y)]; });   // to where it went
     [_soft impactOccurred]; Keep(); [sPlaces removeObjectForKey:c.ident]; [sSizes removeObjectForKey:c.ident]; Forget();   // the first free place
     TRY({
         if ([sHidden containsObject:c.ident]) { [sHidden removeObject:c.ident]; RGRebuildModules(); }
@@ -524,6 +688,15 @@ static void Keep(void) {
 }
 @end
 
+static void Tidy(void) {   // pages with nothing on them go
+    int r = RGPageRows(); if (!r || !sPlaces.count) return;
+    NSArray *ids = objc_getAssociatedObject(Provider(), &kOrder); NSDictionary *m = Map(Provider()); RGCell c[200]; NSMutableArray *names = [NSMutableArray new]; int n = 0;
+    for (NSString *i in ids) if (m[i] && !RGForCalls(i) && n < 200) { RGRect2 q; [m[i] getValue:&q size:sizeof q]; c[n++] = (RGCell){ (int)q.origin.x, (int)q.origin.y - sShift, (int)q.size.width, (int)q.size.height }; [names addObject:i]; }
+    if (!n) return;
+    int on = 0; for (int p = 0; p < sNow; p++) for (int i = 0; i < n; i++) if (c[i].y / r == p) { on++; break; }
+    int all = RGPlaceTidy(c, n); for (int i = 0; i < n; i++) sPlaces[names[i]] = @[ @(c[i].x), @(MAX(c[i].y, 0)) ];
+    sNow = MIN(on, all - 1); Forget();
+}
 static void Around(CGFloat a) {   // what isn't there while editing
     UIView *h = Ask(sOver, @"overlayHeaderView"); if ([h isKindOfClass:UIView.class]) h.alpha = a;
 }
@@ -538,9 +711,11 @@ void RGStartEdit(UIViewController *over) {
         sOver = over; UIScrollView *g = Grid(); UIView *v = over.view;
         RGEditView *e = [[RGEditView alloc] initWithFrame:v.bounds]; sEdit = e; [v addSubview:e];
         // the free cells
+        [RGPager stop]; if (RGPageRows()) { sExtra = 1; Fit(); UIScrollView *o = Outer(); o.contentOffset = CGPointMake(o.contentOffset.x, Base(o) + sNow * High()); }
         [sSlots removeFromSuperview]; sSlots = [[UIView alloc] initWithFrame:g.frame]; sSlots.bounds = (CGRect){ g.bounds.origin, g.frame.size }; sSlots.userInteractionEnabled = NO; sSlots.alpha = 0; sClips = g.clipsToBounds; g.clipsToBounds = NO; [g.superview insertSubview:sSlots belowSubview:g];
         sTop = g.frame.origin.y; __block int rows = 1; [UIView performWithoutAnimation:^{ Lift(YES); rows = MIN(MAX([e rows], 1), 14); Lift(NO); }];
-        for (int i = 0; i < rows * kColumns; i++) {
+        if (RGPageRows()) { sDrawn = 0; Slots(); Signs(); if (sSigns) [v bringSubviewToFront:sSigns]; }
+        else for (int i = 0; i < rows * kColumns; i++) {
             RGRect2 c = { { (unsigned long long)(i % kColumns), (unsigned long long)(i / kColumns) }, { 1, 1 } }; UIView *o = [[UIView alloc] initWithFrame:FrameOf(c)];
             o.backgroundColor = [UIColor colorWithWhite:1 alpha:.055]; o.layer.cornerRadius = o.bounds.size.width / 2; [sSlots addSubview:o];
         }
@@ -553,11 +728,11 @@ void RGStartEdit(UIViewController *over) {
     });
 }
 static void EndEdit(BOOL calm) {
-    RGEditView *e = sEdit; if (!e) return; if (sPlaces.count) Keep(); sEdit = nil; sDragged = nil; if (sSizing) { sSizing = nil; [Grid() setNeedsLayout]; LayInside(sTouched); } sTouched = nil; sEnded = CACurrentMediaTime(); UIView *slots = sSlots; sSlots = nil; UIScrollView *g = Grid();
+    RGEditView *e = sEdit; if (!e) return; if (sPlaces.count) Keep(); sEdit = nil; sDragged = nil; int was = sNow; sExtra = 0; Tidy(); if (RGPageRows()) [RGPager stop]; if (sSizing) { sSizing = nil; [Grid() setNeedsLayout]; LayInside(sTouched); } sTouched = nil; sEnded = CACurrentMediaTime(); UIView *slots = sSlots; sSlots = nil; UIScrollView *g = Grid();
     CloseAdd(); Store(); e.userInteractionEnabled = NO; sLifted = NO;
     for (UIView *t in Tiles()) { t.layer.sublayerTransform = CATransform3DIdentity; if (t.alpha < 1) t.alpha = 1; }
-    void (^go)(void) = ^{ Around(1); if (g) { Lift(NO); [e place]; } slots.transform = CGAffineTransformIdentity; slots.alpha = 0; e.alpha = 0; };
-    void (^end)(BOOL) = ^(BOOL f) { if (!sEdit) g.clipsToBounds = sClips; [e removeFromSuperview]; [slots removeFromSuperview]; };
+    void (^go)(void) = ^{ Around(1); if (g) { Lift(NO); if (RGPageRows()) { UIScrollView *o = Outer(); if (was != sNow) { [g setNeedsLayout]; [g layoutIfNeeded]; } o.contentOffset = CGPointMake(o.contentOffset.x, Base(o) + sNow * High()); } [e place]; } slots.transform = CGAffineTransformIdentity; slots.alpha = 0; e.alpha = 0; };
+    void (^end)(BOOL) = ^(BOOL f) { if (!sEdit) { g.clipsToBounds = sClips; if (RGPageRows()) TRY({ [g setNeedsLayout]; Fit(); Signs(); }); } [e removeFromSuperview]; [slots removeFromSuperview]; };
     if (calm) [UIView animateWithDuration:.34 delay:0 usingSpringWithDamping:.9 initialSpringVelocity:0 options:0 animations:go completion:end]; else { [UIView performWithoutAnimation:go]; end(YES); }
 }
 void RGStopEdit(void) { TRY(EndEdit(YES)); }
@@ -583,11 +758,42 @@ void RGWatchHold(UIViewController *over) {
     objc_setAssociatedObject(v, &kHold, l, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+static int sAsking; static BOOL sFitting;
+static CGSize Taller(UIView *v, CGSize z) { if (!sAsking && v == Grid() && Pages() > 1) z.height = MAX(z.height, Tall()); return z; }
+%group Paged
+%hook CCUILayoutView
+- (CGRect)frameForLayoutRect:(RGRect2)r {
+    CGRect f = %orig; int rows = (UIView *)self == Grid() ? RGPageRows() : 0, p = rows ? PageOf(r.origin.y) : 0;
+    if (p) f.origin.y += p * High() - (sShift + p * rows) * RGBlockStep();
+    return f;
+}
+%end
+%hook CCUIScrollView
+- (void)setContentSize:(CGSize)z { if ((UIView *)self == Outer()) { sWished = z; if (Pages() > 1) z.height = Full((UIScrollView *)self); } %orig(z); }
+%end
+%hook CCUIModularControlCenterOverlayViewController
+- (void)viewWillLayoutSubviews { %orig; TRY(RGPageLaid((UIViewController *)self)); }
+- (void)scrollViewDidScroll:(UIScrollView *)s { %orig; if (s == Outer()) TRY([sSigns light]); }
+- (BOOL)_scrollPanGestureRecognizerShouldBegin:(id)g { return RGPageTakes(g, YES) ? YES : %orig; }
+- (void)moduleCollectionViewController:(id)c willOpenExpandedModule:(id)m { %orig; RGPageOpened(YES); }
+- (void)moduleCollectionViewController:(id)c willCloseExpandedModule:(id)m { %orig; RGPageOpened(NO); }
+%end
+%end
+static void AddLetGo(void) {   // before iOS makes Control Center: a scroll view asks only once what its delegate can do
+    Class c = NSClassFromString(@"CCUIModularControlCenterOverlayViewController"); SEL s = @selector(scrollViewWillEndDragging:withVelocity:targetContentOffset:); Method m = class_getInstanceMethod(c, s);
+    void (*was)(id, SEL, id, CGPoint, CGPoint *) = m ? (void *)method_getImplementation(m) : NULL;
+    IMP now = imp_implementationWithBlock(^(id me, UIScrollView *o, CGPoint v, CGPoint *to) { if (was) was(me, s, o, v, to); if (o == Outer() && Pages() > 1) TRY(Lets(o, v.y, to)); });
+    if (!class_addMethod(c, s, now, m ? method_getTypeEncoding(m) : "v@:@{CGPoint=dd}^{CGPoint=dd}")) method_setImplementation(m, now);
+}
+
 %group Edit
 %hook CCUIModuleCollectionView
 - (void)setFrame:(CGRect)f { %orig(Lifted((UIView *)self, f)); }
+- (CGSize)sizeThatFits:(CGSize)s { sAsking++; CGSize z = %orig; sAsking--; return Taller((UIView *)self, z); }
+- (CGSize)intrinsicContentSize { sAsking++; CGSize z = %orig; sAsking--; return Taller((UIView *)self, z); }
 - (void)layoutSubviews {
-    %orig; if (!sSizing || (UIView *)self != Grid()) return;
+    %orig; if ((UIView *)self == Grid() && !sFitting) { sFitting = YES; TRY({ Fit(); Signs(); }); sFitting = NO; }
+    if (!sSizing || (UIView *)self != Grid()) return;
     for (UIView *t in Tiles()) if ([Name(t) isEqualToString:sSizing]) t.frame = (CGRect){ FrameOf(sDraggedAt).origin, sLive };   // the finger has it
 }
 %end
@@ -628,5 +834,8 @@ void RGStartEditor(void) {
     Method m = class_getInstanceMethod(NSClassFromString(@"CCUIControlCenterPositionProvider"), @selector(layoutRectForIdentifier:)); char *t = method_copyReturnType(m); NSUInteger size = 0; NSGetSizeAndAlignment(t, &size, NULL); free(t);
     if (size != sizeof(RGRect2)) return;   // another iOS, another grid
     Load(); %init(Edit);
+    BOOL all = YES; NSDictionary *more = @{ @"CCUIScrollView" : @[ @"setContentSize:" ], @"CCUIModularControlCenterOverlayViewController" : @[ @"viewWillLayoutSubviews", @"scrollViewDidScroll:", @"_scrollPanGestureRecognizerShouldBegin:", @"moduleCollectionViewController:willOpenExpandedModule:", @"moduleCollectionViewController:willCloseExpandedModule:" ] };
+    for (NSString *n in more) for (NSString *s in more[n]) if (!class_getInstanceMethod(NSClassFromString(n), NSSelectorFromString(s))) all = NO;
+    if (all) { sPaged = YES; AddLetGo(); %init(Paged); }
     static int token; notify_register_dispatch("com.stefanncm.reglass.ccreset", &token, dispatch_get_main_queue(), ^(int x) { TRY({ EndEdit(NO); Load(); Forget(); RGRebuildModules(); [Grid() setNeedsLayout]; }); });
 }

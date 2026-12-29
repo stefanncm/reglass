@@ -46,6 +46,7 @@ static id Smaller(id options) {   // can be asked twice for the same: it doesn't
 }
 static CGFloat Step(void) { return sEdge + sGap; }
 CGFloat RGBlockSide(void) { return sEdge > 0 && fabs(4 * sEdge + 3 * sGap - Wide()) < 1.5 ? 46 : 0; }
+CGFloat RGBlockStep(void) { return RGBlockSide() > 0 ? Step() : 0; }
 static CGFloat Cells(int n) { return n * sEdge + (n - 1) * sGap; }
 
 static const CGFloat kBeside = 46;
@@ -221,7 +222,30 @@ static UIControl *Round(UIView *button) { UIView *v = Ask(button, @"buttonView")
     TRY([b sendActionsForControlEvents:e ?: UIControlEventTouchUpInside]);
 }
 
+// As on iOS 27: the bars of the signal on the one for cellular data, and a line through the hotspot while it is off. iOS 17's own sign stays
+// where there is none of that name, and while cellular data is off.
+static char kSign;
+static double Signal(void) {   // 0 to 1, -1: not known
+    id t = Ask(NSClassFromString(@"SBTelephonyManager"), @"sharedTelephonyManager"), i = Ask(t, @"_primarySubscriptionInfo"); SEL a = NSSelectorFromString(@"signalStrengthBars"), b = NSSelectorFromString(@"maxSignalStrengthBars");
+    if (![i respondsToSelector:a] || ![i respondsToSelector:b]) return -1;
+    double n = ((unsigned long long (*)(id, SEL))objc_msgSend)(i, a), most = ((unsigned long long (*)(id, SEL))objc_msgSend)(i, b); return most > 0 ? MIN(n / most, 1) : -1;
+}
+- (void)sign:(UIControl *)b as:(NSString *)name value:(double)v {   // nil: iOS's own again
+    UIImageView *mine = objc_getAssociatedObject(b, &kSign); if (!b || (!name && !mine)) return;
+    UIImage *i = nil; UIImageSymbolConfiguration *z = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightSemibold];
+    if (name) {
+        SEL s = NSSelectorFromString(@"systemImageNamed:variableValue:withConfiguration:");
+        i = v >= 0 && [UIImage respondsToSelector:s] ? ((id (*)(id, SEL, id, double, id))objc_msgSend)(UIImage.class, s, name, v, z) : [UIImage systemImageNamed:name withConfiguration:z];
+    }
+    for (NSString *n in @[ @"glyphImageView", @"glyphPackageContainerView", @"glyphPackageView", @"selectedGlyphView" ]) { UIView *k = Ask(b, n); if ([k isKindOfClass:UIView.class] && k.hidden != (i != nil)) k.hidden = i != nil; }
+    if (!i) { mine.hidden = YES; return; }
+    if (!mine) { mine = [UIImageView new]; mine.contentMode = UIViewContentModeCenter; mine.tintColor = UIColor.whiteColor; mine.userInteractionEnabled = NO; mine.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight; objc_setAssociatedObject(b, &kSign, mine, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    if (mine.superview != b) { mine.frame = b.bounds; [b addSubview:mine]; }
+    mine.hidden = NO; mine.image = i;
+}
 - (void)write {
+    double bars = Signal(); UIControl *cell = Round([self button:RGCell]), *spot = Round([self button:RGSpot]);
+    [self sign:cell as:cell.selected && bars >= 0 ? @"cellularbars" : nil value:bars]; [self sign:spot as:spot.selected ? nil : @"personalhotspot.slash" value:-1];
     static NSArray *plain; if (!plain) plain = @[ @"Airplane Mode", @"Wi-Fi", @"AirDrop", @"Cellular Data", @"Bluetooth", @"Personal Hotspot", @"VPN" ];
     for (int i = 0; i < RGLinkCount; i++) {
         UIViewController *c = [self controller:i]; UIControl *b = Round([self button:i]); NSString *t = c.title, *s = Ask(c, @"subtitle");
@@ -232,7 +256,9 @@ static UIControl *Round(UIView *button) { UIView *v = Ask(button, @"buttonView")
         if (![t isKindOfClass:NSString.class] || !t.length) t = plain[i];
         if (![s isKindOfClass:NSString.class] || !s.length) s = b.selected ? @"On" : @"Off";
         if (![_title[i].text isEqualToString:t] || ![_state[i].text isEqualToString:s]) { _title[i].text = t; _state[i].text = s; [self.of.viewIfLoaded setNeedsLayout]; }
-        CGFloat a = b && !b.enabled ? .4 : 1; if (_title[i].alpha > .01) _title[i].textColor = [UIColor colorWithWhite:1 alpha:a];
+        BOOL none = i == RGVpn && sVPN == RGVPNNone;   // pale: there is none to switch on
+        if (i == RGVpn && b && fabs(b.alpha - (none ? .5 : 1)) > .01) b.alpha = none ? .5 : 1;
+        CGFloat a = (b && !b.enabled) || none ? .45 : 1; if (_title[i].alpha > .01) _title[i].textColor = [UIColor colorWithWhite:1 alpha:a];
     }
 }
 
@@ -297,6 +323,12 @@ static void HookLinks(void) {   // iOS loads this part of Control Center late
     // Opened: the same as the largest size.
     Around(c, @"preferredExpandedContentHeight", "d@:", ^id(IMP was) { return ^double(id me) { return sEdge > 0 ? Cells(7) : was ? ((D)was)(me, NSSelectorFromString(@"preferredExpandedContentHeight")) : 0; }; });
     Around(c, @"preferredExpandedContentWidth", "d@:", ^id(IMP was) { return ^double(id me) { return sEdge > 0 ? Cells(4) : was ? ((D)was)(me, NSSelectorFromString(@"preferredExpandedContentWidth")) : 0; }; });
+    // iOS 27 has it a little above the middle: that is at .4525 of the screen's height.
+    Class box = NSClassFromString(@"CCUIContentModuleContainerViewController"); SEL place = NSSelectorFromString(@"_contentFrameForExpandedState");
+    if (class_getInstanceMethod(box, place)) Around(box, @"_contentFrameForExpandedState", "{CGRect={CGPoint=dd}{CGSize=dd}}@:", ^id(IMP was) { return ^CGRect(id me) {
+        CGRect f = ((CGRect (*)(id, SEL))was)(me, place); CGFloat h = UIScreen.mainScreen.bounds.size.height;
+        if (sEdge > 0 && Upright() && IsLinks(Ask(me, @"moduleIdentifier")) && fabs(CGRectGetMidY(f) - h / 2) < 3 && f.origin.y > 110) f.origin.y -= round(h * .0475);   // only where it counts from the top of the screen
+        return f; }; });
     // What the buttons say.
     Class k = NSClassFromString(@"CCUILabeledRoundButtonViewController");
     for (NSString *n in @[ @"setSubtitle:", @"setTitle:" ]) if ([k instancesRespondToSelector:NSSelectorFromString(n)]) Around(k, n, "v@:@", ^id(IMP was) { return ^(UIViewController *me, NSString *t) { ((void (*)(id, SEL, id))was)(me, NSSelectorFromString(n), t); RGLinks *l = LinksOf(me.parentViewController); if (l) dispatch_async(dispatch_get_main_queue(), ^{ TRY([l write]); }); }; });
