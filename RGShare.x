@@ -703,7 +703,7 @@ static void OpensAtOnce(UIView *drop, UICollectionView *list) {
 // iOS 17 lists all of them. It keeps its list; the three are only left out of what it is built from, and the first card starts lower,
 // which leaves room for ours. They start an action the way iOS's own rows do. If one of them has no name or no picture, or
 // anything is not as we know it, everything stays iOS's.
-static const CGFloat kRoundH = 128, kDisc = 58;
+static const CGFloat kRoundH = 132, kDisc = 62;
 static BOOL sNoRounds; static NSString *sFirstCard; static char kThree, kFrom, kMade, kFirst, kRowKey;
 static id Get(id o, NSString *getter) { SEL s = NSSelectorFromString(getter); return [o respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(o, s) : nil; }
 static id Get1(id o, NSString *getter, id a) { SEL s = NSSelectorFromString(getter); return [o respondsToSelector:s] ? ((id (*)(id, SEL, id))objc_msgSend)(o, s, a) : nil; }
@@ -784,7 +784,7 @@ static void Higher(UIView *list, BOOL up);
 @implementation RGRounds
 - (void)fill {
     for (UIView *v in self.subviews.copy) [v removeFromSuperview];
-    CGFloat w = self.bounds.size.width, step = 90.35 * w / 393, first = 55 * w / 393;
+    CGFloat w = self.bounds.size.width, step = 90.35 * w / 393, first = 47 * w / 393;   // under the apps, as measured on 17.3.1
     _line = [[UIView alloc] initWithFrame:CGRectMake(16, 0, w - 32, 1 / UIScreen.mainScreen.scale)]; _line.backgroundColor = UIColor.separatorColor; [self addSubview:_line];
     for (int i = 0; i < 4; i++) {
         RGRoundButton *b = [[RGRoundButton alloc] initWithFrame:CGRectMake(rint(first + step * i - step / 2), 12, rint(step), kRoundH - 12)]; b.tag = i; [self addSubview:b];
@@ -817,6 +817,26 @@ static void Higher(UIView *list, BOOL up) {
     [s animateChanges:^{ s.selectedDetentIdentifier = to; if (!up) l.contentOffset = top; }];
 }
 
+// iOS 17's low sheet ends in the middle of them. On iOS 27 it is as high as needed to show their names too.
+static void MakeRoom(UIView *drop, UICollectionView *list, RGRounds *v) {
+    static char kHigh; UISheetPresentationController *s = SheetOf(list);
+    SEL custom = NSSelectorFromString(@"customDetentWithIdentifier:resolver:"); if (![UISheetPresentationControllerDetent respondsToSelector:custom]) return;
+    {
+        if (s.detents.count < 2 || drop.bounds.size.height > drop.superview.bounds.size.height * .88) return;
+        CGFloat names = 0; for (RGRoundButton *b in v.subviews) if ([b isKindOfClass:RGRoundButton.class]) names = MAX(names, b.name.bounds.size.height);
+        CGFloat safe = drop.window.safeAreaInsets.bottom, end = Within(list, drop).origin.y + list.adjustedContentInset.top + v.frame.origin.y + 12 + kDisc + 6 + names + 24, want = end - safe;
+        NSNumber *was = objc_getAssociatedObject(s, &kHigh); if (was && fabs(was.doubleValue - want) < 4) return;
+        if (!was && end < drop.bounds.size.height + 4) return;   // there is room
+        if (want < 200 || end > drop.superview.bounds.size.height * .85) return;
+        objc_setAssociatedObject(s, &kHigh, @(want), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSMutableArray *all = s.detents.mutableCopy; NSString *name = Get(all[0], @"identifier") ?: UISheetPresentationControllerDetentIdentifierMedium;
+        CGFloat (^height)(id) = ^CGFloat(id c) { return want; };
+        id low = ((id (*)(id, SEL, id, id))objc_msgSend)(UISheetPresentationControllerDetent.class, custom, name, height); if (!low) return; all[0] = low;
+        if (RGRecording) RGRec([NSString stringWithFormat:@"share sheet: low height %.0f instead of %.0f", end, drop.bounds.size.height]);
+        [s animateChanges:^{ s.detents = all; }];
+    }
+}
+
 static void Rounds(UIView *drop, UICollectionView *list) {
     RGRounds *v = objc_getAssociatedObject(list, &kRowKey); UIViewController *page = nil; static Class c; if (!c) c = NSClassFromString(@"UIActivityContentViewController");
     for (UIResponder *r = list; r && !page; r = r.nextResponder) if ([r isKindOfClass:c]) page = (UIViewController *)r;
@@ -834,6 +854,7 @@ static void Rounds(UIView *drop, UICollectionView *list) {
         k.page = page; k.list = list; k.three = three; k.seen = list.contentSize; k.high = high; k.frame = f; if (anew) [k fill]; else [k show:high];
         if (k.superview != list) [list addSubview:k];
     }];
+    MakeRoom(drop, list, objc_getAssociatedObject(list, &kRowKey));
 }
 
 %group RoundButtons
@@ -856,6 +877,7 @@ static void Rounds(UIView *drop, UICollectionView *list) {
 %end
 %end
 static void StartRounds(void) {
+    if (![UISheetPresentationControllerDetent respondsToSelector:NSSelectorFromString(@"customDetentWithIdentifier:resolver:")]) return;   // iOS 15: no room for them
     Class s = NSClassFromString(@"SHSheetContentDataSource"), c = NSClassFromString(@"UIActivityContentViewController"), l = NSClassFromString(@"SHSheetContentLayoutProvider");
     if (!Owns(s, @"diffableSnapshot") || !Owns(s, @"actionProxyForIdentifier:") || !Owns(c, @"dataSourceManager:didPublishDataSourceWithChangeDetails:") || !Owns(c, @"reloadActivity:") || !Owns(l, @"_layoutForActionsSectionWithContext:")
         || !class_getInstanceMethod(NSClassFromString(@"SHSheetPresenter"), NSSelectorFromString(@"performActionActivityProxy:"))) return;
