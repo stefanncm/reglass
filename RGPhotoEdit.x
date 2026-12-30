@@ -198,6 +198,16 @@ static NSString *Bare(NSString *n) {
 }
 %end
 %end
+// A new page's name and buttons came in while the frame was being made, after the look before it: the name stood there for a frame (0.3.49).
+%group EditorPages
+%hook PUPhotoEditButtonCenteredToolbar
+- (void)setCenterView:(UIView *)c leadingViews:(NSArray *)l trailingViews:(NSArray *)t {
+    TRY(if ([c isKindOfClass:UILabel.class] && Use((UIView *)self)) Hide(c, YES));
+    %orig;
+    Look((UIView *)self);
+}
+%end
+%end
 %group EditorNames
 %hook PUPhotoEditToolbarButton
 + (id)buttonWithImageNamed:(NSString *)n selectedImageNamed:(NSString *)s accessibilityLabel:(id)l spec:(id)x { return %orig(Bare(n), Bare(s), l, x); }
@@ -211,5 +221,6 @@ void RGStartPhotoEditor(void) {
     cNotch = NSClassFromString(@"PUPhotoEditTitledNotchButton"); cExtra = NSClassFromString(@"PUPhotoEditToolActivationButton");
     if (!cTop || !cBottom || !cButton || !cNotch || ![cBottom instancesRespondToSelector:NSSelectorFromString(@"mainToolbarContainer")] || ![cTop isSubclassOfClass:cBottom] || ![cButton isSubclassOfClass:UIButton.class]) return;
     %init(Editor);
+    if ([cTop instancesRespondToSelector:@selector(setCenterView:leadingViews:trailingViews:)]) %init(EditorPages);
     if ([cButton respondsToSelector:@selector(buttonWithImageNamed:selectedImageNamed:accessibilityLabel:spec:)] && [cButton instancesRespondToSelector:@selector(setSelectedGlyphName:)] && [cButton instancesRespondToSelector:@selector(setUnselectedGlyphName:)]) %init(EditorNames);
 }
