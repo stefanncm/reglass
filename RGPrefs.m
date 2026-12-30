@@ -53,6 +53,7 @@ static uint64_t PackGlobal(NSDictionary *p) {
     if (B(p, @"widgets", YES))  s |= 1ULL << 61;
     if (B(p, @"lockScreen", YES)) s |= 1ULL << 62;
     s |= (uint64_t)Pct(p, @"noteGlass", 100) << 50;   // to bit 56
+    if (B(p, @"borderTheme", NO)) s |= 1ULL << 23;   // the iOS 27 theme: global, so every app (Phone, Safari, share sheet, the screenshot editor) reads it, not only apps with a per-app word
     id r = p[@"retry"];
     s |= (uint64_t)([r respondsToSelector:@selector(intValue)] ? [r intValue] & 0xFFFF : 0) << 24;
     return s;
@@ -75,7 +76,7 @@ static uint64_t PackApp(NSDictionary *p, NSString *bundleID) {
     id tint = p[@"clockTint"];   // 127: this colour has no slider, 126: not known
     s |= (uint64_t)([tint respondsToSelector:@selector(intValue)] ? [tint intValue] & 0x7F : 126) << 37 | (uint64_t)Pct(p, @"clockAlpha", 100) << 44;   // to bit 50
     if (B(p, @"clearWidgets", YES)) s |= 4;   // for the Home Screen; the state for all apps is full
-    if (B(p, @"borderTheme", NO)) s |= 1ULL << 51;   // global
+    // borderTheme now lives in the global word (bit 23) so it reaches every app, not only those with a per-app word
     if (B(p, @"searchDown", NO))  s |= 1ULL << 52;   // global
     s |= (uint64_t)Pct(p, @"darken", 0) << 53;       // bits 53-59, global: darker Control Center, widgets, App Library, Dock
     return s;
@@ -106,6 +107,7 @@ static void Publish(void) {
     id aod = p[@"aodColour"];
     RGAodColour = !B(p, @"aodOwn", NO) ? -1 : [aod respondsToSelector:@selector(intValue)] ? [aod intValue] & 0xFFFFFF : 0xFFFFFF;
     [apps addObject:@"com.apple.springboard"];
+    [apps addObject:@"com.apple.Preferences"];   // Settings must always get a per-app word so searchDown reaches it
     for (NSString *k in p) {
         if ([k hasPrefix:@"on."]) [apps addObject:[k substringFromIndex:3]];
         else if ([k hasPrefix:@"shrink."]) [apps addObject:[k substringFromIndex:7]];
@@ -240,7 +242,7 @@ void RGLoadSettings(void) {
     RG.clearWidgets = a >> 2 & 1;
     RG.lockClock    = a >> 3 & 1;
     RG.lightBlue    = a >> 4 & 1;
-    RG.borderTheme = a >> 51 & 1;
+    RG.borderTheme = g >> 23 & 1;
     RG.searchDown  = a >> 52 & 1;
     RG.darken      = (a >> 53 & 0x7F) / 100.f;
     RG.tabTap       = (int)(a >> 5 & 3);
