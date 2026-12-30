@@ -99,10 +99,13 @@ static id Held(id o, const char *name, Class c) {
     return [v isKindOfClass:c] ? v : nil;
 }
 static UIImpactFeedbackGenerator *Tick(void) {
+    static UIImpactFeedbackGenerator *t; static int as;   // kept: let go of at once, a tick could be lost
     if (!RG.tabTap) return nil;
-    UIImpactFeedbackGenerator *t = [[UIImpactFeedbackGenerator alloc] initWithStyle:RG.tabTap == 1 ? UIImpactFeedbackStyleLight : RG.tabTap == 2 ? UIImpactFeedbackStyleMedium : UIImpactFeedbackStyleHeavy];
+    if (!t || as != RG.tabTap) {
+        as = RG.tabTap;
+        t = [[UIImpactFeedbackGenerator alloc] initWithStyle:as == 1 ? UIImpactFeedbackStyleLight : as == 2 ? UIImpactFeedbackStyleMedium : UIImpactFeedbackStyleHeavy];
+    }
     [t prepare];
-    static UIImpactFeedbackGenerator *last; last = t;   // kept: let go of at once, a tick could be lost
     return t;
 }
 
