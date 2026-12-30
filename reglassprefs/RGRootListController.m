@@ -8,6 +8,11 @@
 @interface RGRootListController : PSListController
 @end
 
+// A link on the front page carries a "plist" property naming its page; the same controller loads it.
+@interface PSListController (RGSpec)
+- (PSSpecifier *)specifier;
+@end
+
 static UISlider *FindSlider(UIView *v) {
     if ([v isKindOfClass:UISlider.class]) return (UISlider *)v;
     for (UIView *s in v.subviews) { UISlider *f = FindSlider(s); if (f) return f; }
@@ -17,7 +22,11 @@ static UISlider *FindSlider(UIView *v) {
 @implementation RGRootListController
 
 - (NSArray *)specifiers {
-    if (!_specifiers) _specifiers = [self loadSpecifiersFromPlistName:@"Root" target:self];
+    if (!_specifiers) {
+        PSSpecifier *spec = [self respondsToSelector:@selector(specifier)] ? [self specifier] : nil;
+        NSString *name = [spec propertyForKey:@"plist"] ?: @"Root";
+        _specifiers = [self loadSpecifiersFromPlistName:name target:self];
+    }
     return _specifiers;
 }
 

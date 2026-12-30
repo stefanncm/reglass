@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>title</key>
+	<string>Reglass</string>
 	<key>items</key>
 	<array>
 		<dict>
@@ -27,10 +29,10 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>Left is More Clear, the middle is Default, right is More Tinted.</string>
 			<key>label</key>
 			<string>Liquid Glass</string>
+			<key>footerText</key>
+			<string>Left is More Clear, the middle is Default, right is More Tinted.</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -51,10 +53,10 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>How bright the edges of the glass are.</string>
 			<key>label</key>
 			<string>Highlights</string>
+			<key>footerText</key>
+			<string>How bright the edges of the glass are.</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -75,618 +77,62 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
 			<key>label</key>
 			<string>In Apps</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>tabBars</string>
-			<key>label</key>
-			<string>Tab Bars</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSLinkListCell</string>
-			<key>default</key>
-			<integer>1</integer>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
 			<key>detail</key>
-			<string>PSListItemsController</string>
-			<key>key</key>
-			<string>tabTap</string>
-			<key>label</key>
-			<string>Vibrate When Sliding Tabs</string>
-			<key>validTitles</key>
-			<array>
-				<string>Off</string>
-				<string>Light</string>
-				<string>Medium</string>
-				<string>Strong</string>
-			</array>
-			<key>validValues</key>
-			<array>
-				<integer>0</integer>
-				<integer>1</integer>
-				<integer>2</integer>
-				<integer>3</integer>
-			</array>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
+			<string>RGRootListController</string>
+			<key>isController</key>
 			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>navBars</string>
-			<key>label</key>
-			<string>Navigation Bars</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>toolbars</string>
-			<key>label</key>
-			<string>Toolbars</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>searchBars</string>
-			<key>label</key>
-			<string>Search Fields</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>lists</string>
-			<key>label</key>
-			<string>Rounder Lists</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>controls</string>
-			<key>label</key>
-			<string>Switches, Sliders, Choices</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>menus</string>
-			<key>label</key>
-			<string>Menus</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>textMenu</string>
-			<key>label</key>
-			<string>Copy and Paste Menu</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>keyboard</string>
-			<key>label</key>
-			<string>Keyboard</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>hideWebBar</string>
-			<key>label</key>
-			<string>Hide Bar Above Web Keyboard</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>alerts</string>
-			<key>label</key>
-			<string>Pop-ups</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>share</string>
-			<key>label</key>
-			<string>Share Sheet</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>sheets</string>
-			<key>label</key>
-			<string>Pages That Slide Up</string>
+			<key>plist</key>
+			<string>InApps</string>
+			<key>iconImageSystemName</key>
+			<string>square.stack.3d.up.fill</string>
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSGroupCell</string>
+			<string>PSLinkCell</string>
 			<key>label</key>
 			<string>Home Screen</string>
-			<key>footerText</key>
-			<string>Respring after changing these. Turn off the same parts in GlassKit 27.</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
+			<key>detail</key>
+			<string>RGRootListController</string>
+			<key>isController</key>
 			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>controlCenter</string>
-			<key>label</key>
-			<string>Control Center</string>
+			<key>plist</key>
+			<string>HomeScreen</string>
+			<key>iconImageSystemName</key>
+			<string>house.fill</string>
 		</dict>
 		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
 			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
+			<string>PSLinkCell</string>
+			<key>label</key>
+			<string>Clock</string>
+			<key>detail</key>
+			<string>RGRootListController</string>
+			<key>isController</key>
 			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>notifications</string>
-			<key>label</key>
-			<string>Notifications</string>
+			<key>plist</key>
+			<string>Clock</string>
+			<key>iconImageSystemName</key>
+			<string>clock.fill</string>
 		</dict>
 		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
 			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
+			<string>PSLinkCell</string>
+			<key>label</key>
+			<string>Colours</string>
+			<key>detail</key>
+			<string>RGRootListController</string>
+			<key>isController</key>
 			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>dock</string>
-			<key>label</key>
-			<string>Dock</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>folders</string>
-			<key>label</key>
-			<string>Folders</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>iconMenu</string>
-			<key>label</key>
-			<string>Icon Menu</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>library</string>
-			<key>label</key>
-			<string>App Library</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>widgets</string>
-			<key>label</key>
-			<string>Widgets</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>clearWidgets</string>
-			<key>label</key>
-			<string>Glass Behind App Widgets</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>lockScreen</string>
-			<key>label</key>
-			<string>Lock Screen Buttons</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>No respring needed. For the colour and the rest: hold the Home Screen, tap the brush, then Customise.</string>
-			<key>label</key>
-			<string>App Icons</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSegmentCell</string>
-			<key>default</key>
-			<integer>0</integer>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>iconStyle</string>
-			<key>validTitles</key>
-			<array>
-				<string>Default</string>
-				<string>Dark</string>
-				<string>Clear</string>
-				<string>Tinted</string>
-			</array>
-			<key>validValues</key>
-			<array>
-				<integer>0</integer>
-				<integer>1</integer>
-				<integer>2</integer>
-				<integer>3</integer>
-			</array>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>iconLarge</string>
-			<key>label</key>
-			<string>Large Icons Without Names</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>Right: notifications look exactly like the Dock and follow the Liquid Glass slider. Further left: more and more see-through than that. No respring needed.</string>
-			<key>label</key>
-			<string>Notifications Glass</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSliderCell</string>
-			<key>default</key>
-			<integer>100</integer>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>noteGlass</string>
-			<key>max</key>
-			<integer>100</integer>
-			<key>min</key>
-			<integer>0</integer>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>The clock in glass. To change it: hold the Lock Screen, tap Customise. Pull the corner of the clock for the height, pinch it for the width, tap it for the rest. Left is clear, right is solid. The switch needs a respring, the slider doesn't. On the Always-On display it is solid, as bright as the date.</string>
-			<key>label</key>
-			<string>Lock Screen Clock</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>lockClock</string>
-			<key>label</key>
-			<string>Glass Clock</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSliderCell</string>
-			<key>default</key>
-			<integer>70</integer>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>clockGlass</string>
-			<key>max</key>
-			<integer>100</integer>
-			<key>min</key>
-			<integer>0</integer>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>Always-On Clock</string>
-			<key>footerText</key>
-			<string>Off: the colour of the Lock Screen. A clock too dark to be seen on black turns light grey by itself. The date and the widgets keep iOS's colours. No respring needed.</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>id</key>
-			<string>aodOwn</string>
-			<key>key</key>
-			<string>aodOwn</string>
-			<key>label</key>
-			<string>Own Colour in Always-On</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSTitleValueCell</string>
-			<key>cellClass</key>
-			<string>RGColourCell</string>
-			<key>default</key>
-			<integer>16777215</integer>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>id</key>
-			<string>aodColour</string>
-			<key>key</key>
-			<string>aodColour</string>
-			<key>label</key>
-			<string>Colour</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>Left is iOS's own height, right is the tallest. The widgets stay under the clock. It makes room when notifications come up. No respring needed.</string>
-			<key>label</key>
-			<string>Clock Height</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSliderCell</string>
-			<key>default</key>
-			<integer>0</integer>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>clockTall</string>
-			<key>max</key>
-			<integer>100</integer>
-			<key>min</key>
-			<integer>0</integer>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>In between it is as wide as on iOS 27, right fills the screen. When notifications come up it goes back together with the height. No respring needed.</string>
-			<key>label</key>
-			<string>Clock Width</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSliderCell</string>
-			<key>default</key>
-			<integer>70</integer>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>clockWide</string>
-			<key>max</key>
-			<integer>100</integer>
-			<key>min</key>
-			<integer>0</integer>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>In the middle the lines are as thick as in the font chosen in iOS, left thinner, right bolder. No respring needed.</string>
-			<key>label</key>
-			<string>Clock Thickness</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSliderCell</string>
-			<key>default</key>
-			<integer>50</integer>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>clockBold</string>
-			<key>max</key>
-			<integer>100</integer>
-			<key>min</key>
-			<integer>0</integer>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>Links and tabs stay blue. Reopen an app after changing this.</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>whiteText</string>
-			<key>label</key>
-			<string>White Text Instead of Blue</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>lightBlue</string>
-			<key>label</key>
-			<string>Lighter Blue in Dark Mode</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>Turn Reglass off in one app, or choose where the tab bar shrinks while you scroll.</string>
+			<key>plist</key>
+			<string>Colours</string>
+			<key>iconImageSystemName</key>
+			<string>paintpalette.fill</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -697,59 +143,23 @@
 			<true/>
 			<key>label</key>
 			<string>Applications</string>
+			<key>iconImageSystemName</key>
+			<string>square.grid.2x2.fill</string>
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>An app that crashes or freezes twice in a row is paused: Reglass stays out of it until you tap this. The same goes for the Home Screen, which needs a respring afterwards.</string>
+			<string>PSLinkCell</string>
 			<key>label</key>
 			<string>Troubleshooting</string>
-		</dict>
-		<dict>
-			<key>action</key>
-			<string>retryPaused</string>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>Try Paused Apps Again</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>Hold an empty spot in Control Center, or tap +, to move, remove and add controls. This puts all of them back where iOS has them.</string>
-		</dict>
-		<dict>
-			<key>action</key>
-			<string>resetControls</string>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>Reset Control Center Layout</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>Shows a circle where your fingers touch, for screen recordings. Never on the keyboard or the passcode.</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.stefanncm.reglass.changed</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.stefanncm.reglass.prefs</string>
-			<key>key</key>
-			<string>showTaps</string>
-			<key>label</key>
-			<string>Show Taps</string>
+			<key>detail</key>
+			<string>RGRootListController</string>
+			<key>isController</key>
+			<true/>
+			<key>plist</key>
+			<string>Advanced</string>
+			<key>iconImageSystemName</key>
+			<string>wrench.and.screwdriver.fill</string>
 		</dict>
 	</array>
-	<key>title</key>
-	<string>Reglass</string>
 </dict>
 </plist>

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>title</key>
+	<string>Troubleshooting</string>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>An app that crashes or freezes twice in a row is paused: Reglass stays out of it until you tap this. The same goes for the Home Screen, which needs a respring afterwards.</string>
+			<key>label</key>
+			<string>Troubleshooting</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>retryPaused</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Try Paused Apps Again</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Hold an empty spot in Control Center, or tap +, to move, remove and add controls. This puts all of them back where iOS has them.</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>resetControls</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Reset Control Center Layout</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Shows a circle where your fingers touch, for screen recordings. Never on the keyboard or the passcode.</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.stefanncm.reglass.changed</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.stefanncm.reglass.prefs</string>
+			<key>key</key>
+			<string>showTaps</string>
+			<key>label</key>
+			<string>Show Taps</string>
+		</dict>
+	</array>
+</dict>
+</plist>
