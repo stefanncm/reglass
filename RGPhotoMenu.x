@@ -7,6 +7,9 @@
 #import <dlfcn.h>
 
 static NSString *sWrong, *sSeen; static int sBuilt; static BOOL sCopy;
+// iOS asks for the menu again and again while it is open; a fresh set of UIMenu objects each time makes it
+// rebuild and shut an open submenu. So the same reordered menu is handed back while nothing has changed.
+static NSArray *sLastOut; static NSString *sLastKey; static __weak id sLastBars;
 
 static id Get(id o, NSString *getter) { SEL s = NSSelectorFromString(getter); return [o respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(o, s) : nil; }
 static NSString *NameOf(UIMenuElement *e) {
@@ -67,7 +70,14 @@ static NSArray *Order(id bars, NSArray *from) {
 %hook PUOneUpBarsController
 - (id)_actionsMenuElements {
     id a = %orig; if (!RG.enabled || !RG.appOn || !RG.menus || ![a isKindOfClass:NSArray.class]) return a;
-    @try { return Order(self, a); } @catch (NSException *e) { sWrong = [NSString stringWithFormat:@"%@ %@", e.name, e.reason]; return a; }
+    @try {
+        NSMutableArray<UIMenuElement *> *flat = [NSMutableArray new]; Flat(a, flat, 4);
+        NSString *key = [[flat valueForKey:@"title"] componentsJoinedByString:@"|"];
+        if (sLastOut && self == sLastBars && [key isEqualToString:sLastKey]) return sLastOut;   // unchanged: the same menu, so no rebuild and no closed submenu
+        NSArray *out = Order(self, a);
+        sLastOut = out; sLastKey = key; sLastBars = self;
+        return out;
+    } @catch (NSException *e) { sWrong = [NSString stringWithFormat:@"%@ %@", e.name, e.reason]; return a; }
 }
 %end
 %end
