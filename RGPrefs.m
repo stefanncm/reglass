@@ -43,6 +43,7 @@ static uint64_t PackGlobal(NSDictionary *p) {
     if (B(p, @"textMenu", YES))    s |= 1ULL << 45;
     if (B(p, @"hideWebBar", NO))   s |= 1ULL << 47;
     if (B(p, @"searchDown", NO))   s |= 1ULL << 50;
+    if (B(p, @"borderTheme", NO))  s |= 1ULL << 51;
     if (B(p, @"keyboard", YES))    s |= 1ULL << 46;
     if (B(p, @"whiteText", NO))    s |= 1ULL << 42;
     if (B(p, @"controlCenter", YES)) s |= 1ULL << 48;
@@ -219,6 +220,7 @@ void RGLoadSettings(void) {
     RG.textMenu    = g >> 45 & 1;
     RG.hideWebBar  = g >> 47 & 1;
     RG.searchDown  = g >> 50 & 1;
+    RG.borderTheme = g >> 51 & 1;
     RG.keyboard    = g >> 46 & 1;
     RG.whiteText   = g >> 42 & 1;
     RG.controlCenter = g >> 48 & 1;

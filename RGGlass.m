@@ -176,11 +176,13 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
 - (void)refresh {
     BOOL dark = RGIsDark(self);
     RGMaterial k = _solid ? Panel(dark) : MaterialFor(_style, dark);
+    // The iOS 27 theme: a flat background like the keypad (white 0.11), no blur, so the solid border reads.
+    BOOL theme = RG.borderTheme;
     BOOL backdrop = [_backdrop.layer isKindOfClass:NSClassFromString(@"CABackdropLayer")] && !UIAccessibilityIsReduceTransparencyEnabled();
-    NSArray *f = backdrop && !_fill ? FiltersFor(k) : nil;
+    NSArray *f = backdrop && !_fill && !theme ? FiltersFor(k) : nil;
     _backdrop.layer.filters = f;
-    // Without a backdrop (or with Reduce Transparency on) the glass is a plain fill.
-    _backdrop.backgroundColor = _fill ? _fill : f ? nil : [UIColor colorWithWhite:dark ? (_style == RGStyleStrip ? .09 : .13) : .98 alpha:1];
+    // Without a backdrop (or with Reduce Transparency on, or the theme) the glass is a plain fill.
+    _backdrop.backgroundColor = _fill ? _fill : f ? nil : [UIColor colorWithWhite:dark ? (theme ? .11 : (_style == RGStyleStrip ? .09 : .13)) : .98 alpha:1];
     self.layer.shadowOpacity = _style == RGStyleGlass && !dark ? .03 : 0;
     [self setNeedsLayout];
 }
@@ -212,6 +214,17 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
         // start, was pulled over the whole menu (0.2.4).
         CGFloat round = r;
         if (_keepsEdge && _corner > 0) { panel = YES; round = _corner; }
+        if (RG.borderTheme) {
+            // The theme: no soft highlight, a solid border on the glass itself, like the keypad buttons.
+            CGFloat bw = 1.5 / UIScreen.mainScreen.scale;
+            [CATransaction begin]; [CATransaction setDisableActions:YES];
+            _edge.contents = nil;
+            _backdrop.layer.borderWidth = bw;
+            _backdrop.layer.borderColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.6].CGColor;
+            [CATransaction commit];
+            self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:b cornerRadius:r].CGPath;
+        } else {
+        if (_backdrop.layer.borderWidth) { [CATransaction begin]; [CATransaction setDisableActions:YES]; _backdrop.layer.borderWidth = 0; [CATransaction commit]; }
         UIImage *img = b.size.width > 1 ? EdgeImage(panel ? 2 * round : tall ? b.size.width : b.size.height, dark) : nil;
         // Only the middle of the picture may stretch. Never animated: on its way there the whole picture would
         // be pulled over the glass (the oval in the share sheet, 0.2.22).
@@ -228,6 +241,7 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
         if (!CGRectEqualToRect(_edge.contentsCenter, middle)) _edge.contentsCenter = middle;
         [CATransaction commit];
         self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:b cornerRadius:r].CGPath;
+        }
     }
     [CATransaction commit];
 }
