@@ -1,36 +1,4 @@
 Package: com.stefanncm.reglass
-Version: 0.3.40
-Architecture: iphoneos-arm64
-Maintainer: stefanncm
-Installed-Size: 3156
-Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
-Filename: debs/Reglass_0.3.40_rootless_iphoneos-arm64.deb
-Size: 1232066
-MD5sum: dee66d009f8a56903d89eaa23c4654dc
-SHA1: 65aa08c7441a8933814036eceee969ae404e3cb8
-SHA256: 76cea73efc7f201c4417d1752f952f9450dc1b1fe74d7fffeb774218491c4035
-Section: Tweaks
-Description: The iOS 27 look inside your apps: glass tab bars, buttons and toolbars, menus, pop-ups, switches and sliders. Early test version for iOS 15.0 - 17.3.1, so far only tested on 17.3.1.
-Author: stefanncm
-Name: Reglass
-
-Package: com.stefanncm.reglass
-Version: 0.3.40
-Architecture: iphoneos-arm64e
-Maintainer: stefanncm
-Installed-Size: 3156
-Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
-Filename: debs/Reglass_0.3.40_roothide_iphoneos-arm64e.deb
-Size: 1231586
-MD5sum: 80a71522487b14ccd075a37625fc9b0d
-SHA1: 55952dbc3c76470bd6b4586c269f0907de67f7e7
-SHA256: 4e870cf7217a0010890bd013d2fb3caadece8ae2a55115205bf62ce7f8edc23f
-Section: Tweaks
-Description: The iOS 27 look inside your apps: glass tab bars, buttons and toolbars, menus, pop-ups, switches and sliders. Early test version for iOS 15.0 - 17.3.1, so far only tested on 17.3.1.
-Author: stefanncm
-Name: Reglass
-
-Package: com.stefanncm.reglass
 Version: 0.3.41
 Architecture: iphoneos-arm64
 Maintainer: stefanncm
@@ -128,6 +96,22 @@ Name: Reglass
 
 Package: com.stefanncm.reglass
 Version: 0.3.44
+Architecture: iphoneos-arm64
+Maintainer: stefanncm
+Installed-Size: 3224
+Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
+Filename: debs/Reglass_0.3.44_rootless_iphoneos-arm64.deb
+Size: 1263870
+MD5sum: 7f8c6ced87308f7d63f61fe781294cb3
+SHA1: 987443079dc23998dc9ef8d67a7d75cb0d9e94be
+SHA256: cf57982d8ce00228127476888e12f8eebdd0f0bf813e7fcbc0326c09b26791ec
+Section: Tweaks
+Description: The iOS 27 look inside your apps: glass tab bars, buttons and toolbars, menus, pop-ups, switches and sliders. Early test version for iOS 15.0 - 17.3.1, so far only tested on 17.3.1.
+Author: stefanncm
+Name: Reglass
+
+Package: com.stefanncm.reglass
+Version: 0.3.44
 Architecture: iphoneos-arm64e
 Maintainer: stefanncm
 Installed-Size: 3224
@@ -143,16 +127,32 @@ Author: stefanncm
 Name: Reglass
 
 Package: com.stefanncm.reglass
-Version: 0.3.44
+Version: 0.3.45
+Architecture: iphoneos-arm64e
+Maintainer: stefanncm
+Installed-Size: 3224
+Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
+Filename: debs/Reglass_0.3.45_roothide_iphoneos-arm64e.deb
+Size: 1264290
+MD5sum: 64a9469f1265dead49af21a76c0174c5
+SHA1: 73b19c361d1a65f127088e8b35e5b900c24dfedc
+SHA256: af5669000ca61f37f2a3a26f5e843628fdc7eddcefdbcc208bbda3422cd549d4
+Section: Tweaks
+Description: The iOS 27 look inside your apps: glass tab bars, buttons and toolbars, menus, pop-ups, switches and sliders. Early test version for iOS 15.0 - 17.3.1, so far only tested on 17.3.1.
+Author: stefanncm
+Name: Reglass
+
+Package: com.stefanncm.reglass
+Version: 0.3.45
 Architecture: iphoneos-arm64
 Maintainer: stefanncm
 Installed-Size: 3224
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
-Filename: debs/Reglass_0.3.44_rootless_iphoneos-arm64.deb
-Size: 1263870
-MD5sum: 7f8c6ced87308f7d63f61fe781294cb3
-SHA1: 987443079dc23998dc9ef8d67a7d75cb0d9e94be
-SHA256: cf57982d8ce00228127476888e12f8eebdd0f0bf813e7fcbc0326c09b26791ec
+Filename: debs/Reglass_0.3.45_rootless_iphoneos-arm64.deb
+Size: 1264768
+MD5sum: 0d06e3ab49af08a9875e4dbcf2ed0a0d
+SHA1: f51cb119b8e5e6d8f884509d076961e28e7a3c38
+SHA256: 2e53aee3bfe874f1f53f925a7a27fdbb82bc3a3cd786b0108c61260e9a1cefc6
 Section: Tweaks
 Description: The iOS 27 look inside your apps: glass tab bars, buttons and toolbars, menus, pop-ups, switches and sliders. Early test version for iOS 15.0 - 17.3.1, so far only tested on 17.3.1.
 Author: stefanncm
