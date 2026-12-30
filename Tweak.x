@@ -3652,6 +3652,19 @@ static void StartHelperPages(void) {
             return;
         }
         if (RGIsKeyboardHelper()) { RGLoadSettings(); RGStartKeyboardHelper(); return; }
+        // A screenshot being edited: only the lists of choices ("Delete Screenshot"), pop-ups and menus.
+        if (RGIsScreenshots()) {
+            RGLoadSettings();
+            if (!RG.enabled || !RG.appOn || !(RG.alerts || RG.menus) || !RGGuardAllows()) return;
+            RGGuardStart();
+            StartTurnCounter();
+            if (RG.alerts) RGStartAlerts();
+            if (RG.menus) RGStartMenus();
+            // iOS keeps it in memory over a respring, with the old Reglass in it: while nobody sees it, it ends and is started anew when needed.
+            int fresh;
+            notify_register_dispatch(kRGUpdated, &fresh, dispatch_get_main_queue(), ^(int t) { if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) exit(0); RGLoadSettings(); });
+            return;
+        }
         if (RGIsSpotlight()) {
             RGLoadSettings();
             if (!RG.enabled || !RG.appOn || !RGGuardAllows()) return;
