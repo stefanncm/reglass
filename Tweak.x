@@ -155,12 +155,17 @@ static BOOL InPreview(UIView *bar) {
 
 // One photo in Photos. On iOS 27.0.1 (SE and 16 Pro Max) nothing but glass stands over it: the date has a piece of its own, and at
 // the bottom what is between the first and the last button shares one.
+// While the editor opens the bar still belongs to the photo, it only fades. Its buttons and the date jumped to where iOS has them (0.3.54).
+static BOOL PhotoPage(UIViewController *c) {
+    static Class e; if (!e) e = NSClassFromString(@"PUPhotoEditViewController");
+    return IsClass(c, @"PUOneUpViewController") || (e && [c isKindOfClass:e]);
+}
 static BOOL InPhoto(UIView *bar) {
     if ([bar isKindOfClass:UIToolbar.class]) return IsClass(bar.superview, @"PUExtendedToolbar");
     static Class bg; if (!bg) bg = UINavigationController.class;
     UIResponder *n = bar;
-    for (int i = 0; n && i < 14; i++, n = n.nextResponder) if ([n isKindOfClass:bg]) return IsClass(((UINavigationController *)n).topViewController, @"PUOneUpViewController");
-    return [((UINavigationBar *)bar).delegate isKindOfClass:bg] && IsClass(((UINavigationController *)((UINavigationBar *)bar).delegate).topViewController, @"PUOneUpViewController");
+    for (int i = 0; n && i < 14; i++, n = n.nextResponder) if ([n isKindOfClass:bg]) return PhotoPage(((UINavigationController *)n).topViewController);
+    return [((UINavigationBar *)bar).delegate isKindOfClass:bg] && PhotoPage(((UINavigationController *)((UINavigationBar *)bar).delegate).topViewController);
 }
 
 // The page of Photos where the pictures to be shared are chosen. Only seen with the phone turned.
@@ -1801,8 +1806,8 @@ static BOOL Sideways(UIView *bar);
 static void DateGlass(UIView *t, UIView *content, UINavigationBar *bar, BOOL on, CGFloat end, CGFloat limit) {
     static char key; RGGlassView *g = objc_getAssociatedObject(t, &key);
     if (!on || (!g && !InPhoto(bar))) { if (g) Hide(g, YES); return; }
-    CGFloat from = CGFLOAT_MAX, to = 0;   // the words
-    for (UILabel *l in t.subviews) if ([l isKindOfClass:UILabel.class] && !l.hidden && !Blank(l.text)) { CGFloat w = MIN([l sizeThatFits:CGSizeMake(400, 60)].width, l.bounds.size.width), m = l.center.x; from = MIN(from, m - w / 2); to = MAX(to, m + w / 2); }
+    CGFloat from = CGFLOAT_MAX, to = 0, up = CGFLOAT_MAX, low = 0;   // the words
+    for (UILabel *l in t.subviews) if ([l isKindOfClass:UILabel.class] && !l.hidden && !Blank(l.text)) { up = MIN(up, CGRectGetMinY(l.frame)); low = MAX(low, CGRectGetMaxY(l.frame)); CGFloat w = MIN([l sizeThatFits:CGSizeMake(400, 60)].width, l.bounds.size.width), m = l.center.x; from = MIN(from, m - w / 2); to = MAX(to, m + w / 2); }
     if (to - from < 4) { if (g) Hide(g, YES); return; }
     CGFloat mid = (from + to) / 2, x = [t convertPoint:CGPointMake(mid, 0) toView:content].x;
     CGFloat room = 2 * MIN(x - end, limit - x), w = MAX(MIN(160, room), to - from + 24), h = MIN(Sideways(bar) ? 44 : 42, MAX(content.bounds.size.height, 32));
@@ -1812,7 +1817,7 @@ static void DateGlass(UIView *t, UIView *content, UINavigationBar *bar, BOOL on,
     }
     if (g.superview != t) [t insertSubview:g atIndex:0];
     Hide(g, NO);
-    [UIView performWithoutAnimation:^{ Place(g, CGRectMake(mid - w / 2, (t.bounds.size.height - h) / 2, w, h)); [g layoutIfNeeded]; }];
+    [UIView performWithoutAnimation:^{ Place(g, CGRectMake(mid - w / 2, (t.bounds.size.height > 24 ? t.bounds.size.height / 2 : (up + low) / 2 + 1) - h / 2, w, h)); [g layoutIfNeeded]; }];
 }
 
 static char kTwoKey;
@@ -1877,6 +1882,22 @@ static void ShiftTitle(UIView *content, UINavigationBar *bar) {
         if (gPhotos && IsClass(v, @"_UINavigationBarTitleControl")) { UIView *t = DateTitle(v, 3); TitleDown(v, t, on && Sideways(bar)); if (t) DateGlass(t, content, bar, on, end > 0 ? end + 8 : kBarMargin, limit); }
     }
 }
+
+// Coming back from the editor iOS gives the date its size after the bar was laid out: its glass stood 21 points too high until everything
+// was still. Whenever the date places its lines, the glass goes with them.
+static UIView *ContentIn(UIView *v, int depth);
+%group PhotoDate
+%hook PXNavigationTitleView
+- (void)layoutSubviews {
+    %orig; static BOOL busy; if (busy) return; busy = YES;
+    TRY({
+        UIView *me = (UIView *)self; UINavigationBar *bar = (UINavigationBar *)Ancestor(me, UINavigationBar.class, 6);
+        UIView *content = bar && InPhoto(bar) ? ContentIn(bar, 3) : nil; if (content) ShiftTitle(content, bar);
+    });
+    busy = NO;
+}
+%end
+%end
 
 // While pages change, iOS fades out a picture of the old buttons, cut at the edges the buttons had
 // before they stood on glass, and without the glass (a picture can't look through). This makes the
@@ -3827,7 +3848,7 @@ static void StartHelperPages(void) {
         if (gPhotos && NSClassFromString(@"PUOneUpViewController")) %init(PhotosViewer);
         if (gPhotos && NSClassFromString(@"_UINavigationBarContentView")) %init(BarCut);
         if (gPhotos && Has(@"PXNavigationTitleView", @"setVerticalSizeClass:")) %init(DateLines);
-        if (gPhotos && RG.toolbars) { RGStartPhoto(); RGStartPhotoEditor(); RGStartPhotoShare(); RGStartPhotoMenu(); }
+        if (gPhotos && RG.toolbars) { RGStartPhoto(); if (NSClassFromString(@"PXNavigationTitleView")) %init(PhotoDate); RGStartPhotoEditor(); RGStartPhotoShare(); RGStartPhotoMenu(); }
         if (RG.navBars && RG.toolbars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.camera"]) RGStartPhotoLater();
         if (gPhotos && RG.lists) RGStartPhotoInfo();
         if (gPhotos && NSClassFromString(@"PXCuratedLibraryOverlayButton") && NSClassFromString(@"_UISystemBackgroundView")) %init(PhotosButtons);

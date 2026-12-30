@@ -62,6 +62,12 @@ static RGEditRow *RowOf(UIView *bar, int n) {
     for (int i = 0; i < n; i++) { RGGlassView *g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; g.userInteractionEnabled = NO; g.hidden = YES; [a addObject:g]; }
     r.glass = a; objc_setAssociatedObject(bar, &kRow, r, OBJC_ASSOCIATION_RETAIN_NONATOMIC); return r;
 }
+// What comes later than the page itself fades in with it instead of being there at once.
+static char kFaded;
+static void FadeIn(UIView *bar, NSArray<UIView *> *new) {
+    if (objc_getAssociatedObject(bar, &kFaded)) return; objc_setAssociatedObject(bar, &kFaded, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (UIView *v in new) { CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"opacity"]; a.fromValue = @0; a.toValue = @(v.layer.opacity); a.duration = .22; [v.layer addAnimation:a forKey:@"RGFade"]; }
+}
 static void Put(RGGlassView *g, UIView *bar, UIView *under, CGRect f, CGFloat alpha) {
     if (g.superview != bar || [bar.subviews indexOfObjectIdenticalTo:g] > [bar.subviews indexOfObjectIdenticalTo:under]) [bar insertSubview:g belowSubview:under];
     if (!CGRectEqualToRect(g.frame, f)) { g.frame = f; [g layoutIfNeeded]; }
@@ -156,6 +162,7 @@ static void Top(UIView *bar) {
     if (r.glass[3].fill != fill && ![r.glass[3].fill isEqual:fill]) r.glass[3].fill = fill;
     Show(r.cross, @"xmark", UIColor.labelColor, a, xa * (x.highlighted ? .4 : x.enabled ? 1 : .35));
     Show(r.tick, revert ? @"arrow.counterclockwise" : @"checkmark", !done.enabled ? UIColor.tertiaryLabelColor : revert ? UIColor.whiteColor : UIColor.blackColor, b, da * (done.highlighted ? .4 : 1));
+    if (side && right.count) FadeIn(bar, @[ in, r.glass[1], r.glass[2] ]);
     if (side) sSide = [NSString stringWithFormat:@"%d+%d buttons, ends in %@, bar %@", (int)left.count, (int)right.count, NSStringFromClass(x.superview.class), NSStringFromCGRect(bar.frame)];
 }
 
@@ -174,6 +181,7 @@ static void Side(UIView *bar) {
     CGFloat edge = RGSideMargin(bar) + 10, x = right ? w.bounds.size.width - edge - kToolBar : edge;
     CGPoint o = [w convertPoint:CGPointMake(x, kSideY + kRound / 2 + kApart) toView:bar]; CGFloat high = (tools.count - 1) * kSideStep + kSideEnd;
     RGEditRow *r = RowOf(bar, 1); Put(r.glass[0], bar, in, CGRectMake(o.x, o.y, kToolBar, high), box.hidden ? 0 : box.alpha);
+    if (!box.hidden) FadeIn(bar, @[ box, r.glass[0] ]);
     for (NSUInteger i = 0; i < tools.count; i++) {
         CGPoint p = [bar convertPoint:CGPointMake(o.x + kToolBar / 2, o.y + kSideFirst + i * kSideStep) toView:box]; Move(tools[i], p.x, p.y);
         UIView *t = Of(tools[i], @"selectionIndicator"); if (t.bounds.size.width > 2) Move(t, tools[i].bounds.size.width / 2 + (t.center.x < tools[i].bounds.size.width / 2 ? -1 : 1) * (kToolBar / 2 - 11), t.center.y);   // the little triangle, inside
@@ -250,6 +258,25 @@ static NSString *Bare(NSString *n) {
 }
 %end
 %end
+// Closed with the phone turned: the photo's page covers the editor at once. A picture of the two bars stays for a moment and fades.
+%group EditorCloses
+%hook PUPhotoEditViewController
+- (void)viewWillDisappear:(BOOL)animated {
+    TRY({
+        UIViewController *me = (UIViewController *)self; UIWindow *w = me.viewIfLoaded.window;
+        if (animated && w && (me.isMovingFromParentViewController || me.isBeingDismissed)) for (UIView *b in sBars.allObjects) {
+            if (b.window != w || !Lies(b) || ![b isDescendantOfView:me.view]) continue;
+            CGRect f = [b isKindOfClass:cTop] ? CGRectMake(0, 0, w.bounds.size.width, kSideY + kRound / 2 + 2) : CGRectZero;
+            if (CGRectIsEmpty(f)) { RGEditRow *r = objc_getAssociatedObject(b, &kRow); RGGlassView *g = r.glass.firstObject; if (!g || g.hidden) continue; f = CGRectInset([g convertRect:g.bounds toView:w], -1, -1); }
+            UIView *p = [me.view resizableSnapshotViewFromRect:[w convertRect:f toView:me.view] afterScreenUpdates:NO withCapInsets:UIEdgeInsetsZero]; if (!p) continue;
+            p.frame = f; p.userInteractionEnabled = NO; [w addSubview:p];
+            [UIView animateWithDuration:.2 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{ p.alpha = 0; } completion:^(BOOL done) { [p removeFromSuperview]; }];
+        }
+    });
+    %orig;
+}
+%end
+%end
 // A new page's name and buttons came in while the frame was being made, after the look before it: the name stood there for a frame (0.3.49).
 %group EditorPages
 %hook PUPhotoEditButtonCenteredToolbar
@@ -273,6 +300,7 @@ void RGStartPhotoEditor(void) {
     cNotch = NSClassFromString(@"PUPhotoEditTitledNotchButton"); cExtra = NSClassFromString(@"PUPhotoEditToolActivationButton");
     if (!cTop || !cBottom || !cButton || !cNotch || ![cBottom instancesRespondToSelector:NSSelectorFromString(@"mainToolbarContainer")] || ![cTop isSubclassOfClass:cBottom] || ![cButton isSubclassOfClass:UIButton.class]) return;
     %init(Editor);
+    if ([NSClassFromString(@"PUPhotoEditViewController") isSubclassOfClass:UIViewController.class]) %init(EditorCloses);
     if ([cTop instancesRespondToSelector:@selector(setCenterView:leadingViews:trailingViews:)]) %init(EditorPages);
     if ([cButton respondsToSelector:@selector(buttonWithImageNamed:selectedImageNamed:accessibilityLabel:spec:)] && [cButton instancesRespondToSelector:@selector(setSelectedGlyphName:)] && [cButton instancesRespondToSelector:@selector(setUnselectedGlyphName:)]) %init(EditorNames);
 }
