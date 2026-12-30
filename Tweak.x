@@ -3654,8 +3654,12 @@ static void StartHelperPages(void) {
         if (RGIsKeyboardHelper()) { RGLoadSettings(); RGStartKeyboardHelper(); return; }
         // A screenshot being edited: only the lists of choices ("Delete Screenshot"), pop-ups and menus.
         if (RGIsScreenshots()) {
+            RGSetState(kRGShot, 1);
             RGLoadSettings();
-            if (!RG.enabled || !RG.appOn || !(RG.alerts || RG.menus) || !RGGuardAllows()) return;
+            if (!RG.enabled || !RG.appOn || !(RG.alerts || RG.menus)) return;
+            RGShot(1);
+            if (!RGGuardAllows()) return;
+            RGShot(2);
             RGGuardStart();
             StartTurnCounter();
             if (RG.alerts) RGStartAlerts();
@@ -3672,6 +3676,8 @@ static void StartHelperPages(void) {
                         for (UIBarButtonItem *b in items) [s appendFormat:@"item %@ in %@: title %@ image %@ action %@ target %@ menu %d custom %@ enabled %d\n", NSStringFromClass(b.class), NSStringFromClass(v.class), b.title, b.image, b.action ? NSStringFromSelector(b.action) : @"-", NSStringFromClass([b.target class]), b.menu != nil, NSStringFromClass(b.customView.class), b.enabled];
                     }
                 }
+                for (UIWindow *w in [UIApplication.sharedApplication valueForKey:@"windows"]) @try { [s appendFormat:@"\npages %@\n", [w.rootViewController valueForKey:@"_printHierarchy"]]; } @catch (NSException *e) {}
+                [s appendFormat:@"\nclasses\n%@\n", RGClassNames(@"SSS")];
                 return (NSString *)s;
             });
             // iOS keeps it in memory over a respring, with the old Reglass in it: while nobody sees it, it ends and is started anew when needed.

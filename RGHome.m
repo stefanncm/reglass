@@ -191,7 +191,7 @@ static id Films(void) {
     [self unfilm]; _saving = YES; NSString *film = _film;
     RGRecordStop();
     [self say:@"Saving" number:0 dot:UIColor.systemYellowColor];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC / 10), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (RGGetState(kRGShot) >> 3 ? 25 : 8) * NSEC_PER_SEC / 10), dispatch_get_main_queue(), ^{
         if (mine != self->_turn) return;
         self->_saving = NO; BOOL good = NO;
         @try { NSString *moved = RGRecordEnd(); UIPasteboard.generalPasteboard.string = [NSString stringWithFormat:@"%@\nvideo %@\n%@\n", Text(), film, moved]; good = YES; } @catch (NSException *e) {}

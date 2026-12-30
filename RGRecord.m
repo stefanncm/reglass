@@ -6,6 +6,7 @@
 #import "RGShared.h"
 #import <notify.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 
 #define kRecordState "com.stefanncm.reglass.record"   // 1 while it runs
 #define kFile @"reglass-record.txt"
@@ -196,18 +197,37 @@ static NSString *End(void) {
 
 static NSString *(^sNote)(void);   // how things are built here, put before what moved
 static int sToken; static uint64_t State(void) { uint64_t s = 0; notify_get_state(sToken, &s); return s; }
+// The page of a screenshot is a process of its own that gave nothing at first: how far it came is told in single bits, which
+// need no file, and its part is also laid on the clipboard, which the report takes a moment later anyway.
+void RGShot(int bit) { if (RGIsScreenshots()) @try { uint64_t s = RGGetState(kRGShot); if (!(s >> bit & 1)) RGSetState(kRGShot, s | 1ULL << bit); } @catch (NSException *e) {} }
+static BOOL sAsked;
 static void Hand(void) {
-    NSString *s = End(); if (!s || (!sLines && ![NSBundle.mainBundle.bundlePath hasSuffix:@".app"])) return;   // a helper that waits, unseen
+    NSString *s = End(); BOOL shot = RGIsScreenshots();
+    if (shot) { if (!sAsked) return; sAsked = NO; s = s ?: @"-- recorded by com.apple.ScreenshotServicesService: only the page, nothing of what moved\n"; RGShot(7); }
+    if (!s || (!sLines && ![NSBundle.mainBundle.bundlePath hasSuffix:@".app"])) return;   // a helper that waits, unseen
     @try { s = [NSString stringWithFormat:@"%@\n%@", sNote ? sNote() : @"", s]; } @catch (NSException *e) { s = [NSString stringWithFormat:@"%@ %@\n%@", e.name, e.reason, s]; }
-    [s writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:kFile] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    if (shot) {
+        s = [NSString stringWithFormat:@"%@\nits folder %@\n", s, NSTemporaryDirectory()];
+        @try { UIPasteboard.generalPasteboard.string = [kFile stringByAppendingFormat:@"\n%@", s]; RGShot(8); } @catch (NSException *e) {}
+    }
+    if ([s writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:kFile] atomically:YES encoding:NSUTF8StringEncoding error:nil]) RGShot(9);
     // Sileo and others of the jailbreak have no folder of their own, and theirs may be anywhere.
     if ([NSBundle.mainBundle.bundlePath hasSuffix:@".app"] && ![NSTemporaryDirectory() containsString:@"/Containers/Data/"])
         [s writeToFile:[@"/var/tmp" stringByAppendingPathComponent:kFile] atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 static void Ask(void) {
     if (State() != 1) { Hand(); return; }
-    if (RGRecording || UIApplication.sharedApplication.applicationState != UIApplicationStateActive || !Windows().count) return;
-    Begin();
+    if (RGRecording) return;
+    if (RGIsScreenshots()) {   // it is shown inside SpringBoard: its windows may come later than it does, and it may never count as active
+        static BOOL later; sAsked = YES; RGShot(3);
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) RGShot(4);
+        if (!Windows().count) {
+            if (!later) { later = YES; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{ later = NO; if (State() == 1) @try { Ask(); } @catch (NSException *e) {} }); }
+            return;
+        }
+        RGShot(5);
+    } else if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive || !Windows().count) return;
+    Begin(); RGShot(6);
     static int turn; int mine = ++turn;   // one that was stopped sooner doesn't end the next
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 33 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (mine == turn) Hand(); });   // never longer, whatever happened to SpringBoard
 }
@@ -215,9 +235,33 @@ void RGStartAppRecorder(NSString *(^note)(void)) {   // also for iOS's helpers: 
     if (sNote) return;
     sNote = [note copy];
     notify_register_dispatch(kRecordState, &sToken, dispatch_get_main_queue(), ^(int t) { @try { Ask(); } @catch (NSException *e) {} });
+    if (RGIsScreenshots()) dispatch_async(dispatch_get_main_queue(), ^{ if (State() == 1) @try { Ask(); } @catch (NSException *e) {} });   // started by a screenshot while it runs
     // Opened while it runs, or left.
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { if (State() == 1 && !RGRecording) @try { Ask(); } @catch (NSException *e) {} }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { @try { Hand(); } @catch (NSException *e) {} }];
+}
+
+// What the parts of the page can be told to do, by name: nobody has written that down for iOS 17.
+NSString *RGClassNames(NSString *prefix) {
+    unsigned int n = 0; Class *all = objc_copyClassList(&n); NSMutableString *s = [NSMutableString new];
+    NSMutableArray<NSString *> *names = [NSMutableArray new];
+    for (unsigned int i = 0; i < n; i++) { NSString *k = @(class_getName(all[i])); if ([k hasPrefix:prefix]) [names addObject:k]; }
+    free(all);
+    for (NSString *k in [names sortedArrayUsingSelector:@selector(compare:)]) {
+        Class c = NSClassFromString(k); if (!c) continue;
+        BOOL page = NO; for (Class x = c; x; x = class_getSuperclass(x)) if (x == UIResponder.class || x == UIGestureRecognizer.class || x == UIBarItem.class) page = YES;
+        [s appendFormat:@"\n%@ : %@", k, NSStringFromClass(class_getSuperclass(c))];
+        if (!page || s.length > 160000) continue;
+        unsigned int m = 0; Ivar *vars = class_copyIvarList(c, &m);
+        for (unsigned int i = 0; i < m; i++) [s appendFormat:@" %s", ivar_getName(vars[i]) ?: "?"];
+        free(vars); [s appendString:@"\n "];
+        for (int side = 0; side < 2; side++) {
+            Method *ways = class_copyMethodList(side ? object_getClass(c) : c, &m);
+            for (unsigned int i = 0; i < m; i++) { char back[24]; method_getReturnType(ways[i], back, sizeof back); back[23] = 0; [s appendFormat:@" %s%@(%s)", side ? "+" : "", NSStringFromSelector(method_getName(ways[i])), back]; }
+            free(ways);
+        }
+    }
+    return s;
 }
 
 // ------------------------------------------------------------ SpringBoard ---
@@ -234,7 +278,9 @@ void RGRecordFront(void) {   // which app is open now
         if ([b isKindOfClass:NSString.class] && ![sApps containsObject:b]) { [sApps addObject:b]; RGRec([@"open: " stringByAppendingString:b]); }
     } @catch (NSException *e) {}
 }
-void RGRecordBegin(void) { sApps = [NSMutableOrderedSet new]; sSince = [NSDate dateWithTimeIntervalSinceNow:-1]; Begin(); RGRecordFront(); Tell(1); }
+void RGRecordBegin(void) {
+    RGSetState(kRGShot, RGGetState(kRGShot) & 7);
+    sApps = [NSMutableOrderedSet new]; sSince = [NSDate dateWithTimeIntervalSinceNow:-1]; Begin(); RGRecordFront(); Tell(1); }
 void RGRecordStop(void) { RGRecordFront(); Tell(0); }   // the apps need a moment to write
 NSString *RGRecordEnd(void) {
     NSMutableString *all = [NSMutableString stringWithString:End() ?: @""];
@@ -252,6 +298,14 @@ NSString *RGRecordEnd(void) {
         [m removeItemAtPath:f error:nil];
         if (s && ![found containsString:s]) [found appendFormat:@"\n==== in an app\n%@", s];
     } @catch (NSException *e) {}
+    uint64_t shot = RGGetState(kRGShot);
+    if (shot) {
+        NSString *s = shot >> 8 & 1 ? UIPasteboard.generalPasteboard.string : nil;
+        if ([s hasPrefix:kFile] && ![found containsString:@"recorded by com.apple.ScreenshotServicesService"]) [found appendFormat:@"\n==== in an app\n%@", s];
+        [all appendFormat:@"\nscreenshot page:"]; int i = 0;
+        for (NSString *n in @[ @"loaded", @"allowed", @"not paused", @"asked", @"active", @"windows", @"began", @"ended", @"clipboard", @"file" ]) [all appendFormat:@" %@ %d", n, (int)(shot >> i++ & 1)];
+        [all appendString:@"\n"];
+    } else [all appendString:@"\nscreenshot page: no sign of Reglass there\n"];
     for (NSString *b in sApps) if (![found containsString:[@"recorded by " stringByAppendingString:b]]) [all appendFormat:@"\n==== %@: nothing from it (Reglass is off there, or it was closed)\n", b];
     [all appendString:found];
     return all;
