@@ -1085,6 +1085,14 @@ static void LayoutPivot(UIView *b) {
 
 static const CGFloat kGlassButton = 40, kBarMargin = 16, kTextPad = 14, kIconPad = 11.5, kTogether = 54, kRowHeight = 50, kToolCircle = 44;   // iOS 27 has 44, 16, 13, 58, 56: a little smaller was wished for
 
+// How far from its side the first button of a title bar stands. With the phone turned iOS keeps clear of the Dynamic Island, so the
+// buttons are far in: taken for a page that was sliding in, they had no glass at all (0.3.54). As over a photo: 3 points into that room.
+static CGFloat Margin(UIView *bar, BOOL left) {
+    UIEdgeInsets i = bar.safeAreaInsets; CGFloat in = left ? i.left : i.right;
+    UIWindow *w = bar.window; if (in < 1 && w && w.bounds.size.width > w.bounds.size.height && fabs(bar.bounds.size.width - w.bounds.size.width) < 1) in = left ? w.safeAreaInsets.left : w.safeAreaInsets.right;
+    return [bar isKindOfClass:UINavigationBar.class] && in > 20 && in < 80 ? MAX(kBarMargin, in - 3) : kBarMargin;
+}
+
 static BOOL NavOn(UINavigationBar *b) {
     // Photos draws the share sheet itself, and that one stays iOS's own (see RGShare.x).
     if (IsClass(b, @"_UIActivityContentNavigationBar") && !Chooses(b)) return NO;
@@ -1247,8 +1255,7 @@ static void Platter(UIView *v, BOOL on, BOOL back) {
         arrow.image = [UIImage systemImageNamed:mine withConfiguration:[k configurationByApplyingConfiguration:[UIImageSymbolConfiguration configurationWithWeight:UIImageSymbolWeightMedium]]];
         [arrow sizeToFit];
     }
-    UIColor *paint = !done || !Usable(v) || Grey(ButtonBar(v, 9).tintColor, v.traitCollection) ? UIColor.labelColor
-        : v.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark && (UIAccessibilityDarkerSystemColorsEnabled() || PlainBlue(ButtonBar(v, 9).tintColor, v.traitCollection)) ? UIColor.blackColor : UIColor.whiteColor;
+    UIColor *paint = !done || !Usable(v) || Grey(ButtonBar(v, 9).tintColor, v.traitCollection) ? UIColor.labelColor : UIColor.whiteColor;   // on blue in dark mode the SE has it black: white, as wished
     if (![arrow.tintColor isEqual:paint]) arrow.tintColor = paint;
     CGFloat there = done && !Usable(v) ? .35 : 1;
     if (fabs(arrow.alpha - there) > .01) arrow.alpha = there;
@@ -1713,11 +1720,11 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
             CGRect inBar = [host convertRect:r toView:bar];
             CGFloat dx = 0;
             // The outermost piece on each side of a title bar always sits at the margin.
-            CGFloat right = barWidth - kBarMargin - CGRectGetMaxX(inBar);
-            if (title && leading && group == runs.firstObject && group.firstObject == firstShown) dx = kBarMargin - CGRectGetMinX(inBar);
+            CGFloat ml = Margin(bar, YES), mr = Margin(bar, NO), right = barWidth - mr - CGRectGetMaxX(inBar);
+            if (title && leading && group == runs.firstObject && group.firstObject == firstShown) dx = ml - CGRectGetMinX(inBar);
             else if (title && !leading && group == runs.lastObject && group.lastObject == lastShown) dx = right;
-            else if (CGRectGetMinX(inBar) < kBarMargin) dx = kBarMargin - CGRectGetMinX(inBar);
-            else if (CGRectGetMaxX(inBar) > barWidth - kBarMargin) dx = barWidth - kBarMargin - CGRectGetMaxX(inBar);
+            else if (CGRectGetMinX(inBar) < ml) dx = ml - CGRectGetMinX(inBar);
+            else if (CGRectGetMaxX(inBar) > barWidth - mr) dx = barWidth - mr - CGRectGetMaxX(inBar);
             if (!title && text && !isnan(edge) && CGRectGetMinX(inBar) + dx < edge + 10) dx = MIN(edge + 10, barWidth - kBarMargin - inBar.size.width) - CGRectGetMinX(inBar);   // words next to each other in a toolbar
             if (title && !isnan(edge)) {   // 10 points between two pieces
                 if (leading && CGRectGetMinX(inBar) + dx < edge + 10) dx = edge + 10 - CGRectGetMinX(inBar);
@@ -1727,7 +1734,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 CGFloat side = MIN(kMiniMargin, MAX(kBarMargin, (barWidth - runs.count * (kToolCircle + 8)) / 2)) + kToolCircle / 2;
                 dx = side + (barWidth - 2 * side) * [runs indexOfObjectIdenticalTo:(id)group] / (runs.count - 1) - CGRectGetMidX(inBar);
             }
-            if (fabs(dx) > (isnan(edge) || !title ? 40 : 80)) { all = NO; continue; }   // mid-transition
+            if (fabs(dx) > (isnan(edge) || !title ? (title && (ml > kBarMargin || mr > kBarMargin) ? 64 : 40) : 80)) { all = NO; continue; }   // mid-transition
             if (title) edge = leading ? CGRectGetMaxX(inBar) + dx : CGRectGetMinX(inBar) + dx;
             else edge = CGRectGetMaxX(inBar) + dx;
             if (tool) {
@@ -2079,7 +2086,7 @@ NSString *RGPhotoBarNote(void) { return [NSString stringWithFormat:@"bar sideway
 static void LayoutBackButton(UIView *content) {
     UINavigationBar *bar = (UINavigationBar *)Ancestor(content, UINavigationBar.class, 4);
     if (!bar) return;
-    BOOL on = NavOn(bar), side = on && Sideways(bar); CGFloat edge = side ? RGSideMargin(bar) : kBarMargin, down = side ? kSideDown : 0;
+    BOOL on = NavOn(bar), side = on && Sideways(bar); CGFloat edge = side ? RGSideMargin(bar) : Margin(bar, bar.effectiveUserInterfaceLayoutDirection != UIUserInterfaceLayoutDirectionRightToLeft), down = side ? kSideDown : 0;
     for (UIView *v in content.subviews) {
         // One that is still invisible counts too: iOS lays the bar out before a page slides in and not
         // again until it is there, and the arrow stood beside its circle all the time (0.2.6).
