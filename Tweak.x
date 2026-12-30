@@ -2696,11 +2696,13 @@ static void WhileSmall(void) {
     static BOOL waiting;
     if (waiting) return;
     waiting = YES;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((RG.expand ? .1 : .25) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         waiting = NO;
         UIScrollView *v = sMoving; UIView *b = sSmall;
         if (!b) return;
         if (!IsSmall(b)) { sSmall = nil; sKept = YES; if (v) sFrom = v.contentOffset.y; return; }   // tapped
+        // Standing still, and no finger on it that might go on.
+        if (RG.expand && v && !v.tracking && !v.dragging && !v.decelerating && CACurrentMediaTime() - sMovedAt > .3) { Grow(); return; }
         if (!v.window || v.contentOffset.y <= TopOf(v) + 4 || EndOf(v) - TopOf(v) < 80) Grow(); else WhileSmall();
     });
 }

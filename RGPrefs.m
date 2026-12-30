@@ -62,6 +62,7 @@ static uint64_t PackApp(NSDictionary *p, NSString *bundleID) {
     uint64_t s = VALID;
     if (B(p, [@"on." stringByAppendingString:bundleID], YES)) s |= 1;
     if (B(p, [@"shrink." stringByAppendingString:bundleID], NO)) s |= 2;
+    if (B(p, [@"expand." stringByAppendingString:bundleID], NO)) s |= 128;
     if (B(p, @"lockClock", YES)) s |= 8;
     if (B(p, @"lightBlue", YES)) s |= 16;   // for all apps
     id tap = p[@"tabTap"];   // 0 off, 1 light, 2 medium, 3 strong; up to 0.3.37 it was only a switch
@@ -102,6 +103,7 @@ static void Publish(void) {
     for (NSString *k in p) {
         if ([k hasPrefix:@"on."]) [apps addObject:[k substringFromIndex:3]];
         else if ([k hasPrefix:@"shrink."]) [apps addObject:[k substringFromIndex:7]];
+        else if ([k hasPrefix:@"expand."]) [apps addObject:[k substringFromIndex:7]];
     }
     for (NSString *a in apps) SetState(AppStateName(a), PackApp(p, a));
     SetState(@kRGState, PackGlobal(p));
@@ -198,6 +200,7 @@ void RGLoadSettings(void) {
     RG.retry       = (int)(g >> 24 & 0xFFFF);
     RG.appOn       = a & 1;
     RG.shrink      = a >> 1 & 1;
+    RG.expand      = a >> 7 & 1;
     RG.clearWidgets = a >> 2 & 1;
     RG.lockClock    = a >> 3 & 1;
     RG.lightBlue    = a >> 4 & 1;
