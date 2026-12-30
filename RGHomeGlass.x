@@ -122,7 +122,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)colour {
     float g = RG.glass, white, alpha;
     // The theme: notifications take the flat button background (white 0.11), the border stands in for the highlight.
-    if (RG.borderTheme && (_part == RGPartNote || _part == RGPartStack)) { self.backgroundColor = [UIColor colorWithWhite:.11f alpha:1]; [self setNeedsLayout]; return; }
+    if (RG.borderTheme && (_part == RGPartNote || _part == RGPartStack || _part == RGPartSearch)) { self.backgroundColor = [UIColor colorWithWhite:.11f alpha:1]; [self setNeedsLayout]; return; }
     if (_part == RGPartModule) { white = 1; alpha = .46f + .12f * g; }
     // Reduce Transparency: iOS already draws Control Center's background solid, the same platter as the widgets
     // and the App Library. A 45% black over it only muddies it, so the tint is dropped and iOS's own shows.
@@ -160,7 +160,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
     CGRect b = self.bounds;
     // The darkness slider: dim only the background platters — Control Center's background, the Dock, the widget
     // page and the App Library — not the widgets, the modules, the icons or the notifications on top of them.
-    BOOL platter = _part == RGPartBack || _part == RGPartDock || _part == RGPartPlate || _part == RGPartSearch;
+    BOOL platter = _part == RGPartBack || _part == RGPartDock || _part == RGPartPlate;
     CGFloat dark = platter ? RG.darken : 0;
     _shade.hidden = dark <= 0;
     if (dark > 0) {
