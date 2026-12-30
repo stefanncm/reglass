@@ -3,6 +3,8 @@
 #import "RGShared.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import <mach-o/dyld.h>
+#import <stdatomic.h>
 
 #define TRY(...) @try { __VA_ARGS__; } @catch (NSException *e) {}
 @interface PUToolbarViewModel : NSObject
@@ -16,19 +18,19 @@
 @property (nonatomic, weak) PUToolbarViewModel *model;
 @property (nonatomic, copy) NSArray<UIBarButtonItem *> *right, *tool;   // as Photos wants them
 @property (nonatomic, copy) NSArray<UIBarButtonItem *> *from, *made;    // the last list that was made, and from which one
-@property (nonatomic, strong) UIBarButtonItem *mine, *space, *edit;
+@property (nonatomic, strong) UIBarButtonItem *mine, *space, *edit, *bottom;   // bottom: Edit as a word that iOS itself has put into the lower row
 @property (nonatomic) BOOL rightMoved, toolMoved, waiting;
 @end
 @implementation RGPhotoBar
 - (void)pressed {
-    UIBarButtonItem *e = _edit; if (!e || !e.enabled) return;
+    UIBarButtonItem *e = _bottom ?: _edit; if (!e || !e.enabled) return;
     if (e.action) { [UIApplication.sharedApplication sendAction:e.action to:e.target from:e forEvent:nil]; return; }
     UIAction *a = e.primaryAction; SEL go = NSSelectorFromString(@"performWithSender:target:");
     if (a && [a respondsToSelector:go]) ((void (*)(id, SEL, id, id))objc_msgSend)(a, go, e, nil);
 }
 @end
 
-static char kBar; static BOOL sOurs;
+static char kBar, kReal; static BOOL sOurs;
 static RGPhotoBar *BarOf(UIViewController *page) {
     if (![page isKindOfClass:NSClassFromString(@"PUOneUpViewController")]) return nil;
     RGPhotoBar *b = objc_getAssociatedObject(page, &kBar);
@@ -56,13 +58,19 @@ static NSArray *Right(RGPhotoBar *b) {
     NSMutableArray *a = b.right.mutableCopy; [a removeObjectIdenticalTo:b.edit]; return a;
 }
 static NSArray *Tool(RGPhotoBar *b) {
-    if (!(b.toolMoved = Moves(b))) return b.tool;
+    b.toolMoved = Moves(b); b.bottom = EditIn(b.tool);
+    if (!b.toolMoved && !b.bottom) return b.tool;
     if (!b.mine) {
         b.mine = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"slider.horizontal.3"] style:UIBarButtonItemStylePlain target:b action:@selector(pressed)];
         b.space = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
     }
-    b.mine.enabled = b.edit.enabled; b.mine.accessibilityLabel = b.edit.accessibilityLabel ?: b.edit.title ?: @"Edit";
+    UIBarButtonItem *real = b.bottom ?: b.edit; NSHashTable *w = [NSHashTable weakObjectsHashTable]; [w addObject:b]; objc_setAssociatedObject(real, &kReal, w, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    b.mine.enabled = real.enabled; b.mine.accessibilityLabel = real.accessibilityLabel ?: real.title ?: @"Edit";
     if (b.made && [b.from isEqualToArray:b.tool]) return b.made;
+    if (b.bottom) {   // opened from the camera: "All Photos" is at the top, and the word stood on the bin (0.3.42). The symbol takes its place.
+        NSMutableArray *a = b.tool.mutableCopy; a[[a indexOfObjectIdenticalTo:b.bottom]] = b.mine;
+        b.from = b.tool; b.made = a; return a;
+    }
     NSMutableArray *a = b.tool.mutableCopy; NSInteger last = a.count - 1;
     while (last > 0 && Space(a[last])) last--;   // the bin: the new one goes before it
     [a insertObject:b.space atIndex:last]; [a insertObject:b.mine atIndex:last];
@@ -83,6 +91,9 @@ static void Match(RGPhotoBar *b) {
 }
 
 %group PhotoEdit
+%hook UIBarButtonItem
+- (void)setEnabled:(BOOL)y { %orig; RGPhotoBar *b = [(NSHashTable *)objc_getAssociatedObject(self, &kReal) anyObject]; if (b && (b.bottom ?: b.edit) == self) b.mine.enabled = y; }   // a photo just taken can only be edited a moment later
+%end
 %hook PUOneUpViewController
 - (UINavigationItem *)navigationItem {
     UINavigationItem *i = %orig;
@@ -122,11 +133,21 @@ static void Match(RGPhotoBar *b) {
 %end
 
 void RGStartPhoto(void) {
+    static BOOL done; if (done) return;
     Class m = NSClassFromString(@"PUToolbarViewModel");
     if (!NSClassFromString(@"PUOneUpViewController") || ![m instancesRespondToSelector:@selector(setToolbarItems:)] || ![m instancesRespondToSelector:@selector(performChanges:)] || ![m instancesRespondToSelector:@selector(_viewController)]) return;
+    done = YES;
     %init(PhotoEdit);
     if ([UINavigationItem instancesRespondToSelector:NSSelectorFromString(@"pu_shouldUpdateRightBarButtonItems:")]) %init(PhotoEditAsk);
 }
+
+// The camera shows a photo with the same page, but may load it only when the small picture is tapped.
+static void Loaded(const struct mach_header *h, intptr_t slide) {
+    static _Atomic BOOL asked;
+    if (atomic_exchange(&asked, YES)) return;
+    dispatch_async(dispatch_get_main_queue(), ^{ asked = NO; TRY(RGStartPhoto()) });
+}
+void RGStartPhotoLater(void) { RGStartPhoto(); _dyld_register_func_for_add_image(Loaded); }
 
 // ----------------------------------------------------------- the info page ---
 

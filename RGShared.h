@@ -58,6 +58,7 @@ UIViewController *RGModules(void);
 void RGStartBlue(void);      // iOS's blue, lighter
 void RGStartPhotoInfo(void); // the page under a photo
 void RGStartPhoto(void);     // Edit at the bottom of a photo
+void RGStartPhotoLater(void);   // the same in the camera
 void RGStartPhotoEditor(void); // RGPhotoEdit.x
 void RGStartDisplay(void);   // the slider in Settings > Display & Brightness
 BOOL RGForCalls(NSString *identifier);
@@ -146,6 +147,8 @@ void RGRefreshControls(UIView *v);   // after a settings change
 // RGChoices.x
 void RGStartChoices(void);
 void RGRefreshChoices(UIView *v);
+void RGChoicesSmall(BOOL small);   // Years, Months ... in Photos: small together with the tab bar
+void RGTabsGrow(void);             // Tweak.x: tapped, both come back
 NSString *RGChoiceNote(UISegmentedControl *s);   // for the diagnostics
 
 // RGMenus.x

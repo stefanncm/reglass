@@ -254,7 +254,7 @@ static void SetMini(UITabBar *b, BOOL mini) {
     if (!s.on || s.mini == mini) return;
     s.mini = mini;
     [b setNeedsLayout];
-    Shrink(^{ [b layoutIfNeeded]; });
+    Shrink(^{ [b layoutIfNeeded]; RGChoicesSmall(mini); });
 }
 
 // iOS 27 shows the other tabs in black or white, not grey.
@@ -551,6 +551,7 @@ static char kCellKey;
 static void ResetTabBar(UITabBar *b, RGTabState *s) {
     if (!s.on) return;
     [s.slide stop];
+    if (s.mini) RGChoicesSmall(NO);
     s.on = s.mini = NO; s.selected = -1;
     [s.glass removeFromSuperview]; [s.bubble removeFromSuperview]; [s.expand removeFromSuperview];
     HideBackground(b, NO);
@@ -1674,6 +1675,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 }
                 CGFloat apart = known ? (at[count - 1] - at[0]) / (count - 1) : 0;
                 CGFloat want = MIN(MAX(widest + 14, kTogether), (barWidth - 2 * kBarMargin - kRowHeight) / (count - 1));
+                if (spread && runs.count == 3 && InPhoto(bar)) want = MIN(want, (barWidth - 2 * (kMiniMargin + kToolCircle + 8) - 2 * kIconPad - widest) / (count - 1));   // a video has seven: room for the circles on both sides
                 if (apart > want + 1) {
                     CGFloat middle = runs.count == 1 ? [bar convertPoint:CGPointMake(barWidth / 2, 0) toView:host].x : (at[0] + at[count - 1]) / 2;
                     for (NSUInteger i = 0; i < count; i++) closer[i] = middle + want * (i - (count - 1) / 2.) - at[i];
@@ -2684,6 +2686,8 @@ static BOOL IsSmall(UIView *bar) {
 }
 static void Grow(void) { UIView *b = sSmall; sSmall = nil; if (b) TRY(SetSmall(b, NO)); }
 
+void RGTabsGrow(void) { UIView *b = sSmall; if (b && IsSmall(b)) TRY(SetSmall(b, NO)) else Shrink(^{ RGChoicesSmall(NO); }); }   // sSmall stays: that is how a tap is told
+
 static CGFloat TopOf(UIScrollView *v) { return -v.adjustedContentInset.top; }
 static CGFloat EndOf(UIScrollView *v) { return v.contentSize.height + v.adjustedContentInset.bottom - v.bounds.size.height; }
 
@@ -3637,6 +3641,7 @@ static void StartHelperPages(void) {
         if (gPhotos) { %init(PhotosPills); WatchLoose(); }
         if (gPhotos && NSClassFromString(@"PUOneUpViewController")) %init(PhotosViewer);
         if (gPhotos && RG.toolbars) { RGStartPhoto(); RGStartPhotoEditor(); }
+        if (RG.navBars && RG.toolbars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.camera"]) RGStartPhotoLater();
         if (gPhotos && RG.lists) RGStartPhotoInfo();
         if (gPhotos && NSClassFromString(@"PXCuratedLibraryOverlayButton") && NSClassFromString(@"_UISystemBackgroundView")) %init(PhotosButtons);
         if (RG.navBars && Has(@"UIVisualEffectView", @"setBackgroundEffects:")) %init(BackEffectsGroup);

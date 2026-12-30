@@ -328,6 +328,7 @@ static void Slide(UISegmentedControl *s) {
 
 // ------------------------------------------------------- floating in Photos ---
 
+static const CGFloat kSmallMargin = 28;   // of the small tab bar
 static const CGFloat kBarH = 48, kBarMargin = 21;   // high; from the edge of the screen, like the tab bar
 static char kGlassKey, kEffectKey, kDoneKey, kLessKey;
 static NSHashTable<UIView *> *gBars;
@@ -390,6 +391,65 @@ static void NoBlur(UIView *bar, UIVisualEffectView *blur) {
     if (Floating(seg)) NoMix(seg, 4);
 }
 
+// While the tab bar is small this one is too: a circle over that one, with a symbol for the choice that is picked. It goes and comes
+// together with the tab bar, in the same movement, and a tap on either brings both back.
+static char kSmallKey;
+static BOOL gSmall, gMoves;   // gMoves: this is the movement itself
+@interface RGSmallBar : UIControl
+@property (nonatomic, strong) UIImageView *symbol;
+@end
+@implementation RGSmallBar
+- (void)layoutSubviews { [super layoutSubviews]; self.symbol.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds)); }
+@end
+
+static NSString *SymbolOf(UISegmentedControl *seg) {   // years, months, days, all: smaller and smaller pictures
+    NSInteger n = seg.numberOfSegments, i = seg.selectedSegmentIndex;
+    NSArray *all = @[ @"rectangle.grid.1x2.fill", @"square.grid.2x2.fill", @"square.grid.3x2.fill", @"square.grid.3x3.fill" ];
+    return all[i < 0 || i >= n - 1 ? 3 : MIN(i, 2)];
+}
+
+static void Small(UIView *bar, UISegmentedControl *seg, CGRect full, CGRect to) {
+    RGSmallBar *k = objc_getAssociatedObject(bar, &kSmallKey);
+    if (!gSmall && !k) return;
+    if (!k) {
+        k = [RGSmallBar new];
+        k.accessibilityLabel = @"Show choices";
+        k.symbol = [UIImageView new];
+        k.symbol.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightMedium];
+        k.symbol.userInteractionEnabled = NO;
+        [k addSubview:k.symbol];
+        [k addAction:[UIAction actionWithHandler:^(UIAction *a) { RGTabsGrow(); }] forControlEvents:UIControlEventTouchUpInside];
+        objc_setAssociatedObject(bar, &kSmallKey, k, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [UIView performWithoutAnimation:^{ k.alpha = 0; k.frame = CGRectMake(full.origin.x, full.origin.y, to.size.width, to.size.height); }];
+    }
+    NSString *name = SymbolOf(seg);
+    [UIView performWithoutAnimation:^{
+        if (k.superview != bar || bar.subviews.lastObject != k) [bar addSubview:k];
+        if (![k.accessibilityValue isEqualToString:name]) { k.accessibilityValue = name; k.symbol.image = [UIImage systemImageNamed:name]; [k.symbol sizeToFit]; [k setNeedsLayout]; [k layoutIfNeeded]; }
+        // The choices are only seen where the glass is, also on the way.
+        if (gMoves && !seg.maskView) {
+            UIView *m = [UIView new]; m.backgroundColor = UIColor.blackColor; m.layer.cornerRadius = kBarH / 2; m.layer.cornerCurve = kCACornerCurveContinuous;
+            m.frame = [seg convertRect:gSmall ? full : to fromView:bar]; seg.maskView = m;
+        }
+    }];
+    CGRect at = gSmall ? to : CGRectMake(full.origin.x, full.origin.y, to.size.width, to.size.height);
+    if (!CGRectEqualToRect(k.frame, at)) k.frame = at;
+    CGFloat a = gSmall ? 1 : 0;
+    if (fabs(k.alpha - a) > .005) k.alpha = a;
+    if (fabs(seg.alpha - (1 - a)) > .005) seg.alpha = 1 - a;
+    CGRect m = [seg convertRect:gSmall ? to : full fromView:bar];
+    if (seg.maskView && !CGRectEqualToRect(seg.maskView.frame, m)) seg.maskView.frame = m;
+    if (seg.accessibilityElementsHidden != gSmall) seg.accessibilityElementsHidden = gSmall;
+    k.isAccessibilityElement = gSmall;
+}
+static void NotSmall(UIView *bar, UISegmentedControl *seg) {
+    UIView *k = objc_getAssociatedObject(bar, &kSmallKey);
+    if (!k) return;
+    [k removeFromSuperview];
+    objc_setAssociatedObject(bar, &kSmallKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    seg.maskView = nil; seg.alpha = 1; seg.accessibilityElementsHidden = NO;
+}
+
 static void DressBar(UIView *bar) {
     UIVisualEffectView *blur = Part(bar, "_backgroundEffectView", UIVisualEffectView.class);
     UISegmentedControl *seg = Part(bar, "_segmentedControl", UISegmentedControl.class);
@@ -397,13 +457,14 @@ static void DressBar(UIView *bar) {
     CGRect b = bar.bounds;
     if (!On() || !blur || !seg || ![blur isDescendantOfView:bar] || ![seg isDescendantOfView:bar] || b.size.width < 100 || b.size.height < 30 || b.size.height > 80) {
         if (!g) return;
+        NotSmall(bar, seg);
         [g removeFromSuperview];
         objc_setAssociatedObject(bar, &kGlassKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         id old = objc_getAssociatedObject(bar, &kEffectKey);
         if (old && !blur.effect) blur.effect = old;
         return;
     }
-    [UIView performWithoutAnimation:^{
+    void (^dress)(void) = ^{
         RGGlassView *glass = g;
         if (!glass) {
             glass = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
@@ -419,15 +480,19 @@ static void DressBar(UIView *bar) {
         if (wide && (sum < 1 || [objc_getAssociatedObject(seg, &kLessKey) boolValue])) r = CGRectInset(b, (b.size.width - room) / 2, 0);
         // If Photos keeps its own height, the bar grows upwards, away from the tab bar.
         if (r.size.height < kBarH - .5) { r.origin.y -= kBarH - r.size.height; r.size.height = kBarH; }
-        if (!CGRectEqualToRect(glass.frame, r)) glass.frame = r;
+        // Small: over the small tab bar, as far from it as the large one is from the large one.
+        CGRect to = CGRectMake(r.origin.x + kSmallMargin - kBarMargin, r.origin.y + kSmallMargin - kBarMargin, kBarH, kBarH), shown = gSmall ? to : r;
+        if (!CGRectEqualToRect(glass.frame, shown)) { glass.frame = shown; [glass layoutIfNeeded]; }
         CGRect f = seg.superview == bar ? r : [seg.superview convertRect:r fromView:bar];
         if (placed) { if (!CGRectEqualToRect(seg.frame, f)) seg.frame = f; }
         else {   // iOS places it: only moved, by as much as the glass is narrower
             CGAffineTransform t = CGAffineTransformMakeTranslation(r.origin.x - b.origin.x, 0);
             if (!CGAffineTransformEqualToTransform(seg.transform, t)) seg.transform = t;
         }
+        Small(bar, seg, r, to);
         NoBlur(bar, blur);
-    }];
+    };
+    if (gMoves) dress(); else [UIView performWithoutAnimation:dress];
 }
 
 // What Photos chose before Reglass was asked is handed in once more: the two methods at the end put
@@ -445,6 +510,19 @@ static void FirstTime(UIView *bar) {
 static CGRect Above(UIView *seg) {   // the bar these choices are in
     for (UIView *v = seg.superview; v; v = v.superview) if ([gBars containsObject:v]) return v.bounds;
     return CGRectZero;
+}
+
+// With the tab bar, inside its movement.
+void RGChoicesSmall(BOOL small) {
+    if (gSmall == small) return;
+    gSmall = small;
+    if (!gBars.count) return;
+    gMoves = YES;
+    for (UIView *bar in gBars.allObjects) if (bar.window) Safe(^{ DressBar(bar); });
+    gMoves = NO;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!gSmall) for (UIView *bar in gBars.allObjects) ((UIView *)Part(bar, "_segmentedControl", UISegmentedControl.class)).maskView = nil;
+    });
 }
 
 static void Known(UIView *bar) {   // before Photos works out the widths
@@ -533,6 +611,7 @@ static void WiderTouches(Class bar) {
     if (!m || Owns(bar, @"pointInside:withEvent:")) return;
     class_addMethod(bar, s, imp_implementationWithBlock(^BOOL(UIView *me, CGPoint p, UIEvent *e) {
         RGGlassView *g = objc_getAssociatedObject(me, &kGlassKey);
+        if (gSmall && g.superview == me) return CGRectContainsPoint(g.frame, p);   // beside the circle the photos are touched
         return CGRectContainsPoint(me.bounds, p) || (g.superview == me && CGRectContainsPoint(g.frame, p));
     }), method_getTypeEncoding(m));
 }
