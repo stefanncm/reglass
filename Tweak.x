@@ -3132,7 +3132,14 @@ static UIView *GlassTouch(UIView *bar, CGPoint p, UIEvent *e, UIView *found) {
 - (void)layoutSubviews {
     for (UIView *v in ((UIView *)self).subviews) if ([v isKindOfClass:UILabel.class] && objc_getAssociatedObject(v, &kTitleKey)) SetTitleShift(v, 0);
     %orig;
-    Work((UIView *)self, ^{ LayoutBackButton((UIView *)self); });
+    UIView *me = (UIView *)self;
+    // The back button, title and the three-dots sit a touch too close to a search bar under them; lift the
+    // whole row 4 points. The search bar is iOS's own, a sibling of this view, so it stays where it is.
+    UINavigationBar *navBar = (UINavigationBar *)Ancestor(me, UINavigationBar.class, 4);
+    CGFloat up = navBar && NavOn(navBar) ? 4 : 0;
+    CGAffineTransform t = CGAffineTransformMakeTranslation(0, -up);
+    if (!CGAffineTransformEqualToTransform(me.transform, t)) me.transform = t;
+    Work(me, ^{ LayoutBackButton(me); });
 }
 %end
 %hook _UIBarBackground
