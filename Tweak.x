@@ -1615,6 +1615,16 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                 else if (InPhoto(bar)) runs = [NSMutableArray arrayWithObjects:runs.firstObject, [one subarrayWithRange:NSMakeRange(1, one.count - 2)].mutableCopy, runs.lastObject, nil];
             }
         }
+        // Under a photo it is always the circle, what is between, the circle, however close to each other iOS puts them. A video opened
+        // from the camera has seven, they counted as one row, and that was wider than the screen allows (0.3.43).
+        if (tool && all && !words && !spread && runs.count < 8 && InPhoto(bar)) {
+            NSMutableArray *one = [NSMutableArray new]; for (NSArray *g in runs) [one addObjectsFromArray:g];
+            NSUInteger n = one.count; CGFloat wide = bar.bounds.size.width;
+            if (n > 3 && n < 8 && (wide > 370 || n < 7) && ((UIView *)one.lastObject).center.x - ((UIView *)one.firstObject).center.x > wide * .5) {
+                spread = YES;
+                runs = [NSMutableArray arrayWithObjects:@[ one.firstObject ].mutableCopy, [one subarrayWithRange:NSMakeRange(1, n - 2)].mutableCopy, @[ one.lastObject ].mutableCopy, nil];
+            }
+        }
         // Symbols with a word under each (Filza, while files are picked) are one bar too, like tabs: a piece of glass for
         // each doesn't fit next to each other.
         BOOL tabs = tool && all && words && runs.count > 2 && runs.count < 7;
@@ -1674,7 +1684,7 @@ static BOOL GlassButtons(UIView *host, NSArray<UIView *> *views, UIView *bar, BO
                     at[i] = v.center.x - v.bounds.size.width / 2 + CGRectGetMidX(q); half[i] = q.size.width / 2; widest = MAX(widest, q.size.width);
                 }
                 CGFloat apart = known ? (at[count - 1] - at[0]) / (count - 1) : 0;
-                CGFloat want = MIN(MAX(widest + 14, kTogether), (barWidth - 2 * kBarMargin - kRowHeight) / (count - 1));
+                CGFloat want = MIN(MAX(widest + 14, kTogether), (barWidth - 2 * kBarMargin - MAX(kRowHeight, widest + 2 * (kIconPad + 6))) / (count - 1));
                 if (spread && runs.count == 3 && InPhoto(bar)) want = MIN(want, (barWidth - 2 * (kMiniMargin + kToolCircle + 8) - 2 * kIconPad - widest) / (count - 1));   // a video has seven: room for the circles on both sides
                 if (apart > want + 1) {
                     CGFloat middle = runs.count == 1 ? [bar convertPoint:CGPointMake(barWidth / 2, 0) toView:host].x : (at[0] + at[count - 1]) / 2;
