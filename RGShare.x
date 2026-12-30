@@ -572,7 +572,12 @@ static void StartOpening(void) {
 @property (nonatomic, weak) UIView *stack;   // out of sight, and moved, for as long as our circle is there
 @end
 @implementation RGCloseRing
-- (void)press { [self.button sendActionsForControlEvents:UIControlEventTouchUpInside]; }
+// The picture's own button inside iOS's bar button does nothing by itself; the one around it has the action.
+- (void)press {
+    UIControl *does = self.button;
+    for (UIView *u = self.button; u && u != self.stack.superview; u = u.superview) if ([u isKindOfClass:UIControl.class] && ((UIControl *)u).allTargets.count) does = (UIControl *)u;
+    [does sendActionsForControlEvents:UIControlEventTouchUpInside];
+}
 - (BOOL)isAccessibilityElement { return NO; }
 @end
 
@@ -663,7 +668,9 @@ static void CloseButton(UIView *drop, CGFloat lower) {
     [UIView performWithoutAnimation:^{
         [CATransaction begin]; [CATransaction setDisableActions:YES];
         if (fabs(t.tx - want) > .25 && fabs(want) < 30) { CGAffineTransform n = t; n.tx = want; stack.transform = n; }
-        if (box.superview != content) [content insertSubview:box belowSubview:stack];
+        // Always under iOS's button: after the phone was turned it lay on top of it and took its touches (0.3.52).
+        NSArray *all = content.subviews; UIView *over = stack; while (over.superview && over.superview != content) over = over.superview;
+        if (box.superview != content || [all indexOfObject:box] > [all indexOfObject:over]) [content insertSubview:box belowSubview:over];
         if (!CGRectEqualToRect(box.frame, f)) box.frame = f;
         // All of iOS's button at once, whatever pictures it puts into it. It still takes the touches.
         OutOfSight(stack);
