@@ -73,6 +73,28 @@ static void Field(UITextField *f) {
 %end
 %end
 
+// What iOS adds to the typed letters ("x.ro - Open") stands on a grey box. Without it, as wished: the text stays.
+@interface SPUICompletionStringView : UIView
+- (UIView *)labelsStackView;
+@end
+static BOOL Bare(void) { return RG.enabled && RG.appOn && RG.searchBars; }
+static void NoBox(UIView *v) { if (v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor) > 0) v.backgroundColor = UIColor.clearColor; }
+%group Completion
+%hook SPUICompletionStringView
+- (void)setSelectionHighlightColor:(UIColor *)c { %orig(Bare() && c ? UIColor.clearColor : c); }
+- (void)setBackgroundColor:(UIColor *)c { %orig(Bare() && c ? UIColor.clearColor : c); }
+- (void)layoutSubviews {
+    %orig;
+    TRY(if (Bare()) { NoBox(self); UIView *k = [self respondsToSelector:@selector(labelsStackView)] ? [self labelsStackView] : nil; if ([k isKindOfClass:UIView.class]) { NoBox(k); for (UIView *l in k.subviews) NoBox(l); } });
+}
+%end
+%end
+static void StartCompletion(void) {
+    static BOOL done; Class c = NSClassFromString(@"SPUICompletionStringView");
+    if (done || ![c instancesRespondToSelector:@selector(setSelectionHighlightColor:)]) return;
+    done = YES; %init(Completion);
+}
+
 // ------------------------------------------------------------- diagnostics ---
 
 static NSArray<UIWindow *> *Windows(void) {
@@ -91,6 +113,10 @@ void RGStartPicker(void) { RGReport(^{ return Report(); }); }
 
 void RGStartSpotlight(void) {
     if (RG.searchBars) %init(Search);
+    if (RG.searchBars) {
+        StartCompletion();
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { StartCompletion(); }];
+    }
     int t;
     notify_register_dispatch(kRGUpdated, &t, dispatch_get_main_queue(), ^(int x) {
         RGLoadSettings();
