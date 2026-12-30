@@ -118,6 +118,8 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 // White over the grey of a module, black over a dark notification and behind the modules.
 - (void)colour {
     float g = RG.glass, white, alpha;
+    // The theme: notifications take the flat button background (white 0.11), the border stands in for the highlight.
+    if (RG.borderTheme && (_part == RGPartNote || _part == RGPartStack)) { self.backgroundColor = [UIColor colorWithWhite:.11f alpha:1]; [self setNeedsLayout]; return; }
     if (_part == RGPartModule) { white = 1; alpha = .46f + .12f * g; }
     else if (_part == RGPartBack) { white = 0; alpha = .45f; }
     else if (_part == RGPartStack) {   // iOS's own material, see Stacked(). It doesn't know about the slider: as dark as the glass is there (0.3.12, slider at .45: 70 next to 47)
@@ -154,6 +156,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
     if (_rim.hidden) return;
     CGFloat r = MIN(_r, MIN(b.size.width, b.size.height) / 2), q = r / b.size.height;
     if (_part == RGPartModule) { [self moduleEdge:r]; return; }
+    if (RG.borderTheme) { [self themeEdge:r]; return; }   // the iOS 27 theme: one solid border all around, notifications and the rest
     // Bright at the top and bottom, almost nothing along the sides.
     float s = (float)MIN(RG.highlights / .7f, 1.2f) * (_part == RGPartNote || _part == RGPartStack ? .32f + .18f * (1 - RG.noteGlass) : _part == RGPartIcon ? .28f : _part >= RGPartDock ? .32f : 1);
     id (^w)(float) = ^id(float a) { return (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(a * s, 1)].CGColor; };
@@ -171,6 +174,15 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
     id c = (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(.82f * (float)MIN(RG.highlights / .7f, 1.2f), 1)].CGColor;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     _soft.layer.borderWidth = 0; _line.layer.borderWidth = .5;
+    CAGradientLayer *g = (CAGradientLayer *)_rim.layer; g.colors = @[ c, c ]; g.locations = @[ @0, @1 ];
+    [CATransaction commit];
+}
+
+// The theme: the same solid border on notifications and the rest, in place of the bright top-and-bottom edge.
+- (void)themeEdge:(CGFloat)r {
+    id c = (__bridge id)[UIColor colorWithWhite:1 alpha:.6f].CGColor;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    _soft.layer.borderWidth = 0; _line.layer.borderWidth = .8;
     CAGradientLayer *g = (CAGradientLayer *)_rim.layer; g.colors = @[ c, c ]; g.locations = @[ @0, @1 ];
     [CATransaction commit];
 }

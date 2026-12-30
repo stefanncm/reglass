@@ -3818,7 +3818,6 @@ static void StartHelperPages(void) {
             RGOwnKeys = YES;
             if (RG.keyboard) RGStartKeyboard();
             RGStartSpotlight();
-            RGStartSearchDown();
             return;
         }
         if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.PosterBoard"]) { RGStartPosterHost(); return; }
@@ -3864,6 +3863,7 @@ static void StartHelperPages(void) {
         if (RG.alerts) RGStartAlerts();
         if (RG.share || RG.sheets) RGStartShare();
         if (RG.whiteText) RGStartText();
+        RGStartSearchDown();   // Settings' search bar at the bottom; does nothing where that bar's class is absent
         if (RG.searchBars) { StartSearchFields(); if (Returns(@"_UISearchControllerAnimator", @"transitionDuration:", "d")) %init(SearchSpeed); }
         if (RG.lists) {
             StartRows();
