@@ -450,7 +450,9 @@ static void NotSmall(UIView *bar, UISegmentedControl *seg) {
     seg.maskView = nil; seg.alpha = 1; seg.accessibilityElementsHidden = NO;
 }
 
+static BOOL gNarrow;   // for a moment the bar says it is no larger than its circle
 static void DressBar(UIView *bar) {
+    if (gNarrow) return;
     UIVisualEffectView *blur = Part(bar, "_backgroundEffectView", UIVisualEffectView.class);
     UISegmentedControl *seg = Part(bar, "_segmentedControl", UISegmentedControl.class);
     RGGlassView *g = objc_getAssociatedObject(bar, &kGlassKey);
@@ -524,6 +526,34 @@ void RGChoicesSmall(BOOL small) {
         if (!gSmall) for (UIView *bar in gBars.allObjects) ((UIView *)Part(bar, "_segmentedControl", UISegmentedControl.class)).maskView = nil;
     });
 }
+
+// Photos looks itself whether a tap is on the bar, and by its size: next to the circle no photo opened (0.3.43). While it looks,
+// the bar is only as large as the circle. What is in it stays where it is.
+static void Narrow(void (^look)(void)) {
+    UIView *bar = nil; RGGlassView *g = nil;
+    if (gSmall && !gNarrow) for (UIView *b in gBars.allObjects) {
+        RGGlassView *k = objc_getAssociatedObject(b, &kGlassKey);
+        if (b.window && b.superview && !b.hidden && k.superview == b && k.bounds.size.width < 100) { bar = b; g = k; break; }
+    }
+    if (!bar) { look(); return; }
+    CGRect was = bar.bounds, now = g.frame; CGPoint at = bar.center, to = [bar.superview convertPoint:CGPointMake(CGRectGetMidX(now), CGRectGetMidY(now)) fromView:bar];
+    gNarrow = YES;
+    [UIView performWithoutAnimation:^{ bar.bounds = now; bar.center = to; }];
+    @try { look(); }
+    @finally {
+        if (CGRectEqualToRect(bar.bounds, now)) [UIView performWithoutAnimation:^{ bar.bounds = was; bar.center = at; }];
+        gNarrow = NO;
+        [bar setNeedsLayout];
+    }
+}
+
+%group PhotosTaps
+%hook PXCuratedLibraryUIViewController
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g { __block BOOL y = NO; Narrow(^{ y = %orig; }); return y; }
+- (void)_handleTap:(id)g { Narrow(^{ %orig; }); }
+- (void)_handlePress:(id)g { Narrow(^{ %orig; }); }
+%end
+%end
 
 static void Known(UIView *bar) {   // before Photos works out the widths
     if (!gBars) gBars = [NSHashTable weakObjectsHashTable];
@@ -634,7 +664,10 @@ void RGStartChoices(void) {
     if (class_getInstanceMethod(NSClassFromString(@"UIStepperHorizontalVisualElement"), @selector(layoutSubviews))) %init(Steppers);
     if (class_getInstanceMethod(NSClassFromString(@"UISegment"), NSSelectorFromString(@"_effectiveDisableShadow"))) %init(PillShadow);
     if (class_getInstanceVariable(bar, "_segmentedControl") && class_getInstanceVariable(bar, "_backgroundEffectView") && Owns(bar, @"sizeThatFits:") && Owns(bar, @"layoutSubviews")
-        && Asks(seg, radius) && Owns(object_getClass(seg), radius) && Owns(any, @"setTitleTextAttributes:forState:") && Owns(any, @"setSelectedSegmentTintColor:") && Owns(any, @"setWidth:forSegmentAtIndex:")) { %init(Photos); if (Owns(any, @"_setSelectedSegmentVibrancyEffect:")) %init(PhotosMix); WiderTouches(bar); WatchBars(); }
+        && Asks(seg, radius) && Owns(object_getClass(seg), radius) && Owns(any, @"setTitleTextAttributes:forState:") && Owns(any, @"setSelectedSegmentTintColor:") && Owns(any, @"setWidth:forSegmentAtIndex:")) { %init(Photos); if (Owns(any, @"_setSelectedSegmentVibrancyEffect:")) %init(PhotosMix); WiderTouches(bar); WatchBars();
+        Class page = NSClassFromString(@"PXCuratedLibraryUIViewController");
+        if (Owns(page, @"gestureRecognizerShouldBegin:") && Owns(page, @"_handleTap:") && Owns(page, @"_handlePress:")) %init(PhotosTaps);
+    }
 }
 
 void RGRefreshChoices(UIView *v) {
@@ -652,5 +685,9 @@ NSString *RGChoiceNote(UISegmentedControl *s) {
         [o appendFormat:@" [%@ %.0fx%.1f picture %.1fx%.1f caps %.1f %.1f]", NSStringFromClass(v.class), v.bounds.size.width, v.bounds.size.height, i.size.width, i.size.height, i.capInsets.top, i.capInsets.left];
     }
     if (Floating(s)) [o appendFormat:@" narrower %d placed %d at %.1f in %.1f", [objc_getAssociatedObject(s, &kLessKey) boolValue], s.translatesAutoresizingMaskIntoConstraints, s.frame.origin.x, Above(s).size.width];
+    if (Floating(s) && gSmall) for (UIView *bar in gBars.allObjects) if (bar.window) {   // what is touched in the middle of where the bar was
+        [o appendFormat:@" small, beside it:"];
+        int n = 0; for (UIView *v = [bar.window hitTest:[bar convertPoint:CGPointMake(CGRectGetMidX(bar.bounds), CGRectGetMidY(bar.bounds)) toView:nil] withEvent:nil]; v && n < 5; v = v.superview, n++) [o appendFormat:@" < %@", NSStringFromClass(v.class)];
+    }
     return o;
 }
