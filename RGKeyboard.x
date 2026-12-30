@@ -828,5 +828,5 @@ void RGStartKeyboardHelper(void) {
     RGStartKeyboard();
     int a;
     notify_register_dispatch(kRGUpdated, &a, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); if (Counter(NO, 0) == 0 && !sError) sPaused = NO; Hook(); });
-    RGStartAppRecorder(^{ return Text(); });
+    RGReport(^{ return Text(); });
 }

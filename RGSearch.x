@@ -87,7 +87,7 @@ static NSString *Report(void) {
     return s;
 }
 
-void RGStartPicker(void) { RGStartAppRecorder(^{ return Report(); }); }
+void RGStartPicker(void) { RGReport(^{ return Report(); }); }
 
 void RGStartSpotlight(void) {
     if (RG.searchBars) %init(Search);
@@ -102,5 +102,5 @@ void RGStartSpotlight(void) {
             [all addObjectsFromArray:v.subviews];
         }
     });
-    RGStartAppRecorder(^{ return Report(); });
+    RGReport(^{ return Report(); });
 }

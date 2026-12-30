@@ -3341,7 +3341,7 @@ static BOOL gEdits;
 
 // ------------------------------------------------------------- diagnostics ---
 
-// For the recorder (RGRecord.m): how the bars of the app are built. Class
+// For a report of Flightbox (RGRecord.m): how the bars of the app are built. Class
 // names, sizes and positions only: never any text from the screen.
 static void Describe(UIView *v, int depth, NSMutableString *out) {
     if (depth > 24 || out.length > 60000) return;
@@ -3654,32 +3654,14 @@ static void StartHelperPages(void) {
         if (RGIsKeyboardHelper()) { RGLoadSettings(); RGStartKeyboardHelper(); return; }
         // A screenshot being edited: only the lists of choices ("Delete Screenshot"), pop-ups and menus.
         if (RGIsScreenshots()) {
-            RGSetState(kRGShot, 1);
             RGLoadSettings();
             if (!RG.enabled || !RG.appOn || !(RG.alerts || RG.menus)) return;
-            RGShot(1);
             if (!RGGuardAllows()) return;
-            RGShot(2);
             RGGuardStart();
             StartTurnCounter();
             if (RG.alerts) RGStartAlerts();
             if (RG.menus) RGStartMenus();
-            RGStartAppRecorder(^{   // how this page is built, for the report
-                NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s screenshots\n", RG_VERSION];
-                for (UIWindow *w in [UIApplication.sharedApplication valueForKey:@"windows"]) if (!w.hidden) {
-                    [s appendFormat:@"\n-- %@\n%@", NSStringFromClass(w.class), RGDescribeView(w)];
-                    NSMutableArray<UIView *> *look = [NSMutableArray arrayWithObject:w];
-                    for (NSUInteger i = 0; i < look.count && i < 4000; i++) {
-                        UIView *v = look[i]; [look addObjectsFromArray:v.subviews];
-                        NSArray<UIBarButtonItem *> *items = [v isKindOfClass:UIToolbar.class] ? ((UIToolbar *)v).items : nil;
-                        if ([v isKindOfClass:UINavigationBar.class]) { UINavigationItem *n = ((UINavigationBar *)v).topItem; items = [n.leftBarButtonItems ?: @[] arrayByAddingObjectsFromArray:n.rightBarButtonItems ?: @[]]; }
-                        for (UIBarButtonItem *b in items) [s appendFormat:@"item %@ in %@: title %@ image %@ action %@ target %@ menu %d custom %@ enabled %d\n", NSStringFromClass(b.class), NSStringFromClass(v.class), b.title, b.image, b.action ? NSStringFromSelector(b.action) : @"-", NSStringFromClass([b.target class]), b.menu != nil, NSStringFromClass(b.customView.class), b.enabled];
-                    }
-                }
-                for (UIWindow *w in [UIApplication.sharedApplication valueForKey:@"windows"]) @try { [s appendFormat:@"\npages %@\n", [w.rootViewController valueForKey:@"_printHierarchy"]]; } @catch (NSException *e) {}
-                [s appendFormat:@"\nclasses\n%@\n", RGClassNames(@"SSS")];
-                return (NSString *)s;
-            });
+            RGReport(^{ return [NSString stringWithFormat:@"Reglass %s, page of a screenshot", RG_VERSION]; });
             // iOS keeps it in memory over a respring, with the old Reglass in it: while nobody sees it, it ends and is started anew when needed.
             int fresh;
             notify_register_dispatch(kRGUpdated, &fresh, dispatch_get_main_queue(), ^(int t) { if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) exit(0); RGLoadSettings(); });
@@ -3746,7 +3728,7 @@ static void StartHelperPages(void) {
         }
 
         if (RGIsPhotoPicker()) RGStartPicker();
-        RGStartAppRecorder(^{ return RGAppText(); });   // unless the photo picker has its own
+        RGReport(^{ return RGAppText(); });   // unless the photo picker has its own
         int token;
         notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) {
             RGLoadSettings();

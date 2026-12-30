@@ -16,7 +16,7 @@ Reglass_FRAMEWORKS = UIKit QuartzCore CoreGraphics
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
-SUBPROJECTS += reglassprefs reglasscc reglassrestart reglassvpn
+SUBPROJECTS += reglassprefs reglassrestart reglassvpn
 include $(THEOS_MAKE_PATH)/aggregate.mk
 
 # This one runs as root, whoever starts it (it only listens to SpringBoard).

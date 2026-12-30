@@ -41,15 +41,9 @@ void RGGuardTurn(void);      // every turn of the run loop: the app isn't stuck
 void RGGuardWorking(void);   // called just before Reglass changes something on screen
 
 CGFloat RGModified(CALayer *l, int *count);   // RGLockClock.x: how far iOS shows a layer from its place without an animation
-extern BOOL RGRecording;     // RGRecord.m: what moves is being written down for the developer
+extern BOOL RGRecording;     // RGRecord.m: Flightbox is recording, if it is there
 void RGRec(NSString *line);
-void RGRecordBegin(void);    // SpringBoard: also asks the open app
-void RGRecordFront(void);
-void RGRecordStop(void);     // then, a moment later, the text of all
-NSString *RGRecordEnd(void);
-void RGStartAppRecorder(NSString *(^note)(void));
-void RGShot(int bit);   // how far Reglass came in the page of a screenshot
-NSString *RGClassNames(NSString *prefix);
+void RGReport(NSString *(^note)(void));   // how things stand here, for a report of Flightbox
 NSString *RGAppText(void);   // Tweak.x: how the bars of the app are built
 void RGStartTaps(void);      // RGTaps.m: circles under the fingers, if switched on
 
@@ -109,7 +103,6 @@ void RGClockSlid(double t);                      // where the slider under the c
 BOOL RGClockResizes(void);                      // the first font only
 BOOL RGAfter(NSString *c, NSString *m, void (^after)(id));
 #define kRGClock  "com.stefanncm.reglass.clock"        // Customise page -> SpringBoard and PosterBoard: the clock as it is being changed
-#define kRGShot   "com.stefanncm.reglass.shot"  // how far it came in the page of a screenshot, in bits
 #define kRGSeen   "com.stefanncm.reglass.poster.seen"  // what of Reglass was reached there
 #define kRGRow    "com.stefanncm.reglass.poster.row"       // Customise page -> PosterBoard: how far down the row of widgets goes
 #define kRGRowMoves "com.stefanncm.reglass.poster.moves"  // PosterBoard can do that

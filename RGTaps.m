@@ -72,22 +72,9 @@ static void Show(UIEvent *e) {
     Sweep();
 }
 
-// While the details are recorded: where the fingers are, but not on keyboards or the passcode.
-static void Write(UIEvent *e) {
-    static CFTimeInterval last; CFTimeInterval now = CACurrentMediaTime(); BOOL moved = NO;
-    for (UITouch *t in e.allTouches) {
-        NSString *what = t.phase == UITouchPhaseBegan ? @"down" : t.phase == UITouchPhaseMoved ? @"at" : t.phase == UITouchPhaseEnded ? @"up" : t.phase == UITouchPhaseCancelled ? @"taken by iOS" : nil;
-        if (!what || !t.window || Private(t) || [NSStringFromClass(t.window.class) isEqualToString:@"RGPillWindow"]) continue;
-        if (t.phase == UITouchPhaseMoved) { if (now - last < .03) continue; moved = YES; }
-        CGPoint p = [t locationInView:t.window];
-        RGRec([NSString stringWithFormat:@"finger %@ %.0f %.0f%@", what, p.x, p.y, t.phase == UITouchPhaseBegan ? [@" " stringByAppendingString:NSStringFromClass(t.window.class)] : @""]);
-    }
-    if (moved) last = now;
-}
-
 void RGStartTaps(void) {
     static BOOL done;
-    if (done || !(RG.showTaps || RGRecording)) return;
+    if (done || !RG.showTaps) return;
     done = YES;
     sDots = [NSMapTable weakToStrongObjectsMapTable]; sAll = [NSHashTable weakObjectsHashTable];
     SEL s = @selector(sendEvent:);
@@ -95,7 +82,6 @@ void RGStartTaps(void) {
     if (!m) return;
     void (*before)(id, SEL, UIEvent *) = (void *)method_getImplementation(m);
     IMP now = imp_implementationWithBlock(^(UIWindow *w, UIEvent *e) {
-        if (RGRecording) @try { if (e.type == UIEventTypeTouches) Write(e); } @catch (NSException *x) {}
         if (RG.showTaps || sDots.count) @try { if (e.type == UIEventTypeTouches) Show(e); } @catch (NSException *x) {}
         before(w, s, e);
     });

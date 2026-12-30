@@ -666,7 +666,7 @@ void RGStartPoster(void) {
     }];
     static int token;
     notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) { if (!sPage.root.viewIfLoaded.window) RGLoadSettings(); });
-    RGStartAppRecorder(^{ return sPage.root ? [sPage report] : @"no Customise page"; });
+    RGReport(^{ return sPage.root ? [sPage report] : @"no Customise page"; });
 }
 
 // MARK: PosterBoard
@@ -716,7 +716,7 @@ static void HostPlaces(void) {
 void RGStartPosterHost(void) {
     Seen(1);
     RGLoadSettings();
-    RGStartAppRecorder(^{ return @"wallpapers"; });
+    RGReport(^{ return @"wallpapers"; });
     if (RG.enabled && RG.appOn && RG.lockClock) {
         if (RGGuardAllows()) RGStartHostClock(); else Seen(7);
         static int fresh;

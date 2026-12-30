@@ -1016,7 +1016,7 @@ void RGStartShareHelper(void) {
         for (UIView *d in gSheets.allObjects) if (d.window) return;
         exit(0);
     });
-    RGStartAppRecorder(^{
+    RGReport(^{
         NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s helper, in %@, sheets %d\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, (int)gSheets.count];
         for (UIScene *c in UIApplication.sharedApplication.connectedScenes) if ([c isKindOfClass:UIWindowScene.class])
             for (UIWindow *w in ((UIWindowScene *)c).windows) if (!w.hidden) [s appendString:RGDescribeView(w)];

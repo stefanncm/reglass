@@ -30,7 +30,7 @@ static uint64_t PackGlobal(NSDictionary *p) {
     if (B(p, @"navBars", YES))     s |= 1 << 2;
     if (B(p, @"toolbars", YES))    s |= 1 << 3;
     if (B(p, @"searchBars", YES))  s |= 1 << 4;
-    if (B(p, @"recorder", NO))  s |= 1 << 5;
+    if ([CFBridgingRelease(CFPreferencesCopyValue(CFSTR("recorder"), CFSTR("com.stefanncm.flightbox.prefs"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost)) isEqual:@YES]) s |= 1 << 5;   // Flightbox's circle is out: some parts take notes
     if (B(p, @"lists", YES))       s |= 1 << 6;
     if (B(p, @"controls", YES))    s |= 1 << 7;
     s |= (uint64_t)Pct(p, @"glass", 50) << 8;
@@ -166,8 +166,8 @@ void RGStartRelay(void) {
     notify_register_dispatch(kRGAsk, &token, dispatch_get_main_queue(), ^(int t) { Asked(); });
     notify_register_dispatch(kRGClock, &token, dispatch_get_main_queue(), ^(int t) { uint64_t s = 0; notify_get_state(t, &s); Keep(s); });
     static int seen; notify_register_check(kRGSeen, &seen);   // so that it is remembered
-    static int shot; notify_register_check(kRGShot, &shot);
     notify_register_dispatch(kRGChanged, &token, dispatch_get_main_queue(), ^(int t) { Publish(); });
+    notify_register_dispatch("com.stefanncm.flightbox.changed", &token, dispatch_get_main_queue(), ^(int t) { CFPreferencesSynchronize(CFSTR("com.stefanncm.flightbox.prefs"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost); Publish(); });
 }
 
 // ------------------------------------------------------------------- apps ---

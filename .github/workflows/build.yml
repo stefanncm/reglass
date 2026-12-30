@@ -74,7 +74,7 @@ jobs:
           cat > "$RUNNER_TEMP/check_arm64e.py" <<'PY'
           import glob, struct, sys
           bins = [p for p in glob.glob(sys.argv[1] + '/**/*', recursive=True)
-                  if p.endswith('.dylib') or p.endswith('Prefs.bundle/ReglassPrefs') or p.endswith('/ReglassRecorder')]
+                  if p.endswith('.dylib') or p.endswith('Prefs.bundle/ReglassPrefs')]
           bad = 0
           for p in bins:
               b = open(p, 'rb').read()
