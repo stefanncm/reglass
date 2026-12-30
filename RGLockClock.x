@@ -260,12 +260,15 @@ static CGPathRef Drawn(UILabel *l, double s, CGFloat most, CGSize *size, NSMutab
 @property (nonatomic) BOOL dim;
 @property (nonatomic) CGRect box;   // the digits in the superview, and how tall they are at iOS's own height
 @property (nonatomic) CGFloat one;
+@property (nonatomic) CFTimeInterval gone;   // when it was hidden
 @end
 
 static void Clock(UIView *time);
+static int sFlips; static NSString *sFlip = @"-";   // new minutes that came smoothly, for the report
 
 @implementation RGClock { UIView *_blur; CALayer *_shape; CAShapeLayer *_cut, *_body, *_inside, *_shade, *_glow, *_rim, *_line; CALayer *_light; UIImageView *_fill, *_edge;
-    NSArray *_parts; NSString *_text, *_look; CGPathRef _whole; CGSize _size; CGFloat _labelWide;   // the digits as they are
+    NSArray *_parts; NSString *_text, *_look; CGPathRef _whole; CGSize _size;   // the digits as they are
+    NSArray *_old; NSString *_oldText, *_oldLook; CGSize _oldSize; CFTimeInterval _changed;   // as last seen, before iOS began to change it
     NSArray *_was; NSString *_wasText; CGRect _wasInk; RGClock *_in, *_out; CADisplayLink *_flip; CFTimeInterval _start;   // and one of them changing
     CAGradientLayer *_soft[2]; CGPathRef _coming;
     NSString *_family; RGClock *_ghost; }   // another font is chosen: the digits as they were
@@ -509,24 +512,21 @@ static double Morphed(void) { double t = (CACurrentMediaTime() - sMorph) / kMorp
     CGFloat most = MIN(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height) - 30;
     float s = RG.clockGlass;
     NSString *is = [NSString stringWithFormat:@"%@|%@|%@|%@|%.2f|%.2f|%.2f|%.2f|%.3f|%.3f", l.text, l.font, Which((__bridge CTFontRef)l.font), NSStringFromCGSize(l.bounds.size), s, RG.highlights, RG.clockTall, RG.clockWide, RG.clockBold, sNow];
-    NSArray *was = nil; NSString *wasText = nil; CGRect wasInk = CGRectNull;   // of a minute ago, if only the time is new
+    BOOL flips = NO, goes = NO;   // a new minute begins to change; it is changing already
     if (![is isEqualToString:self.drawn]) {
-        // The label's own size can change with the time, or a moment after it: that alone is no new look.
-        NSString *look = [NSString stringWithFormat:@"%@|%.3f|%.2f|%.2f|%.2f|%.2f|%.3f", Which((__bridge CTFontRef)l.font), l.font.lineHeight, s, RG.clockWide, RG.clockBold, RG.highlights, sNow];
-        CGFloat grown = (l.bounds.size.width - _labelWide) / 2;
-        BOOL only = [look isEqualToString:_look];
-        _labelWide = l.bounds.size.width;
-        if (_flip && only && _parts && !dim && [_text isEqualToString:[l.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]]) {
-            CGFloat base = (l.bounds.size.height - l.font.lineHeight) / 2 + l.font.ascender;
-            self.drawn = is; _wasInk.origin.x += grown;
-            self.ink = CGRectMake((l.bounds.size.width - _size.width) / 2, base - _size.height / sNow, _size.width, _size.height);
-        } else {
-        [self endFlip];
+        // iOS sets a new time in several steps (text, font, size, sometimes without any text between), all in one moment.
+        // What was seen before the first of them is what the new time comes from (0.3.40 jumped in one frame; the likely cause is a step between, not proven).
+        CFTimeInterval now = CACurrentMediaTime();
+        if (now - _changed > .25) {
+            BOOL seen = self.window && !self.dim && (!self.hidden || now - self.gone < .25);
+            _old = seen ? _parts : nil; _oldText = _text; _oldSize = _size; _oldLook = _look;
+        }
+        _changed = now;
         NSString *family = l.font.familyName ?: @"-";
         if (sPoster && !sHost && _family && ![_family isEqualToString:family] && self.window && !self.hidden && !UIAccessibilityIsReduceMotionEnabled()) { _ghost = [self ghost]; _ghost.box = self.frame; }
         _family = family;
-        if (_parts.count && only && !dim && !self.dim && !sPoster && !self.hidden && self.window && !UIAccessibilityIsReduceMotionEnabled()) { was = _parts; wasText = _text; wasInk = CGRectOffset(self.ink, grown, 0); }
-        _parts = nil; _look = look; CGPathRelease(_whole); _whole = NULL;
+        NSString *before = _text, *beforeLook = _look;
+        _parts = nil; _look = nil; CGPathRelease(_whole); _whole = NULL;
         self.drawn = is;
         CGPathRef path = NULL; CGSize tall = CGSizeZero;
         self.ink = CGRectNull;
@@ -536,11 +536,19 @@ static double Morphed(void) { double t = (CACurrentMediaTime() - sMorph) / kMorp
             _parts = parts; _size = tall; _whole = CGPathRetain(path);
             _text = [l.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
             if (_text.length != parts.count) _parts = nil;
+            // By what is drawn, not by the font's name: iOS can hand over the same font as another one.
+            _look = [NSString stringWithFormat:@"%.2f %.1f %.3f %.2f %.2f %.2f %.2f", sWeight, tall.height, sNow, s, RG.clockWide, RG.clockBold, RG.highlights];
         } else if (Own()) path = TallPath(l, sNow, most, &tall);   // other scripts: the font's own digits, reshaped
         if (path) {   // the tops of the digits stay where they were
             CGFloat base = (l.bounds.size.height - l.font.lineHeight) / 2 + l.font.ascender;
             self.ink = CGRectMake((l.bounds.size.width - tall.width) / 2, base - tall.height / sNow, tall.width, tall.height);
         }
+        if (_parts && !dim && !sPoster) {
+            goes = _flip && [before isEqualToString:_text] && [beforeLook isEqualToString:_look];
+            flips = !goes && _old.count && ![_oldText isEqualToString:_text] && [_oldLook isEqualToString:_look];
+        }
+        if (_old && ![_oldText isEqualToString:_text ?: @""]) sFlip = [NSString stringWithFormat:@"%d, last %d %d, look %@ was %@, parts %d %d", sFlips += flips, flips, goes, _look, _oldLook, (int)_parts.count, (int)_old.count];
+        if (!goes) [self endFlip];
         CGSize z = [self room:l].size;
         if (path) { [self showPath:path size:z strength:s]; CGPathRelease(path); }
         else {
@@ -593,7 +601,6 @@ static double Morphed(void) { double t = (CACurrentMediaTime() - sMorph) / kMorp
         _edge.image = edge;
         [CATransaction commit];
         }
-        }
     }
     if (![_fill.tintColor isEqual:colour]) _fill.tintColor = colour;
     if (!_body.hidden) { [CATransaction begin]; [CATransaction setDisableActions:YES]; _body.fillColor = colour.CGColor; [CATransaction commit]; }
@@ -613,7 +620,12 @@ static double Morphed(void) { double t = (CACurrentMediaTime() - sMorph) / kMorp
     for (CALayer *k in @[ _shape ?: _cut, _cut, _body, _inside, _shade, _glow, _rim, _line, _light ]) if (!CGRectEqualToRect(k.frame, b)) k.frame = b;
     [CATransaction commit];
     if (dim) [self endFlip];
-    else if (was && _parts) { if (!CGRectEqualToRect(self.bounds, b)) self.bounds = b; [self flipFrom:was text:wasText ink:wasInk]; }
+    else if (flips || goes) {   // the digits stand in the middle, whatever their width
+        if (!CGRectEqualToRect(self.bounds, b)) self.bounds = b;
+        CGRect ink = CGRectMake(CGRectGetMidX(self.ink) - (goes ? _wasInk.size.width : _oldSize.width) / 2, self.ink.origin.y, goes ? _wasInk.size.width : _oldSize.width, self.ink.size.height);
+        if (goes) { _wasInk = ink; [self flipAt:CACurrentMediaTime() - _start]; }
+        else [self flipFrom:_old text:_oldText ink:ink];
+    }
 }
 @end
 
@@ -707,7 +719,7 @@ static void Clock(UIView *time) {
         if (!on) {
             if (l) Off(l, NO);
             if (screen) { sBottom = 0; screen.layer.sublayerTransform = CATransform3DIdentity; Holder(screen).layer.sublayerTransform = CATransform3DIdentity; }
-            if (g) g.hidden = YES;
+            if (g) { if (!g.hidden) g.gone = CACurrentMediaTime(); g.hidden = YES; }
             return;
         }
         BOOL first = First(l.font);
@@ -1530,4 +1542,4 @@ static NSString *RGClockText(void) {   // its characters by number: digits only 
     return s;
 }
 
-NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"mends %d first font %@ %d clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d held %d push %.0f hooks %@ times %d %@ error %@ drawn %d of %d frames, %d late, %.1f ms each, slowest %.1f, more %.1f\n   moved: %@", sMends, sFirstName, sFirst, RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHeld, sPush, sHooks, (int)sTimes.count, sLast, sFailed, sDraws, sFrames, sMissed, sDraws ? sDrawn / sDraws * 1000 : 0, sSlowest * 1000, sMore, [sKept ?: sTrack componentsJoinedByString:@" | "] ?: @"-"]; }
+NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"mends %d first font %@ %d clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d held %d push %.0f hooks %@ times %d %@ error %@ drawn %d of %d frames, %d late, %.1f ms each, slowest %.1f, more %.1f, minutes %@\n   moved: %@", sMends, sFirstName, sFirst, RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHeld, sPush, sHooks, (int)sTimes.count, sLast, sFailed, sDraws, sFrames, sMissed, sDraws ? sDrawn / sDraws * 1000 : 0, sSlowest * 1000, sMore, sFlip, [sKept ?: sTrack componentsJoinedByString:@" | "] ?: @"-"]; }

@@ -92,8 +92,7 @@ static void Grey(UISegmentedControl *s) {
     if (fabs(g.layer.cornerRadius - r) > .1) g.layer.cornerRadius = r;
 }
 
-// Every choice the finger reaches is felt, also one that is tapped. The bar itself moves as iOS 17 has it: iOS 27.0.1 does the
-// same (Weather, Health: the name under the finger goes dim, the pill comes up at the new place when the finger lets go).
+// Every choice the finger reaches is felt, also one that is tapped. A tapped one comes up as iOS 17 and 27.0.1 have it.
 static id Held(id o, const char *name, Class c) {
     Ivar i = o ? class_getInstanceVariable(object_getClass(o), name) : NULL;
     id v = i ? object_getIvar(o, i) : nil;
@@ -119,6 +118,119 @@ static NSInteger Under(UISegmentedControl *s, NSSet<UITouch *> *t) {
     }
     return -1;
 }
+
+// Held or slid, the pill goes along with the finger, as the one of the tab bar does. That is ours: iOS 27.0.1 only lets it
+// come up at the new place. A copy of iOS's own pill is moved and the real one hidden; the choice is made when the finger lets go.
+@interface RGPillSlide : NSObject <UIGestureRecognizerDelegate>
+@property (nonatomic, weak) UISegmentedControl *bar;
+@end
+@implementation RGPillSlide { UILongPressGestureRecognizer *_pan; CADisplayLink *_link; UIImageView *_pill; NSArray<UIView *> *_parts; NSHashTable<UIView *> *_hid; UIEdgeInsets _in; CGFloat _x, _to; NSInteger _at; CFTimeInterval _last; UIImpactFeedbackGenerator *_tick; }
+- (instancetype)initWithBar:(UISegmentedControl *)b {
+    if ((self = [super init])) {
+        _bar = b; _hid = [NSHashTable weakObjectsHashTable];
+        _pan = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(panned:)];
+        _pan.minimumPressDuration = .17; _pan.allowableMovement = 10000; _pan.delegate = self;   // as on the tab bar: a quick tap stays iOS's, and the page still scrolls
+        [b addGestureRecognizer:_pan];
+    }
+    return self;
+}
+- (NSArray<UIView *> *)segments {
+    NSArray *a = Held(self.bar, "_segments", NSArray.class);
+    if (a.count != self.bar.numberOfSegments) return nil;
+    for (id v in a) if (![v isKindOfClass:UIView.class] || [v bounds].size.width < 8) return nil;
+    return a;
+}
+- (NSArray<UIImageView *> *)pills {
+    NSMutableArray *all = [NSMutableArray new];
+    UIImageView *p = Held(self.bar, "_selectionImageView", UIImageView.class); if (p) [all addObject:p];
+    for (UIView *s in Held(self.bar, "_segments", NSArray.class)) { p = Held(s, "_selectionImageView", UIImageView.class); if (p && ![all containsObject:p]) [all addObject:p]; }
+    return all;
+}
+- (UIImageView *)real { for (UIImageView *p in [self pills]) if (p.image && p.superview && !p.hidden && p.bounds.size.width > 8 && [p isDescendantOfView:self.bar]) return p; return nil; }
+- (CGRect)place:(NSInteger)i { UIView *s = _parts[i]; return UIEdgeInsetsInsetRect([s convertRect:s.bounds toView:self.bar], _in); }
+- (NSInteger)nearest:(CGFloat)x {
+    NSInteger best = self.bar.selectedSegmentIndex; CGFloat far = CGFLOAT_MAX;
+    for (NSInteger i = 0; i < (NSInteger)_parts.count; i++) {
+        CGFloat d = fabs(CGRectGetMidX([self place:i]) - x);
+        if (d < far && [self.bar isEnabledForSegmentAtIndex:i]) { far = d; best = i; }
+    }
+    return best;
+}
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+    UISegmentedControl *b = self.bar; NSInteger i = b.selectedSegmentIndex, n = b.numberOfSegments;
+    return On() && !_link && !_pill && b.window && b.enabled && !b.momentary && n > 1 && i >= 0 && i < n && [self segments] && [self real];
+}
+- (void)panned:(UIGestureRecognizer *)g {
+    if (g.state == UIGestureRecognizerStateBegan) Safe(^{ [self begin]; });
+    else if (!_link) return;
+    else if (g.state == UIGestureRecognizerStateChanged) Safe(^{
+        self->_to = [g locationInView:self.bar].x;
+        NSInteger k = [self nearest:self->_to];
+        if (k != self->_at) { self->_at = k; [self->_tick impactOccurred]; [self->_tick prepare]; }
+    });
+    else { BOOL pick = g.state == UIGestureRecognizerStateEnded; Safe(^{ [self end:pick]; }); }
+}
+- (void)hide { for (UIImageView *p in [self pills]) if (!p.hidden) { p.hidden = YES; [_hid addObject:p]; } }
+- (void)begin {
+    UISegmentedControl *b = self.bar; UIImageView *real = [self real]; NSArray *parts = [self segments];
+    NSInteger i = b.selectedSegmentIndex;
+    if (!real || !parts || i < 0 || i >= (NSInteger)parts.count) return;
+    _parts = parts;
+    CGSize z = real.bounds.size; CGPoint c = [real.superview convertPoint:real.center toView:b];   // not its frame: iOS makes it smaller under the finger
+    CGRect f = CGRectMake(c.x - z.width / 2, c.y - z.height / 2, z.width, z.height), s = [parts[i] convertRect:[parts[i] bounds] toView:b];
+    _in = UIEdgeInsetsMake(f.origin.y - s.origin.y, f.origin.x - s.origin.x, CGRectGetMaxY(s) - CGRectGetMaxY(f), CGRectGetMaxX(s) - CGRectGetMaxX(f));
+    _pill = [[UIImageView alloc] initWithImage:real.image]; _pill.tintColor = real.tintColor; _pill.contentMode = real.contentMode; _pill.userInteractionEnabled = NO; _pill.frame = f;
+    if (real.superview == b) [b insertSubview:_pill aboveSubview:real]; else [b insertSubview:_pill atIndex:MIN((NSUInteger)1, b.subviews.count)];
+    [self hide];
+    _x = c.x; _to = [_pan locationInView:b].x; _at = [self nearest:_to]; _tick = Tick(); _last = 0;
+    if (_at != i && !gFelt) { [_tick impactOccurred]; [_tick prepare]; }
+    _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(step:)]; _link.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
+    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+- (void)step:(CADisplayLink *)k {
+    if (!self.bar.window || [self segments].count != _parts.count) { Safe(^{ [self end:NO]; }); return; }
+    CFTimeInterval d = _last ? MIN(k.timestamp - _last, .05) : 1 / 120.; _last = k.timestamp;
+    _x += (_to - _x) * (1 - exp(-d / .045));
+    Safe(^{ [self put]; });
+}
+- (void)put {
+    NSInteger n = _parts.count, l = 0, r = 0;   // the outermost ones, whichever way the language runs
+    for (NSInteger i = 1; i < n; i++) { CGFloat m = CGRectGetMidX([self place:i]); if (m < CGRectGetMidX([self place:l])) l = i; if (m > CGRectGetMidX([self place:r])) r = i; }
+    CGFloat x = MIN(MAX(_x, CGRectGetMidX([self place:l])), CGRectGetMidX([self place:r])); _x = x;
+    NSInteger p = l, q = r;   // the choices on both sides of it: its width is between theirs
+    for (NSInteger i = 0; i < n; i++) { CGFloat m = CGRectGetMidX([self place:i]); if (m <= x && m > CGRectGetMidX([self place:p])) p = i; if (m >= x && m < CGRectGetMidX([self place:q])) q = i; }
+    CGRect a = [self place:p], z = [self place:q]; CGFloat way = CGRectGetMidX(z) - CGRectGetMidX(a), t = way > .5 ? (x - CGRectGetMidX(a)) / way : 0, w = a.size.width + (z.size.width - a.size.width) * t;
+    [UIView performWithoutAnimation:^{ self->_pill.frame = CGRectMake(x - w / 2, a.origin.y, w, a.size.height); }];
+}
+- (void)end:(BOOL)pick {
+    if (!_link) return;
+    [_link invalidate]; _link = nil; _tick = nil;
+    UISegmentedControl *b = self.bar; UIImageView *mine = _pill; NSInteger to = _at;
+    if (pick && b && to != b.selectedSegmentIndex && to >= 0 && to < (NSInteger)b.numberOfSegments) {
+        [UIView performWithoutAnimation:^{ b.selectedSegmentIndex = to; }];
+        [self hide];
+        UIAction *a = [b actionForSegmentAtIndex:to]; if (a) [b sendAction:a];
+        [b sendActionsForControlEvents:UIControlEventValueChanged];
+    }
+    NSInteger is = b.selectedSegmentIndex; NSArray *now = [self segments];
+    void (^done)(BOOL) = ^(BOOL f) { [mine removeFromSuperview]; for (UIView *v in self->_hid.allObjects) v.hidden = NO; [self->_hid removeAllObjects]; self->_pill = nil; self->_parts = nil; };
+    if (!b.window || !now || is < 0 || is >= (NSInteger)now.count) { done(YES); return; }
+    _parts = now; CGRect f = [self place:is];
+    [UIView animateWithDuration:.35 delay:0 usingSpringWithDamping:.82 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{ mine.frame = f; } completion:done];
+}
+@end
+
+static void Slide(UISegmentedControl *s) {
+    static char kSlide;
+    if (!On() || s.numberOfSegments < 2 || s.momentary || !Usual(object_getClass(s)) || Floating(s) || objc_getAssociatedObject(s, &kSlide)) return;
+    objc_setAssociatedObject(s, &kSlide, [[RGPillSlide alloc] initWithBar:s], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+%group Held
+%hook UISegmentedControl
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g { return [g.delegate isKindOfClass:RGPillSlide.class] ? YES : %orig; }
+%end
+%end
 
 %group Tapped
 %hook UISegmentedControl
@@ -173,7 +285,7 @@ static NSInteger Under(UISegmentedControl *s, NSSet<UITouch *> *t) {
     // An app's bar may be lower than iOS's: never rounder than a half circle.
     CGFloat half = self.bounds.size.height / 2;
     if (On() && half > 5 && self.layer.cornerRadius > half + .1) self.layer.cornerRadius = half;
-    Safe(^{ if (!Greys()) NoLines(self); Grey(self); });
+    Safe(^{ if (!Greys()) NoLines(self); Grey(self); Slide(self); });
 }
 %end
 %end
@@ -420,6 +532,7 @@ void RGStartChoices(void) {
         if (Takes(kinds, line, 2, "B") && Takes(kinds, line, 5, "i")) { gCanGrey = YES; %init(Greyed); }
         %init(Pages);
         if (Owns(any, @"touchesBegan:withEvent:") && Owns(any, @"touchesMoved:withEvent:") && Owns(any, @"touchesEnded:withEvent:") && Owns(any, @"touchesCancelled:withEvent:")) %init(Tapped);
+        if (Owns(any, @"gestureRecognizerShouldBegin:")) %init(Held);
     }
     if (class_getInstanceMethod(NSClassFromString(@"UIStepperHorizontalVisualElement"), @selector(layoutSubviews))) %init(Steppers);
     if (class_getInstanceMethod(NSClassFromString(@"UISegment"), NSSelectorFromString(@"_effectiveDisableShadow"))) %init(PillShadow);
