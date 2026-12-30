@@ -541,6 +541,7 @@ static void StartOpening(void) {
 // pictures are out of sight. Around it, where the new circle is larger, a view of ours presses it.
 @interface RGCloseRing : UIControl
 @property (nonatomic, weak) UIControl *button;
+@property (nonatomic, weak) UIView *stack;   // out of sight, and moved, for as long as our circle is there
 @end
 @implementation RGCloseRing
 - (void)press { [self.button sendActionsForControlEvents:UIControlEventTouchUpInside]; }
@@ -578,6 +579,24 @@ static void OutOfSight(UIView *v) {
     v.layer.mask = m;
 }
 
+// Photos turned while its share sheet is open: the same bar gets "X" and "Next" for the page with the pictures, and what stood
+// there upright has to go (until 0.3.52 our circle stayed over the title, and "Next" out of sight).
+static void NoCloseButton(UINavigationBar *bar, int depth, UIView *in) {
+    UIView *box = objc_getAssociatedObject(in, &kCloseKey);
+    if (box) {
+        UIView *stack = ((RGCloseRing *)box.subviews.lastObject).stack;
+        [UIView performWithoutAnimation:^{
+            [box removeFromSuperview];
+            if ([stack.layer.mask.name isEqualToString:@"RGHide"]) stack.layer.mask = nil;
+            if (stack && !CGAffineTransformIsIdentity(stack.transform)) stack.transform = CGAffineTransformIdentity;
+        }];
+        objc_setAssociatedObject(in, &kCloseKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [stack setNeedsLayout]; [in setNeedsLayout]; [bar setNeedsLayout];
+        return;
+    }
+    if (depth > 0) for (UIView *k in in.subviews) NoCloseButton(bar, depth - 1, k);
+}
+
 static void CloseButton(UIView *drop, CGFloat lower) {
     UINavigationBar *bar = BarIn(drop, 8);
     if (!bar || bar.effectiveUserInterfaceLayoutDirection != UIUserInterfaceLayoutDirectionLeftToRight) return;
@@ -590,7 +609,11 @@ static void CloseButton(UIView *drop, CGFloat lower) {
             if (k != cross && [k isKindOfClass:UIImageView.class] && ((UIImageView *)k).image && fabs(k.bounds.size.width - k.bounds.size.height) < 1 && k.bounds.size.width > 26 && k.bounds.size.width < 36) plate = (UIImageView *)k;
         if ([NSStringFromClass(u.class) isEqualToString:@"_UIButtonBarStackView"]) { stack = u; content = u.superview; break; }
     }
-    if (!cross || !plate || !button || !content) return;
+    if (!cross || !plate || !button || !content) {
+        CGSize w = drop.window.bounds.size;
+        if (w.width > w.height && w.height > 300 && w.height < 500 && Same(drop.bounds.size, w)) NoCloseButton(bar, 1, bar);   // the whole screen: the page with the pictures, not the sheet in the middle
+        return;
+    }
     UIView *box = objc_getAssociatedObject(content, &kCloseKey);
     if (!box) {
         box = [UIView new];
@@ -607,7 +630,7 @@ static void CloseButton(UIView *drop, CGFloat lower) {
         [box addSubview:g]; [box addSubview:x]; [box addSubview:ring];
         objc_setAssociatedObject(content, &kCloseKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    ((RGCloseRing *)box.subviews.lastObject).button = button;
+    ((RGCloseRing *)box.subviews.lastObject).button = button; ((RGCloseRing *)box.subviews.lastObject).stack = stack;
     CGFloat x = content.bounds.size.width - 16 - 22;
     CGPoint p = [plate.superview convertPoint:plate.center toView:content];
     CGAffineTransform t = stack.transform;
