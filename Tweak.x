@@ -164,13 +164,16 @@ static BOOL InPhoto(UIView *bar) {
 }
 
 // The page of Photos where the pictures to be shared are chosen. Only seen with the phone turned.
+static BOOL HasChild(UIViewController *v, Class c, int depth) {
+    if ([v isKindOfClass:c]) return YES;
+    if (depth > 0) for (UIViewController *k in v.childViewControllers) if (HasChild(k, c, depth - 1)) return YES;
+    return NO;
+}
 static BOOL Chooses(UIView *bar) {
     static Class c; if (!c) c = NSClassFromString(@"PUCarouselSharingViewController");
     if (!c || ![bar isKindOfClass:UINavigationBar.class] || bar.window.bounds.size.width < bar.window.bounds.size.height) return NO;
     UINavigationController *n = (UINavigationController *)((UINavigationBar *)bar).delegate; if (![n isKindOfClass:UINavigationController.class]) return NO;
-    UIViewController *v = n.topViewController; if ([v isKindOfClass:c]) return YES;
-    for (UIViewController *k in v.childViewControllers) if ([k isKindOfClass:c]) return YES;
-    return NO;
+    return HasChild(n.topViewController, c, 4);   // it is a part of the share sheet's own page there
 }
 
 static void HideBackground(UIView *bar, BOOL hide) {
@@ -1084,7 +1087,7 @@ static const CGFloat kGlassButton = 40, kBarMargin = 16, kTextPad = 14, kIconPad
 
 static BOOL NavOn(UINavigationBar *b) {
     // Photos draws the share sheet itself, and that one stays iOS's own (see RGShare.x).
-    if (IsClass(b, @"_UIActivityContentNavigationBar")) return NO;
+    if (IsClass(b, @"_UIActivityContentNavigationBar") && !Chooses(b)) return NO;
     return b && RG.enabled && RG.appOn && RG.navBars && !HasOwnColour(b.standardAppearance, b.barTintColor, b);
 }
 

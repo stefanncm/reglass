@@ -440,6 +440,16 @@ static void Row(UIView *cell) {
 // Behind the low sheet nothing is darker, behind the high one the page is, and through iOS's blur the sheet took that over: it changed
 // its colour on the way up (0.3.12). On the SE it is 34 37 42 low and 33 33 35 high. So: nearly that colour on top of the blur, always.
 static char kEvenKey;
+// Photos with the phone turned: the page with the pictures to choose from is one of these too, and black.
+static BOOL HoldsPictures(UIViewController *v, Class c, int depth) {
+    if ([v isKindOfClass:c]) return YES;
+    if (depth > 0) for (UIViewController *k in v.childViewControllers) if (HoldsPictures(k, c, depth - 1)) return YES;
+    return NO;
+}
+static BOOL Black(UIViewController *c) {
+    CGSize z = c.viewIfLoaded.window.bounds.size; Class p = NSClassFromString(@"PUCarouselSharingViewController");
+    return p && z.width > z.height && z.height < 500 && RG.navBars && RG.toolbars && HoldsPictures(c.navigationController.topViewController ?: c, p, 4);
+}
 static void EvenColour(UIViewController *c) {
     UIVisualEffectView *back = (UIVisualEffectView *)ViewOf(c, @"backgroundView"); if (![back isKindOfClass:UIVisualEffectView.class]) return;
     UIView *k = objc_getAssociatedObject(back, &kEvenKey); BOOL on = On();
@@ -454,6 +464,8 @@ static void EvenColour(UIViewController *c) {
     UIView *in = back.contentView;
     if (k.superview != in) { k.frame = in.bounds; k.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight; [in insertSubview:k atIndex:0]; }   // grows along inside iOS's own animation
     if (k.hidden == on) k.hidden = !on;
+    static char was; UIColor *grey = objc_getAssociatedObject(k, &was); if (!grey) { grey = k.backgroundColor; objc_setAssociatedObject(k, &was, grey, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    UIColor *want = Black(c) && k.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? UIColor.blackColor : grey; if (k.backgroundColor != want) k.backgroundColor = want;
 }
 
 %group Contents
