@@ -284,6 +284,8 @@ static CGRect Within(UIView *v, UIView *drop) {
     return f;
 }
 
+static void NoCloseButton(UINavigationBar *bar, int depth, UIView *in);
+static UINavigationBar *BarIn(UIView *v, int depth);
 static void RoundTop(UIView *drop) {
     static BOOL busy;
     UIView *home = drop.superview, *content = busy || !home ? nil : ViewOf(drop, @"contentView");
@@ -310,6 +312,7 @@ static void RoundTop(UIView *drop) {
             ((UIView *)objc_getAssociatedObject(drop, &kEdgeKey)).hidden = YES;
             Lift(drop, 0); Backing(drop, content, CGRectZero, kTop, NO); LowEdge(drop, CGRectZero, kTop, NO);
             [gSheets removeObject:drop];
+            if (all.width > all.height && Shares(drop)) { UINavigationBar *bar = BarIn(drop, 8); if (bar) NoCloseButton(bar, 1, bar); }   // turned: Photos' page with the pictures
             return;
         }
         if (!old) objc_setAssociatedObject(drop, &kOldKey, @[ cut, @(l.cornerRadius), @(l.maskedCorners), @(l.masksToBounds), l.cornerCurve ?: kCACornerCurveCircular ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -468,10 +471,35 @@ static void EvenColour(UIViewController *c) {
     UIColor *want = Black(c) && k.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? UIColor.blackColor : grey; if (k.backgroundColor != want) k.backgroundColor = want;
 }
 
+// iOS may lay the sheet out only once before it slides in, when the list isn't in it yet, and the next time when it stands still (Photos
+// with the phone turned): it got its look .6 s late. So the page itself says that it is there, and before the next picture is drawn its sheet gets it.
+static __weak UIViewController *sNewPage; static int sNewTries, sCaught;
+static void NewPage(UIViewController *c) {
+    static char kSeen; UIView *v = c.viewIfLoaded; if (!v || !On() || sNewPage == c) return;
+    CGSize z = UIScreen.mainScreen.bounds.size; NSNumber *way = @(z.width > z.height); if ([objc_getAssociatedObject(c, &kSeen) isEqual:way]) return;
+    objc_setAssociatedObject(c, &kSeen, way, OBJC_ASSOCIATION_RETAIN_NONATOMIC); sNewPage = c; sNewTries = 0;
+}
+static void CatchPage(void) {
+    UIViewController *c = sNewPage; if (!c) return;
+    if (sNewTries++ > 60) { sNewPage = nil; return; }
+    static Class d; if (!d) d = NSClassFromString(@"UIDropShadowView");
+    UIView *drop = c.viewIfLoaded.window ? c.view.superview : nil; while (drop && ![drop isKindOfClass:d]) drop = drop.superview;
+    if (!drop) return;
+    if ([gSheets containsObject:drop]) { sNewPage = nil; return; }
+    if (![objc_getAssociatedObject(drop, &kShareKey) boolValue]) { UIView *in = ViewOf(drop, @"contentView"); if (in && [c.view isDescendantOfView:in] && !Hosts(in, 10)) objc_setAssociatedObject(drop, &kShareKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    [UIView performWithoutAnimation:^{ RoundTop(drop); }];
+    if ([gSheets containsObject:drop]) {
+        // iOS lets its own small corners change during the way up, which would cover ours until the end.
+        UIView *in = ViewOf(drop, @"contentView");
+        for (UIView *v in @[ in ?: drop, in.superview ?: drop ]) for (NSString *k in v.layer.animationKeys.copy) if ([k hasPrefix:@"cornerRadius"]) [v.layer removeAnimationForKey:k];
+        sCaught++; sNewPage = nil; if (RGRecording) RGRec(@"share sheet: has its look before it slides in"); }
+}
+
 %group Contents
 %hook UIActivityContentViewController
 - (void)viewDidLayoutSubviews {
     %orig;
+    Safe(^{ NewPage((UIViewController *)self); });
     Safe(^{ EvenColour((UIViewController *)self); });
     Safe(^{ for (UIView *k in ViewOf(self, @"activityCollectionView").subviews) Row(k); });
 }
@@ -609,11 +637,7 @@ static void CloseButton(UIView *drop, CGFloat lower) {
             if (k != cross && [k isKindOfClass:UIImageView.class] && ((UIImageView *)k).image && fabs(k.bounds.size.width - k.bounds.size.height) < 1 && k.bounds.size.width > 26 && k.bounds.size.width < 36) plate = (UIImageView *)k;
         if ([NSStringFromClass(u.class) isEqualToString:@"_UIButtonBarStackView"]) { stack = u; content = u.superview; break; }
     }
-    if (!cross || !plate || !button || !content) {
-        CGSize w = drop.window.bounds.size;
-        if (w.width > w.height && w.height > 300 && w.height < 500 && Same(drop.bounds.size, w)) NoCloseButton(bar, 1, bar);   // the whole screen: the page with the pictures, not the sheet in the middle
-        return;
-    }
+    if (!cross || !plate || !button || !content) return;
     UIView *box = objc_getAssociatedObject(content, &kCloseKey);
     if (!box) {
         box = [UIView new];
@@ -1018,6 +1042,7 @@ static void StartSheet(void) {
     %init(Sheet);
     if (NSClassFromString(@"UIDimmingView")) %init(Dim);
     CFRunLoopObserverRef o = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 1000008, ^(CFRunLoopObserverRef ob, CFRunLoopActivity a) {
+        if (sNewPage) Safe(^{ CatchPage(); });
         if (!gSheets.count) return;
         for (UIView *d in gSheets.allObjects) if (d.window) Safe(^{ HelperPage(d); if (!Shares(d)) GlassRows(d); });
         for (UIView *d in gSheets.allObjects) if (d.window && ((UIView *)objc_getAssociatedObject(d, &kEdgeKey)).superview == d) Safe(^{
@@ -1093,7 +1118,7 @@ NSString *RGSheetNote(UIView *d) {
         UINavigationBar *bar = BarIn(d, 8);
         UIView *head = FindKind(bar, NSClassFromString(@"LPCaptionBarView"), 8), *pic = FindKind(head, NSClassFromString(@"LPImageView"), 6);
         [s appendFormat:@"\nround buttons off %d first card %@", sNoRounds, sFirstCard];
-        [s appendFormat:@"\nshare: opened %d sheet %@ floats %.2f safe %.0f scale %.3f header %d options %d picture {%.0f %.0f}\n%@", sOpened, NSStringFromClass(SheetOf(((NSHashTable *)objc_getAssociatedObject(d, &kListKey)).anyObject).class), Floats(d, all), d.window.safeAreaInsets.top, d.layer.sublayerTransform.m11, head != nil,
+        [s appendFormat:@"\nshare: caught %d opened %d sheet %@ floats %.2f safe %.0f scale %.3f header %d options %d picture {%.0f %.0f}\n%@", sCaught, sOpened, NSStringFromClass(SheetOf(((NSHashTable *)objc_getAssociatedObject(d, &kListKey)).anyObject).class), Floats(d, all), d.window.safeAreaInsets.top, d.layer.sublayerTransform.m11, head != nil,
             FindKind(head, NSClassFromString(@"LPCaptionBarButtonView"), 6) != nil, pic.bounds.size.width, pic.bounds.size.height, bar ? RGDescribeView(bar) : @"no bar"];   // first: the lists after it are long
     }
     [s appendString:@"\n"];
