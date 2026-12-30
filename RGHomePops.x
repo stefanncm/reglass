@@ -40,43 +40,51 @@ static void Order(void) {
 
 // MARK: + and Done
 
+// Round, as wished (the plates of iOS are flat capsules): a sign on glass, or on a colour for the one that finishes.
+// Used by the Customise page of the wallpaper as well, so that all of them have the same size.
 static char kPill;
-static void Pill(UIButton *b) {
-    if (!On() || ![b isKindOfClass:UIButton.class] || b.bounds.size.width < 30 || b.bounds.size.height < 18) return;
-    BOOL plus = [NSStringFromClass(b.class) containsString:@"WidgetButton"];
-    NSString *title = Of(b, @"content");
-    if (![title isKindOfClass:NSString.class] || !title.length) title = [[NSBundle bundleForClass:UIApplication.class] localizedStringForKey:@"Done" value:@"Done" table:nil];
+void RGRoundSign(UIView *b, NSString *sign, UIColor *fill) {
+    if (![b isKindOfClass:UIButton.class] || b.bounds.size.width < 30 || b.bounds.size.height < 18) return;
     UIView *box = objc_getAssociatedObject(b, &kPill);
     if (!box) {
-        Counted();
         box = [UIView new];
         box.userInteractionEnabled = NO; box.isAccessibilityElement = NO; box.accessibilityElementsHidden = YES;
         box.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-        UIView *what;
-        if (plus) {
-            UIImageView *i = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"paintbrush.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightMedium]]];
-            i.contentMode = UIViewContentModeCenter; i.tintColor = UIColor.whiteColor; what = i;
-        } else {
-            UILabel *l = [UILabel new];
-            l.textColor = UIColor.whiteColor; l.textAlignment = NSTextAlignmentCenter; l.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
-            l.adjustsFontSizeToFitWidth = YES; l.minimumScaleFactor = .6; what = l;
-        }
-        [box addSubview:[[RGGlassView alloc] initWithStyle:RGStyleGlass]]; [box addSubview:what];
+        UIImageView *i = [UIImageView new];
+        i.contentMode = UIViewContentModeCenter; i.tintColor = UIColor.whiteColor;
+        [box addSubview:[[RGGlassView alloc] initWithStyle:RGStyleGlass]]; [box addSubview:i];
         objc_setAssociatedObject(b, &kPill, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (plus) RGIconsMenu(b);
     CGRect r = CGRectZero;   // iOS's plate: the button is larger, for the finger
-    for (NSString *k in @[ @"materialView", @"backgroundView" ]) {
+    for (NSString *k in @[ @"backgroundColorView", @"materialView", @"backgroundView" ]) {
         UIView *v = ViewIn(b, k);
         if (v.superview && v.bounds.size.height > 18 && (CGRectIsEmpty(r) || v.bounds.size.height < r.size.height - .5)) r = [v.superview convertRect:v.frame toView:b];
     }
     if (CGRectIsEmpty(r)) r = b.bounds;
+    CGSize z = UIScreen.mainScreen.bounds.size;
+    CGFloat d = MAX(z.width, z.height) / MAX(1, MIN(z.width, z.height)) > 1.9 ? 40 : 30;   // no room above them on a phone with a Home button
+    r = CGRectMake(CGRectGetMidX(r) - d / 2, CGRectGetMidY(r) - d / 2, d, d);
     [UIView performWithoutAnimation:^{
         for (UIView *k in b.subviews) if (k != box) OutOfSight(k);
+        if (b.clipsToBounds) b.clipsToBounds = NO;
         if (box.superview != b) [b addSubview:box]; else if (b.subviews.lastObject != box) [b bringSubviewToFront:box];
-        if (!CGRectEqualToRect(box.frame, r)) { box.frame = r; box.subviews[0].frame = box.bounds; box.subviews[1].frame = plus ? box.bounds : CGRectInset(box.bounds, 8, 0); }
-        if (!plus) ((UILabel *)box.subviews[1]).text = title;
+        RGGlassView *g = (RGGlassView *)box.subviews[0]; UIImageView *i = (UIImageView *)box.subviews[1];
+        if (g.fill != fill && ![g.fill isEqual:fill]) g.fill = fill;
+        if (![box.layer.name isEqualToString:sign]) {
+            box.layer.name = sign;
+            i.image = [UIImage systemImageNamed:sign withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:d * .42 weight:UIImageSymbolWeightMedium]];
+        }
+        if (!CGRectEqualToRect(box.frame, r)) { box.frame = r; g.frame = i.frame = box.bounds; }
     }];
+}
+UIColor *RGFinishBlue(void) { return [UIColor.systemBlueColor resolvedColorWithTraitCollection:[UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleDark]]; }
+
+static void Pill(UIButton *b) {
+    if (!On() || ![b isKindOfClass:UIButton.class]) return;
+    BOOL plus = [NSStringFromClass(b.class) containsString:@"WidgetButton"];
+    if (!objc_getAssociatedObject(b, &kPill)) Counted();
+    if (plus) RGIconsMenu(b);
+    RGRoundSign(b, plus ? @"paintbrush.fill" : @"checkmark", plus ? nil : RGFinishBlue());
 }
 
 // MARK: the page with the widgets

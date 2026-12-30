@@ -116,6 +116,8 @@ NSString *RGHomePopsNote(void);
 // RGIcons.m: icon styles and the Customise sheet, in SpringBoard
 void RGStartIcons(void);
 void RGRefreshIcons(void);                      // after a settings change
+void RGRoundSign(UIView *b, NSString *sign, UIColor *fill);   // in place of what iOS shows in it; no fill: glass
+UIColor *RGFinishBlue(void);
 void RGIconsMenu(UIButton *plus);               // + opens a menu
 UIColor *RGIconFolderColour(void);              // behind a closed folder's icons; nil: as usual
 void RGIconWidgetTone(UIView *widget, NSString *app);   // Clear and Tinted

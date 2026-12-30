@@ -56,36 +56,10 @@ static void OutOfSight(UIView *v) {
 
 // MARK: Cancel and Done
 
-static char kPill;
-static void Pill(UIView *b) {
-    if (![b isKindOfClass:UIButton.class] || b.bounds.size.width < 30 || b.bounds.size.height < 18) return;
-    NSString *title = [b.class respondsToSelector:NSSelectorFromString(@"editingTitledButtonTitle")] ? ((id (*)(id, SEL))objc_msgSend)(b.class, NSSelectorFromString(@"editingTitledButtonTitle")) : nil;
-    if (![title isKindOfClass:NSString.class] || !title.length) return;
-    UIView *box = objc_getAssociatedObject(b, &kPill);
-    if (!box) {
-        box = [UIView new];
-        box.userInteractionEnabled = NO; box.isAccessibilityElement = NO; box.accessibilityElementsHidden = YES;
-        box.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-        RGGlassView *g = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
-        UILabel *l = [UILabel new];
-        l.textColor = UIColor.whiteColor; l.textAlignment = NSTextAlignmentCenter; l.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-        l.adjustsFontSizeToFitWidth = YES; l.minimumScaleFactor = .6; l.baselineAdjustment = UIBaselineAdjustmentAlignCenters;
-        [box addSubview:g]; [box addSubview:l];
-        objc_setAssociatedObject(b, &kPill, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    // iOS's plate is smaller than the button, which also takes touches around it.
-    CGRect r = CGRectZero;
-    for (NSString *k in @[ @"backgroundColorView", @"materialView", @"backgroundView" ]) {
-        UIView *v = ViewIn(b, k);
-        if (v.superview && v.bounds.size.height > 18 && (CGRectIsEmpty(r) || v.bounds.size.height < r.size.height - .5)) r = [v.superview convertRect:v.frame toView:b];
-    }
-    if (CGRectIsEmpty(r)) r = b.bounds;
-    [UIView performWithoutAnimation:^{
-        for (UIView *k in b.subviews) if (k != box) OutOfSight(k);
-        if (box.superview != b) [b addSubview:box]; else if (b.subviews.lastObject != box) [b bringSubviewToFront:box];
-        if (!CGRectEqualToRect(box.frame, r)) { box.frame = r; box.subviews[0].frame = box.bounds; box.subviews[1].frame = CGRectInset(box.bounds, 8, 0); }
-        ((UILabel *)box.subviews[1]).text = title;
-    }];
+// A cross on glass and a check mark on blue; "Next", where there is another page, is an arrow.
+static void Pill(UIView *b, BOOL cancel) {
+    if (cancel) RGRoundSign(b, @"xmark", nil);
+    else RGRoundSign(b, [NSStringFromClass(b.class) containsString:@"Next"] ? @"chevron.forward" : @"checkmark", RGFinishBlue());
 }
 
 // MARK: the page
@@ -200,7 +174,7 @@ static RGPosterPage *sPage;
     [CATransaction commit];
     CGFloat a = [self covered] || !RGClockResizes() ? 0 : 1;
     if (fabs(_grip.alpha - a) > .01) [UIView animateWithDuration:.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{ self->_grip.alpha = a; } completion:nil];
-    for (NSString *k in @[ @"cancelButton", @"acceptButton" ]) Pill(ViewIn(self.root, k));
+    Pill(ViewIn(self.root, @"cancelButton"), YES); Pill(ViewIn(self.root, @"acceptButton"), NO);
     UIButton *done = (UIButton *)ViewIn(self.root, @"acceptButton");
     if ([done isKindOfClass:UIControl.class] && done != _done) { _done = done; [done addTarget:self action:@selector(keep) forControlEvents:UIControlEventTouchUpInside]; }
     if (RGClockMorphs()) {
