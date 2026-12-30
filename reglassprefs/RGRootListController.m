@@ -21,6 +21,20 @@ static UISlider *FindSlider(UIView *v) {
 
 @implementation RGRootListController
 
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    // Match iOS 27: blue sliders, green switches.
+    self.view.tintColor = UIColor.systemBlueColor;
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+    if ([super respondsToSelector:@selector(tableView:willDisplayCell:forRowAtIndexPath:)])
+        [super tableView:tableView willDisplayCell:cell forRowAtIndexPath:indexPath];
+    // Force green on every switch, overriding whatever the system picked.
+    UISwitch *s = [cell.accessoryView isKindOfClass:UISwitch.class] ? (UISwitch *)cell.accessoryView : nil;
+    if (s) s.onTintColor = UIColor.systemGreenColor;
+}
+
 - (NSArray *)specifiers {
     if (!_specifiers) {
         PSSpecifier *spec = [self respondsToSelector:@selector(specifier)] ? [self specifier] : nil;
