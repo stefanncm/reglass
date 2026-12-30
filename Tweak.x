@@ -3660,6 +3660,20 @@ static void StartHelperPages(void) {
             StartTurnCounter();
             if (RG.alerts) RGStartAlerts();
             if (RG.menus) RGStartMenus();
+            RGStartAppRecorder(^{   // how this page is built, for the report
+                NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s screenshots\n", RG_VERSION];
+                for (UIWindow *w in [UIApplication.sharedApplication valueForKey:@"windows"]) if (!w.hidden) {
+                    [s appendFormat:@"\n-- %@\n%@", NSStringFromClass(w.class), RGDescribeView(w)];
+                    NSMutableArray<UIView *> *look = [NSMutableArray arrayWithObject:w];
+                    for (NSUInteger i = 0; i < look.count && i < 4000; i++) {
+                        UIView *v = look[i]; [look addObjectsFromArray:v.subviews];
+                        NSArray<UIBarButtonItem *> *items = [v isKindOfClass:UIToolbar.class] ? ((UIToolbar *)v).items : nil;
+                        if ([v isKindOfClass:UINavigationBar.class]) { UINavigationItem *n = ((UINavigationBar *)v).topItem; items = [n.leftBarButtonItems ?: @[] arrayByAddingObjectsFromArray:n.rightBarButtonItems ?: @[]]; }
+                        for (UIBarButtonItem *b in items) [s appendFormat:@"item %@ in %@: title %@ image %@ action %@ target %@ menu %d custom %@ enabled %d\n", NSStringFromClass(b.class), NSStringFromClass(v.class), b.title, b.image, b.action ? NSStringFromSelector(b.action) : @"-", NSStringFromClass([b.target class]), b.menu != nil, NSStringFromClass(b.customView.class), b.enabled];
+                    }
+                }
+                return (NSString *)s;
+            });
             // iOS keeps it in memory over a respring, with the old Reglass in it: while nobody sees it, it ends and is started anew when needed.
             int fresh;
             notify_register_dispatch(kRGUpdated, &fresh, dispatch_get_main_queue(), ^(int t) { if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) exit(0); RGLoadSettings(); });
