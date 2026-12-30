@@ -1,6 +1,6 @@
-// A screenshot in Photos. Measured on iOS 27.0.1 (SE): as long as the buttons are there it stands between them, 18 points from them and
-// from the small pictures, with round corners; a tap takes the buttons away and lets it fill the screen. Other pictures and videos
-// keep the whole screen, also those of the same shape. iOS 17 lays each picture out in a rectangle that is asked for by
+// A screenshot or a screen recording in Photos. Measured on iOS 27.0.1 (SE): as long as the buttons are there it stands between them, 18 points from them and
+// from the small pictures, with round corners; a tap takes the buttons away and lets it fill the screen. What a camera took
+// keeps the whole screen, also with the same shape. iOS 17 lays each picture out in a rectangle that is asked for by
 // name: it is told another one, and zooming, swiping and the way from and to the grid follow by themselves.
 #import "RGShared.h"
 #import <objc/message.h>
@@ -44,9 +44,10 @@ static BOOL Zoomed(UIViewController *c) {
     UIView *v = Of(Of(c, @"_userTransformTileViewControllerForCurrentAsset"), @"userTransformView");
     return [v respondsToSelector:NSSelectorFromString(@"isZoomedOut")] && !Yes(v, @"isZoomedOut");
 }
-static BOOL Screenshot(id asset) {
-    if ([asset respondsToSelector:NSSelectorFromString(@"px_isScreenshot")]) return Yes(asset, @"px_isScreenshot");
-    return [Of(asset, @"mediaType") integerValue] == 1 && [Of(asset, @"mediaSubtypes") unsignedLongLongValue] & 4;
+static BOOL OfScreen(id asset) {   // a screenshot or a recording of the screen; never what a camera took, whatever its shape
+    if (Yes(asset, @"px_isScreenshot") || Yes(asset, @"px_isScreenRecording")) return YES;
+    NSInteger kind = [Of(asset, @"mediaType") integerValue]; unsigned long long sub = [Of(asset, @"mediaSubtypes") unsignedLongLongValue];
+    return (kind == 1 && sub & 1ULL << 2) || (kind == 2 && sub & 1ULL << 19);
 }
 
 // The place of one picture in its page, or nothing if it keeps iOS's.
@@ -56,7 +57,7 @@ static CGRect Place(PUOneUpTilingLayout *l, id path, CGRect page) {
     UIWindow *w0 = c.viewIfLoaded.window ?: c.navigationController.viewIfLoaded.window;   // while it opens from the grid it isn't in one yet
     if (!w0) return CGRectNull;
     CGSize z = page.size; if (z.width < 300 || z.width > 500 || z.height < z.width * 1.5 || fabs(z.height - w0.bounds.size.height) > 1) return CGRectNull;   // upright, and the whole screen
-    if (!Fits(c) || [l _isShowingInfoPanelForItemAtIndexPath:path] || !Screenshot(Of([c _assetReferenceAtIndexPath:path layout:l], @"asset"))) return CGRectNull;
+    if (!Fits(c) || [l _isShowingInfoPanelForItemAtIndexPath:path] || !OfScreen(Of([c _assetReferenceAtIndexPath:path layout:l], @"asset"))) return CGRectNull;
     double shape = [c layout:l aspectRatioForItemAtIndexPath:path]; if (!(shape > .1 && shape < 1)) return CGRectNull;
     UIEdgeInsets safe = w0.safeAreaInsets; UINavigationBar *bar = c.navigationController.navigationBar;
     CGFloat top = bar.window && bar.frame.origin.y > 10 && bar.frame.size.height < 60 ? CGRectGetMaxY(bar.frame) : safe.top + 44;   // the glass ends two points above the end of the bar
