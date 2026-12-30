@@ -1764,7 +1764,7 @@ static void SetTitleShift(UIView *v, CGFloat dx) {
     [UIView performWithoutAnimation:^{
         [CATransaction begin]; [CATransaction setDisableActions:YES];
         if ([v isKindOfClass:UILabel.class]) Move(v, dx, 0);
-        else v.layer.sublayerTransform = CATransform3DMakeTranslation(dx, 0, 0);
+        else v.layer.sublayerTransform = CATransform3DMakeTranslation(dx, v.layer.sublayerTransform.m42, 0);
         [CATransaction commit];
     }];
     objc_setAssociatedObject(v, &kTitleKey, fabs(dx) > .1 ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1775,6 +1775,7 @@ static UIView *DateTitle(UIView *v, int depth) {
     if (depth > 0) for (UIView *k in v.subviews) { UIView *t = DateTitle(k, depth - 1); if (t) return t; }
     return nil;
 }
+static BOOL Sideways(UIView *bar);
 // The glass behind a photo's date. It sits in the title, so it comes and goes with it. 161 points wide on the SE, about as wide on
 // the 16 Pro Max; less here, as iOS 17 has "Edit" beside it.
 static void DateGlass(UIView *t, UIView *content, UINavigationBar *bar, BOOL on, CGFloat end, CGFloat limit) {
@@ -1784,7 +1785,7 @@ static void DateGlass(UIView *t, UIView *content, UINavigationBar *bar, BOOL on,
     for (UILabel *l in t.subviews) if ([l isKindOfClass:UILabel.class] && !l.hidden && !Blank(l.text)) { CGFloat w = MIN([l sizeThatFits:CGSizeMake(400, 60)].width, l.bounds.size.width), m = l.center.x; from = MIN(from, m - w / 2); to = MAX(to, m + w / 2); }
     if (to - from < 4) { if (g) Hide(g, YES); return; }
     CGFloat mid = (from + to) / 2, x = [t convertPoint:CGPointMake(mid, 0) toView:content].x;
-    CGFloat room = 2 * MIN(x - end, limit - x), w = MAX(MIN(160, room), to - from + 24), h = MIN(42, MAX(content.bounds.size.height, 32));
+    CGFloat room = 2 * MIN(x - end, limit - x), w = MAX(MIN(160, room), to - from + 24), h = MIN(Sideways(bar) ? 44 : 42, MAX(content.bounds.size.height, 32));
     if (!g) {
         g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; g.userInteractionEnabled = NO;
         objc_setAssociatedObject(t, &key, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1794,6 +1795,20 @@ static void DateGlass(UIView *t, UIView *content, UINavigationBar *bar, BOOL on,
     [UIView performWithoutAnimation:^{ Place(g, CGRectMake(mid - w / 2, (t.bounds.size.height - h) / 2, w, h)); [g layoutIfNeeded]; }];
 }
 
+static char kTwoKey;
+static BOOL Sideways(UIView *bar);
+static void TitleDown(UIView *v, UIView *date, BOOL side) {   // the date goes down with the buttons, and has its two lines
+    CATransform3D t = v.layer.sublayerTransform; CGFloat y = side ? 21 : 0;
+    if (!Same(t.m42, y)) { t.m42 = y; [CATransaction begin]; [CATransaction setDisableActions:YES]; v.layer.sublayerTransform = t; [CATransaction commit]; }
+    if (!date || (objc_getAssociatedObject(date, &kTwoKey) != nil) == side) return;
+    objc_setAssociatedObject(date, &kTwoKey, side ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    SEL set = @selector(setVerticalSizeClass:), all = @selector(performChanges:); if (![date respondsToSelector:set] || ![date respondsToSelector:all]) return;
+    __weak UIView *weak = date;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIView *d = weak; if (!d) return; NSInteger c = d.traitCollection.verticalSizeClass;
+        TRY(((void (*)(id, SEL, id))objc_msgSend)(d, all, ^{ ((void (*)(id, SEL, NSInteger))objc_msgSend)(d, set, c); }));
+    });
+}
 static void ShiftTitle(UIView *content, UINavigationBar *bar) {
     if (!content || !IsClass(content, @"_UINavigationBarContentView")) return;
     BOOL on = NavOn(bar) && content.effectiveUserInterfaceLayoutDirection != UIUserInterfaceLayoutDirectionRightToLeft;
@@ -1839,7 +1854,7 @@ static void ShiftTitle(UIView *content, UINavigationBar *bar) {
             if (need > 0 && need < 60 && left > 0) dx = MAX(0, MIN(need, limit - left - g.size.width));
         }
         if (dx || moved) SetTitleShift(v, dx);
-        if (gPhotos && IsClass(v, @"_UINavigationBarTitleControl")) { UIView *t = DateTitle(v, 3); if (t) DateGlass(t, content, bar, on, end > 0 ? end + 8 : kBarMargin, limit); }
+        if (gPhotos && IsClass(v, @"_UINavigationBarTitleControl")) { UIView *t = DateTitle(v, 3); TitleDown(v, t, on && Sideways(bar)); if (t) DateGlass(t, content, bar, on, end > 0 ? end + 8 : kBarMargin, limit); }
     }
 }
 
@@ -1952,6 +1967,8 @@ static void LookAgain(UIStackView *stack) {
     });
 }
 
+static BOOL Sideways(UIView *bar);
+static void SideButtons(UIView *host, NSArray<UIView *> *views, UIView *bar);
 static void LayoutStack(UIStackView *stack) {
     UIView *bar = ButtonBar(stack, 6);
     if (!bar) return;
@@ -1967,7 +1984,8 @@ static void LayoutStack(UIStackView *stack) {
         if (stack.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft) leading = !leading;
         for (UIView *v in stack.arrangedSubviews) Platter(v, on, leading && v == stack.arrangedSubviews.firstObject);
     }
-    BOOL all = GlassButtons(stack, stack.arrangedSubviews, bar, on, nav ? 0 : ToolbarLift((UIToolbar *)bar));
+    BOOL all = NO; if (nav && on && Sideways(bar)) SideButtons(stack, stack.arrangedSubviews, bar);
+    else all = GlassButtons(stack, stack.arrangedSubviews, bar, on, nav ? 0 : ToolbarLift((UIToolbar *)bar));
     for (UIView *v in stack.arrangedSubviews) {
         if (IsClass(v, @"_UIButtonBarButton") || (v.subviews.count && (!HasOwnLook(v) || objc_getAssociatedObject(v, &kPillKey)))) TintButton(v, bar, on);
         BOOL text = NO;
@@ -1989,12 +2007,46 @@ static void LayoutStack(UIStackView *stack) {
 @property (nonatomic) BOOL backButtonMaskEnabled;
 @end
 
+// One photo with the phone turned. iOS 27 (SE): back alone, share and the heart together, the date, and Edit, "i", the bin and the dots together,
+// 44 high and 20 from the sides; symbols 54 apart. iOS 17 has them at the very top and far apart. (The buttons that don't belong there
+// have left the lists before, see RGPhoto.x.)
+static const CGFloat kSideHigh = 44, kSideDown = 21, kSideStep = 54;
+CGFloat RGSideMargin(UIView *v) { UIEdgeInsets s = v.window.safeAreaInsets; return MAX(20, MAX(s.left, s.right) - 3); }
+static BOOL Sideways(UIView *bar) {
+    CGSize z = bar.window.bounds.size;
+    return z.width > z.height && z.height < 500 && RG.toolbars && [bar isKindOfClass:UINavigationBar.class] && InPhoto(bar) && NavOn((UINavigationBar *)bar) && bar.effectiveUserInterfaceLayoutDirection != UIUserInterfaceLayoutDirectionRightToLeft;
+}
+static void SideButtons(UIView *host, NSArray<UIView *> *views, UIView *bar) {
+    NSMutableArray<RGGlassView *> *pool = GlassPool(host); NSMutableArray<UIView *> *all = [NSMutableArray new];
+    for (UIView *v in views) if (!v.hidden && (v.alpha > .01 || Gone(v)) && v.bounds.size.width > 4 && (IsClass(v, @"_UIButtonBarButton") || v.subviews.count)) [all addObject:v];
+    [all sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) { return a.center.x < b.center.x ? NSOrderedAscending : NSOrderedDescending; }];
+    NSUInteger n = all.count; if (!n || n > 8) { for (RGGlassView *g in pool) Hide(g, YES); return; }
+    CGRect q[n]; CGFloat slot[n], sum = 0; BOOL word = NO;
+    for (NSUInteger i = 0; i < n; i++) {
+        BOOL t = NO; q[i] = RowGlyphs(all[i], host, YES, &t); if (CGRectIsNull(q[i])) q[i] = all[i].bounds;
+        slot[i] = t ? q[i].size.width + 28 : kSideStep; sum += slot[i]; if (t) word = YES;
+    }
+    CGFloat w = n == 1 && !word ? kSideHigh : sum - 6, wide = bar.bounds.size.width, m = RGSideMargin(bar);
+    BOOL first = [host convertPoint:all[0].center toView:bar].x < wide / 2;
+    CGFloat x = [bar convertPoint:CGPointMake(first ? m + kSideHigh + 12 : wide - m - w, 0) toView:host].x, at = n == 1 ? x + (w - slot[0]) / 2 : x - 3, mid = all[0].center.y;
+    for (NSUInteger i = 0; i < n; i++) {
+        UIView *v = all[i]; CGFloat dy = CGRectGetMidY(v.bounds) - CGRectGetMidY(q[i]); if (fabs(dy) > 14) dy = 0; if (q[i].size.height > 29) dy -= 1;
+        Move(v, at + slot[i] / 2 - (v.center.x - v.bounds.size.width / 2 + CGRectGetMidX(q[i])), dy + mid - v.center.y + kSideDown);
+        at += slot[i];
+    }
+    RGGlassView *g = pool.firstObject; BOOL fresh = !g || g.hidden; if (!g) { g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; [pool addObject:g]; }
+    if (g.superview != host) [host insertSubview:g atIndex:0];
+    Hide(g, NO); g.fill = nil; CGRect to = CGRectMake(x, mid - kSideHigh / 2 + kSideDown, w, kSideHigh);
+    if (fresh) [UIView performWithoutAnimation:^{ g.frame = to; [g layoutIfNeeded]; }]; else Place(g, to);
+    for (NSUInteger i = 1; i < pool.count; i++) Hide(pool[i], YES);
+}
+
 // The back button isn't in a stack: it sits in the bar's content view. Its glass goes inside the
 // button, so both move together when a page slides in.
 static void LayoutBackButton(UIView *content) {
     UINavigationBar *bar = (UINavigationBar *)Ancestor(content, UINavigationBar.class, 4);
     if (!bar) return;
-    BOOL on = NavOn(bar);
+    BOOL on = NavOn(bar), side = on && Sideways(bar); CGFloat edge = side ? RGSideMargin(bar) : kBarMargin, down = side ? kSideDown : 0;
     for (UIView *v in content.subviews) {
         // One that is still invisible counts too: iOS lays the bar out before a page slides in and not
         // again until it is there, and the arrow stood beside its circle all the time (0.2.6).
@@ -2009,14 +2061,15 @@ static void LayoutBackButton(UIView *content) {
         if (CGRectIsNull(u)) { gFaded = YES; u = Glyphs(v, v, &text); gFaded = NO; }
         if (CGRectIsNull(u) || u.size.width < 2) continue;
         if ([v respondsToSelector:@selector(backButtonMaskEnabled)] && [v respondsToSelector:@selector(setBackButtonMaskEnabled:)] && [(RGBackButton *)v backButtonMaskEnabled]) [(RGBackButton *)v setBackButtonMaskEnabled:NO];
-        CGFloat h = MIN(kGlassButton, MAX(32, content.bounds.size.height)), w = text ? u.size.width + 2 * kIconPad : h;
+        CGFloat h = side ? kSideHigh : MIN(kGlassButton, MAX(32, content.bounds.size.height)), w = text ? u.size.width + 2 * kIconPad : h;
         CGFloat dy = text ? 0 : CGRectGetMidY(v.bounds) - CGRectGetMidY(u);
         if (fabs(dy) < 2.5 || fabs(dy) > 14) dy = 0;
         CGRect r = CGRectMake(CGRectGetMidX(u) - w / 2, CGRectGetMidY(v.bounds) - h / 2 - dy, w, h);   // moves with the button
         CGFloat x = v.center.x - v.bounds.size.width / 2;
         BOOL rtl = v.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-        CGFloat dx = rtl ? content.bounds.size.width - kBarMargin - (x + CGRectGetMaxX(r)) : kBarMargin - (x + CGRectGetMinX(r));
+        CGFloat dx = rtl ? content.bounds.size.width - edge - (x + CGRectGetMaxX(r)) : edge - (x + CGRectGetMinX(r));
         if (fabs(dx) > 40) dx = 0;
+        dy += down;
         RGGlassView *g = pool.firstObject;
         BOOL fresh = !g;
         if (fresh || v.alpha < .01) [UIView performWithoutAnimation:^{ Move(v, dx, dy); }]; else Move(v, dx, dy);
@@ -2615,6 +2668,12 @@ static void LookAtBar(UIViewController *photo) {
 - (void)viewDidAppear:(BOOL)a { %orig; TRY(LookAtBar((UIViewController *)self)); }
 - (void)viewWillDisappear:(BOOL)a { %orig; TRY(LookAtBar((UIViewController *)self)); }
 - (void)viewDidDisappear:(BOOL)a { %orig; TRY(LookAtBar((UIViewController *)self)); }
+%end
+%end
+
+%group DateLines
+%hook PXNavigationTitleView
+- (void)setVerticalSizeClass:(NSInteger)c { %orig(c == UIUserInterfaceSizeClassCompact && objc_getAssociatedObject(self, &kTwoKey) ? UIUserInterfaceSizeClassRegular : c); }
 %end
 %end
 
@@ -3653,6 +3712,16 @@ static void StartHelperPages(void) {
             return;
         }
         if (RGIsKeyboardHelper()) { RGLoadSettings(); RGStartKeyboardHelper(); return; }
+        // "Face Not Recognized": only the pop-up's looks, nothing else in there.
+        if (RGIsFaceID()) {
+            RGLoadSettings();
+            if (!RG.enabled || !RG.appOn || !RG.alerts || !RGGuardAllows()) return;
+            RGGuardStart();
+            StartTurnCounter();
+            RGStartAlerts();
+            int fresh; notify_register_dispatch(kRGUpdated, &fresh, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); });
+            return;
+        }
         // A screenshot being edited: only the lists of choices ("Delete Screenshot"), pop-ups and menus.
         if (RGIsScreenshots()) {
             RGLoadSettings();
@@ -3705,6 +3774,7 @@ static void StartHelperPages(void) {
         gPhotos = RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"];
         if (gPhotos) { %init(PhotosPills); WatchLoose(); }
         if (gPhotos && NSClassFromString(@"PUOneUpViewController")) %init(PhotosViewer);
+        if (gPhotos && Has(@"PXNavigationTitleView", @"setVerticalSizeClass:")) %init(DateLines);
         if (gPhotos && RG.toolbars) { RGStartPhoto(); RGStartPhotoEditor(); }
         if (RG.navBars && RG.toolbars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.camera"]) RGStartPhotoLater();
         if (gPhotos && RG.lists) RGStartPhotoInfo();

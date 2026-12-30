@@ -1002,6 +1002,7 @@ BOOL RGIsShareHelper(void) {
     return [@[ @"com.apple.sharinguiservice", @"com.apple.datadetectors.ddactionsservice", @"com.apple.translationuiservices.translationuiservice" ] containsObject:me ?: @""];
 }
 
+BOOL RGIsFaceID(void) { return [NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqualToString:@"com.apple.coreauthui"]; }
 BOOL RGIsScreenshots(void) { return [NSBundle.mainBundle.bundleIdentifier.lowercaseString isEqualToString:@"com.apple.screenshotservicesservice"]; }
 
 void RGStartShareHelper(void) {

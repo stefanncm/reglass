@@ -108,7 +108,7 @@ static NSString *Clock(double s, BOOL fine) {
     [self fill];
 }
 - (void)place {   // in the lower bar, which it goes and comes with
-    UIView *bar = self.superview; CGFloat h = _held ? kTall : kLow; CGRect f = CGRectMake(kEdge, -kOver - h, bar.bounds.size.width - 2 * kEdge, h);
+    UIView *bar = self.superview; CGFloat h = _held ? kTall : kLow; CGFloat edge = bar.bounds.size.width > 500 ? RGSideMargin(bar) + 8 : kEdge; CGRect f = CGRectMake(edge, -kOver - h, bar.bounds.size.width - 2 * edge, h);
     if (!CGRectEqualToRect(self.frame, f)) self.frame = f;
 }
 
@@ -158,9 +158,9 @@ static NSString *Clock(double s, BOOL fine) {
 - (void)leave { [self letGo]; }
 @end
 
-BOOL RGSliderFits(UIViewController *c) {   // upright on a phone; else iOS's own row
+BOOL RGSliderFits(UIViewController *c) {   // on a phone, upright or turned; else iOS's own row
     CGSize z = (c.viewIfLoaded.window ?: c.navigationController.viewIfLoaded.window).bounds.size;
-    return RG.enabled && RG.appOn && RG.toolbars && z.width > 300 && z.width < 500 && z.height > z.width && [c.navigationController.toolbar isKindOfClass:NSClassFromString(@"PUExtendedToolbar")];
+    return RG.enabled && RG.appOn && RG.toolbars && MIN(z.width, z.height) > 300 && MIN(z.width, z.height) < 500 && [c.navigationController.toolbar isKindOfClass:NSClassFromString(@"PUExtendedToolbar")];
 }
 void RGSliderUpdate(UIViewController *c) {
     UIView *bar = c.navigationController.toolbar; if (![bar isKindOfClass:NSClassFromString(@"PUExtendedToolbar")]) return;
@@ -192,7 +192,7 @@ static RGVideoSlider *On(UIView *bar) { RGVideoSlider *s = objc_getAssociatedObj
 }
 %end
 %hook PUOneUpViewController
-- (void)viewDidLayoutSubviews { %orig; TRY(RGPhotoAgain((UIViewController *)self)); }
+- (void)viewDidLayoutSubviews { %orig; TRY(RGPhotoAgain((UIViewController *)self)); TRY(RGSliderUpdate((UIViewController *)self)); }
 - (void)viewDidAppear:(BOOL)y { %orig; TRY(RGPhotoAgain((UIViewController *)self)); TRY(RGSliderUpdate((UIViewController *)self)); }
 - (void)viewWillDisappear:(BOOL)y {
     %orig; TRY({ UIView *bar = ((UIViewController *)self).navigationController.toolbar; RGVideoSlider *s = On(bar); if (s.page == (UIViewController *)self) { [s leave]; [UIView animateWithDuration:.2 animations:^{ s.alpha = 0; } completion:^(BOOL f) { if (s.alpha < .01) [s removeFromSuperview]; }]; } });
@@ -202,8 +202,9 @@ static RGVideoSlider *On(UIView *bar) { RGVideoSlider *s = objc_getAssociatedObj
 // The small pictures: a video no longer unrolls among them, and its time isn't written there.
 %group Strip
 %hook PUScrubberView
-- (double)_lengthForDuration:(double)d { double l = %orig; return On(((UIView *)self).superview.superview) ? MIN(l, 75) : l; }
+- (double)_lengthForDuration:(double)d { double l = %orig; UIView *bar = ((UIView *)self).superview.superview; return On(bar) ? MIN(l, bar.bounds.size.width > 500 ? 30 : 33) : l; }
 - (BOOL)layout:(id)l shouldShowTimeIndicatorForExpandedItemAtIndexPath:(id)p { return On(((UIView *)self).superview.superview) ? NO : %orig; }
+- (float)layout:(id)l aspectRatioForItemAtIndexPath:(id)p { float a = %orig; return On(((UIView *)self).superview.superview) ? MIN(a, .786f) : a; }   // as wide while it stands still
 %end
 %end
 
@@ -212,5 +213,5 @@ void RGStartPhotoSlider(void) {
     Class b = NSClassFromString(@"PUExtendedToolbar"), p = NSClassFromString(@"PUBrowsingVideoPlayer"), s = NSClassFromString(@"PUScrubberView");
     if (!b || ![p instancesRespondToSelector:@selector(seekToTime:toleranceBefore:toleranceAfter:completionHandler:)] || ![p instancesRespondToSelector:@selector(setPlayingDisabled:forReason:)] || ![p instancesRespondToSelector:@selector(performChanges:)] || ![p instancesRespondToSelector:@selector(duration)]) return;
     RGPhotoSliderOn = YES; %init(Slider);
-    if ([s instancesRespondToSelector:@selector(_lengthForDuration:)] && [s instancesRespondToSelector:@selector(layout:shouldShowTimeIndicatorForExpandedItemAtIndexPath:)]) %init(Strip);
+    if ([s instancesRespondToSelector:@selector(_lengthForDuration:)] && [s instancesRespondToSelector:@selector(layout:shouldShowTimeIndicatorForExpandedItemAtIndexPath:)] && [s instancesRespondToSelector:@selector(layout:aspectRatioForItemAtIndexPath:)]) %init(Strip);
 }

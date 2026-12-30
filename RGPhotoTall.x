@@ -56,13 +56,13 @@ static CGRect Place(PUOneUpTilingLayout *l, id path, CGRect page) {
     if (!RG.enabled || !RG.appOn || !path || ![(id)c isKindOfClass:sPage]) return CGRectNull;
     UIWindow *w0 = c.viewIfLoaded.window ?: c.navigationController.viewIfLoaded.window;   // while it opens from the grid it isn't in one yet
     if (!w0) return CGRectNull;
-    CGSize z = page.size; if (z.width < 300 || z.width > 500 || z.height < z.width * 1.5 || fabs(z.height - w0.bounds.size.height) > 1) return CGRectNull;   // upright, and the whole screen
+    CGSize z = page.size; BOOL side = z.width > z.height; if (MIN(z.width, z.height) < 300 || MIN(z.width, z.height) > 500 || MAX(z.width, z.height) < MIN(z.width, z.height) * 1.5 || fabs(z.height - w0.bounds.size.height) > 1) return CGRectNull;   // a phone, and the whole screen
     if (!Fits(c) || [l _isShowingInfoPanelForItemAtIndexPath:path] || !OfScreen(Of([c _assetReferenceAtIndexPath:path layout:l], @"asset"))) return CGRectNull;
     double shape = [c layout:l aspectRatioForItemAtIndexPath:path]; if (!(shape > .1 && shape < 1)) return CGRectNull;
     UIEdgeInsets safe = w0.safeAreaInsets; UINavigationBar *bar = c.navigationController.navigationBar;
-    CGFloat top = bar.window && bar.frame.origin.y > 10 && bar.frame.size.height < 60 ? CGRectGetMaxY(bar.frame) : safe.top + 44;   // the glass ends two points above the end of the bar
-    top += kAway - 2; CGFloat end = z.height - safe.bottom - 92 - kAway, h = end - top;                // 92: from the small pictures to the end of the row
-    if (h < 200 || z.width / shape <= h) return CGRectNull;   // it doesn't reach the buttons anyway
+    CGFloat top = side ? 21 + 44 + 2 : bar.window && bar.frame.origin.y > 10 && bar.frame.size.height < 60 ? CGRectGetMaxY(bar.frame) : safe.top + 44;   // the glass ends two points above the end of the bar
+    top += kAway - 2; CGFloat end = z.height - safe.bottom - (side ? 31 : 92) - kAway, h = end - top;                // 92: from the small pictures to the end of the row
+    if (h < 200 || (!side && z.width / shape <= h)) return CGRectNull;   // it doesn't reach the buttons anyway
     CGFloat w = h * shape; sFits++;
     return CGRectMake(page.origin.x + (z.width - w) / 2, page.origin.y + top, w, h);
 }

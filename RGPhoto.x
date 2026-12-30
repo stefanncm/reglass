@@ -16,11 +16,11 @@
 @interface RGPhotoBar : NSObject
 @property (nonatomic, weak) UIViewController *page;
 @property (nonatomic, weak) PUToolbarViewModel *model;
-@property (nonatomic, copy) NSArray<UIBarButtonItem *> *right, *tool, *raw;   // as Photos wants them; raw: with the two of a video
+@property (nonatomic, copy) NSArray<UIBarButtonItem *> *right, *tool, *raw, *left;   // as Photos wants them; raw: with the two of a video
 @property (nonatomic, copy) NSArray<UIBarButtonItem *> *from, *made;    // the last list that was made, and from which one
 @property (nonatomic, strong) UIBarButtonItem *mine, *space, *edit, *bottom;   // bottom: Edit as a word that iOS itself has put into the lower row
-@property (nonatomic, strong) UIBarButtonItem *play, *sound;   // of a video: they are in the slider
-@property (nonatomic) BOOL rightMoved, toolMoved, waiting, fitted;
+@property (nonatomic, strong) UIBarButtonItem *play, *sound, *sidePlay, *sideSound, *sideEdit;   // of a video: they are in the slider; side...: with the phone turned, where all buttons are at the top
+@property (nonatomic) BOOL rightMoved, toolMoved, sideMoved, leftMoved, waiting, fitted;
 @end
 @implementation RGPhotoBar
 - (void)pressed {
@@ -31,6 +31,7 @@
 }
 @end
 
+BOOL RGPhotoSliderOn;
 static char kBar, kReal; static BOOL sOurs;
 static RGPhotoBar *BarOf(UIViewController *page) {
     if (![page isKindOfClass:NSClassFromString(@"PUOneUpViewController")]) return nil;
@@ -49,13 +50,23 @@ static UIBarButtonItem *EditIn(NSArray<UIBarButtonItem *> *a) {
     for (UIBarButtonItem *i in a) if (Kind(i) == UIBarButtonSystemItemEdit || [i.title isEqualToString:word] || [i.title isEqualToString:@"Edit"]) return i;
     return nil;
 }
+static BOOL Side(RGPhotoBar *b) {   // the phone turned: Edit, "i", the bin and the dots are in one row at the top
+    if (!b.edit || !RGPhotoSliderOn) return NO; int n = 0; for (UIBarButtonItem *i in b.right) if (!Space(i)) n++; return n >= 3;
+}
 static BOOL Moves(RGPhotoBar *b) {   // upright, and with the usual row at the bottom
-    if (!b.edit || b.page.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact) return NO;
+    if (!b.edit || Side(b) || b.page.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact) return NO;
     int n = 0; for (UIBarButtonItem *i in b.tool) if (!Space(i)) n++;
     return n >= 3 && n <= 4;
 }
 static NSArray *Right(RGPhotoBar *b) {
-    if (!(b.rightMoved = Moves(b))) return b.right;
+    b.sideMoved = NO;
+    if (!(b.rightMoved = Moves(b))) {
+        if (!Side(b) || !RGSliderFits(b.page)) return b.right;
+        if (!b.sideEdit) b.sideEdit = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"slider.horizontal.3"] style:UIBarButtonItemStylePlain target:b action:@selector(pressed)];
+        NSHashTable *w = [NSHashTable weakObjectsHashTable]; [w addObject:b]; objc_setAssociatedObject(b.edit, &kReal, w, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        b.sideEdit.enabled = b.edit.enabled; b.sideEdit.accessibilityLabel = b.edit.accessibilityLabel ?: b.edit.title ?: @"Edit";
+        NSMutableArray *a = b.right.mutableCopy; a[[a indexOfObjectIdenticalTo:b.edit]] = b.sideEdit; b.sideMoved = YES; return a;
+    }
     NSMutableArray *a = b.right.mutableCopy; [a removeObjectIdenticalTo:b.edit]; return a;
 }
 static NSArray *Tool(RGPhotoBar *b) {
@@ -77,23 +88,30 @@ static NSArray *Tool(RGPhotoBar *b) {
     [a insertObject:b.space atIndex:last]; [a insertObject:b.mine atIndex:last];
     b.from = b.tool; b.made = a; return a;
 }
-BOOL RGPhotoSliderOn;
 NSString *RGSymbolName(UIImage *i) { if (!i.isSymbolImage) return nil; @try { id n = [i.imageAsset valueForKey:@"assetName"]; return [n isKindOfClass:NSString.class] ? n : nil; } @catch (NSException *e) { return nil; } }
-UIBarButtonItem *RGPhotoPlayItem(UIViewController *page) { return BarOf(page).play; }
-UIBarButtonItem *RGPhotoSoundItem(UIViewController *page) { return BarOf(page).sound; }
-static NSArray *Plain(RGPhotoBar *b, NSArray<UIBarButtonItem *> *a) {   // the lower row without the two of a video
-    b.play = b.sound = nil; if (!RGPhotoSliderOn || !RGSliderFits(b.page)) return a;
-    for (UIBarButtonItem *i in a) { NSString *n = RGSymbolName(i.image); if ([n isEqualToString:@"play.fill"] || [n isEqualToString:@"pause.fill"]) b.play = i; else if ([n hasPrefix:@"speaker."]) b.sound = i; }
-    if (!b.play) { b.sound = nil; return a; }
+static BOOL Turned(UIViewController *c) { CGSize z = (c.viewIfLoaded.window ?: c.navigationController.viewIfLoaded.window).bounds.size; return z.width > z.height; }
+UIBarButtonItem *RGPhotoPlayItem(UIViewController *page) { RGPhotoBar *b = BarOf(page); return Turned(page) ? b.sidePlay : b.play; }
+UIBarButtonItem *RGPhotoSoundItem(UIViewController *page) { RGPhotoBar *b = BarOf(page); return Turned(page) ? b.sideSound : b.sound; }
+static NSArray *Plain(RGPhotoBar *b, NSArray<UIBarButtonItem *> *a, UIBarButtonItem *__strong *play, UIBarButtonItem *__strong *sound) {   // a row without the two of a video
+    *play = *sound = nil; if (!RGPhotoSliderOn || !RGSliderFits(b.page)) return a;
+    for (UIBarButtonItem *i in a) { NSString *n = RGSymbolName(i.image); if ([n isEqualToString:@"play.fill"] || [n isEqualToString:@"pause.fill"]) *play = i; else if ([n hasPrefix:@"speaker."]) *sound = i; }
+    if (!*play) { *sound = nil; return a; }
     NSMutableArray<UIBarButtonItem *> *left = [NSMutableArray new];
-    for (UIBarButtonItem *i in a) { if (i == b.play || i == b.sound || (Space(i) && left.count && Space(left.lastObject))) continue; [left addObject:i]; }
+    for (UIBarButtonItem *i in a) { if (i == *play || i == *sound || (Space(i) && left.count && Space(left.lastObject))) continue; [left addObject:i]; }
     return left;
 }
 void RGPhotoAgain(UIViewController *page) {
-    RGPhotoBar *b = BarOf(page); PUToolbarViewModel *t = b.model; BOOL fits = RGSliderFits(page); if (!b.raw || !t || b.fitted == fits) return;
+    RGPhotoBar *b = BarOf(page); PUToolbarViewModel *t = b.model; BOOL fits = RGSliderFits(page); if (!((b.raw && t) || b.left) || b.fitted == fits) return;
     b.fitted = fits; __weak UIViewController *weak = page;
-    dispatch_async(dispatch_get_main_queue(), ^{ if (weak && b.model) TRY([b.model performChanges:^{ [b.model setToolbarItems:b.raw]; }]); });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *c = weak; if (!c) return;
+        if (b.model && b.raw) TRY([b.model performChanges:^{ [b.model setToolbarItems:b.raw]; }]);
+        if (b.left) TRY([c.navigationItem setLeftBarButtonItems:b.left animated:NO]);
+        if (b.right) TRY([c.navigationItem setRightBarButtonItems:b.right animated:NO]);
+    });
 }
+static void Later(RGPhotoBar *b) { __weak UIViewController *page = b.page; dispatch_async(dispatch_get_main_queue(), ^{ if (page && RGPhotoSliderOn) TRY(RGSliderUpdate(page)); }); }
+static NSArray *Left(RGPhotoBar *b, NSArray *a) { UIBarButtonItem *p, *s; b.left = a; NSArray *to = Plain(b, a, &p, &s); b.sidePlay = p; b.sideSound = s; b.leftMoved = to != a; Later(b); return to; }
 // One list decides about the other: what was set too early is set once more.
 static void Match(RGPhotoBar *b) {
     if (b.waiting) return;
@@ -110,7 +128,7 @@ static void Match(RGPhotoBar *b) {
 
 %group PhotoEdit
 %hook UIBarButtonItem
-- (void)setEnabled:(BOOL)y { %orig; RGPhotoBar *b = [(NSHashTable *)objc_getAssociatedObject(self, &kReal) anyObject]; if (b && (b.bottom ?: b.edit) == self) b.mine.enabled = y; }   // a photo just taken can only be edited a moment later
+- (void)setEnabled:(BOOL)y { %orig; RGPhotoBar *b = [(NSHashTable *)objc_getAssociatedObject(self, &kReal) anyObject]; if (b && (b.bottom ?: b.edit) == self) b.mine.enabled = b.sideEdit.enabled = y; }   // a photo just taken can only be edited a moment later
 %end
 %hook PUOneUpViewController
 - (UINavigationItem *)navigationItem {
@@ -131,10 +149,22 @@ static void Match(RGPhotoBar *b) {
     sOurs = YES; @try { %orig(to); } @finally { sOurs = NO; }
 }
 %end
+%hook UINavigationItem
+- (void)setLeftBarButtonItems:(NSArray *)a animated:(BOOL)y {
+    RGPhotoBar *b = sOurs ? nil : objc_getAssociatedObject(self, &kBar); if (!b) { %orig; return; }
+    NSArray *to = a; @try { to = Left(b, a); } @catch (NSException *e) { to = a; }
+    sOurs = YES; @try { %orig(to, y); } @finally { sOurs = NO; }
+}
+- (void)setLeftBarButtonItems:(NSArray *)a {
+    RGPhotoBar *b = sOurs ? nil : objc_getAssociatedObject(self, &kBar); if (!b) { %orig; return; }
+    NSArray *to = a; @try { to = Left(b, a); } @catch (NSException *e) { to = a; }
+    sOurs = YES; @try { %orig(to); } @finally { sOurs = NO; }
+}
+%end
 %hook PUToolbarViewModel
 - (void)setToolbarItems:(NSArray *)a {
     if (sOurs) { %orig; return; }
-    NSArray *to = a; @try { RGPhotoBar *b = BarOf([self _viewController]); if (b) { b.model = self; b.raw = a; b.fitted = RGPhotoSliderOn && RGSliderFits(b.page); b.tool = Plain(b, a); to = Tool(b); Match(b); __weak UIViewController *page = b.page; dispatch_async(dispatch_get_main_queue(), ^{ if (page && RGPhotoSliderOn) TRY(RGSliderUpdate(page)); }); } } @catch (NSException *e) { to = a; }
+    NSArray *to = a; @try { RGPhotoBar *b = BarOf([self _viewController]); if (b) { b.model = self; b.raw = a; b.fitted = RGPhotoSliderOn && RGSliderFits(b.page); UIBarButtonItem *p, *s; b.tool = Plain(b, a, &p, &s); b.play = p; b.sound = s; to = Tool(b); Match(b); Later(b); } } @catch (NSException *e) { to = a; }
     %orig(to);
 }
 %end
@@ -145,7 +175,15 @@ static void Match(RGPhotoBar *b) {
 %hook UINavigationItem
 - (BOOL)pu_shouldUpdateRightBarButtonItems:(NSArray *)a {
     RGPhotoBar *b = objc_getAssociatedObject(self, &kBar);
-    return b.rightMoved && a && [b.right isEqualToArray:a] ? NO : %orig;
+    return (b.rightMoved || b.sideMoved) && a && [b.right isEqualToArray:a] ? NO : %orig;
+}
+%end
+%end
+%group PhotoLeftAsk
+%hook UINavigationItem
+- (BOOL)pu_shouldUpdateLeftBarButtonItems:(NSArray *)a {
+    RGPhotoBar *b = objc_getAssociatedObject(self, &kBar);
+    return b.leftMoved && a && [b.left isEqualToArray:a] ? NO : %orig;
 }
 %end
 %end
@@ -159,6 +197,7 @@ void RGStartPhoto(void) {
     RGStartPhotoTall();
     RGStartPhotoSlider();
     if ([UINavigationItem instancesRespondToSelector:NSSelectorFromString(@"pu_shouldUpdateRightBarButtonItems:")]) %init(PhotoEditAsk);
+    if ([UINavigationItem instancesRespondToSelector:NSSelectorFromString(@"pu_shouldUpdateLeftBarButtonItems:")]) %init(PhotoLeftAsk);
 }
 
 // The camera shows a photo with the same page, but may load it only when the small picture is tapped.

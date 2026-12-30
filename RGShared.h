@@ -173,6 +173,7 @@ UIBarButtonItem *RGPhotoPlayItem(UIViewController *page);   // iOS's own, nil: n
 UIBarButtonItem *RGPhotoSoundItem(UIViewController *page);
 void RGPhotoAgain(UIViewController *page);   // the page has another size now
 NSString *RGSymbolName(UIImage *i);
+CGFloat RGSideMargin(UIView *v);   // Tweak.x: from the side of a turned phone to the first button
 void RGStartPhotoSlider(void);   // RGPhotoSlider.x
 BOOL RGSliderFits(UIViewController *page);
 void RGSliderUpdate(UIViewController *page);
@@ -182,6 +183,7 @@ NSString *RGPhotoTallNote(void);
 void RGStartShot(void);   // RGShot.x: that page
 void RGShotRefresh(void);
 NSString *RGShotNote(void);
+BOOL RGIsFaceID(void);          // the helper app with the pop-ups of Face ID and Touch ID
 BOOL RGIsScreenshots(void);   // the helper app that shows a screenshot to be edited
 void RGStartShareHelper(void);
 NSString *RGDescribeView(UIView *v);   // in Tweak.x
