@@ -182,7 +182,12 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
     NSArray *f = backdrop && !_fill && !theme ? FiltersFor(k) : nil;
     _backdrop.layer.filters = f;
     // Without a backdrop (or with Reduce Transparency on, or the theme) the glass is a plain fill.
-    _backdrop.backgroundColor = _fill ? _fill : f ? nil : [UIColor colorWithWhite:dark ? (theme ? .11 : (_style == RGStyleStrip ? .09 : .13)) : .98 alpha:1];
+    UIColor *flat = [UIColor colorWithWhite:dark ? (theme ? .11 : (_style == RGStyleStrip ? .09 : .13)) : .98 alpha:1];
+    // The theme flattens the shared glass; buttons that set their own grey fill (screenshot editor, keyboard keys)
+    // must flatten too so they match the keypad. A coloured fill (e.g. the blue check marks) keeps its colour.
+    BOOL fillGrey = NO;
+    if (_fill && theme) { CGFloat h, s, br, a; if ([_fill getHue:&h saturation:&s brightness:&br alpha:&a]) fillGrey = s < .12; }
+    _backdrop.backgroundColor = (_fill && !(theme && fillGrey)) ? _fill : (f ? nil : flat);
     self.layer.shadowOpacity = _style == RGStyleGlass && !dark ? .03 : 0;
     [self setNeedsLayout];
 }
