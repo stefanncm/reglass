@@ -323,15 +323,34 @@ static CGFloat RadiusOf(UIView *v) {
     return r;
 }
 
-// The cross next to "Notification Center" and the arrow of "Show less": white, not grey.
+// The word "Show less" is grey until iOS restyles it; its colour sits in the title's attributes, so
+// the plain textColor alone does nothing. Only rewritten when it isn't white yet, so there is no loop.
+static void WhiteLabel(UILabel *l) {
+    if (![l isKindOfClass:UILabel.class]) return;
+    if (![l.textColor isEqual:UIColor.whiteColor]) l.textColor = UIColor.whiteColor;
+    NSAttributedString *a = l.attributedText;
+    if (a.length) {
+        UIColor *c = [a attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
+        if (c && ![c isEqual:UIColor.whiteColor]) {
+            NSMutableAttributedString *m = [a mutableCopy];
+            [m addAttribute:NSForegroundColorAttributeName value:UIColor.whiteColor range:NSMakeRange(0, m.length)];
+            l.attributedText = m;
+        }
+    }
+}
+
+// The cross next to "Notification Center" and the arrow and word of "Show less": white, not grey.
 static void WhiteCross(UIView *control) {
-    for (UIView *v in control.subviews)
+    for (UIView *v in control.subviews) {
         if ([v isKindOfClass:UIImageView.class]) {
             if (v.layer.filters.count) v.layer.filters = nil;
             if (![v.tintColor isEqual:UIColor.whiteColor]) v.tintColor = UIColor.whiteColor;
             UIImage *i = ((UIImageView *)v).image;   // the arrow of "Show less" comes as a black picture: without iOS's filter it stayed black (0.3.47)
             if (i && i.renderingMode != UIImageRenderingModeAlwaysTemplate) ((UIImageView *)v).image = [i imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-        }
+        } else if ([v isKindOfClass:UILabel.class]) WhiteLabel((UILabel *)v);
+    }
+    SEL t = NSSelectorFromString(@"_titleLabel");
+    if ([control respondsToSelector:t]) WhiteLabel(((UILabel *(*)(id, SEL))objc_msgSend)(control, t));
 }
 
 // `thin`: 1 is what iOS wanted.
