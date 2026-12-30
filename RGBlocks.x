@@ -100,6 +100,7 @@ CGFloat RGBlockRadius(UIView *tile) {
 typedef NS_ENUM(int, RGVPN) { RGVPNNone = 0, RGVPNOff = 1, RGVPNConnecting = 2, RGVPNOn = 3, RGVPNAgain = 4, RGVPNEnding = 5 };
 static int sVPN = -1; static NSString *sVPNNote = @"-";
 static void Changed(void);
+static BOOL sNoNet;   // airplane mode without Wi-Fi: there is nothing a VPN could run over
 static NSString *Tool(void) {
     Dl_info me; if (!dladdr((void *)Tool, &me) || !me.dli_fname) return nil;
     for (NSString *start in @[ @(me.dli_fname), [@(me.dli_fname) stringByResolvingSymlinksInPath] ])
@@ -135,7 +136,7 @@ static void LookAtVPN(int times, int turn) {
 }
 static void TapVPN(void) {
     BOOL off = sVPN == RGVPNOn || sVPN == RGVPNConnecting || sVPN == RGVPNAgain;
-    if (sVPN <= RGVPNNone) { [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeWarning]; LookAtVPN(0, ++sAsked); return; }   // none is set up
+    if (sVPN <= RGVPNNone || sNoNet) { [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeWarning]; LookAtVPN(0, ++sAsked); return; }   // none is set up, or there is no connection
     int turn = ++sAsked; sVPN = off ? RGVPNEnding : RGVPNConnecting; Changed();
     VPN(off ? @"stop" : @"start", ^(int state) {
         if (turn != sAsked) return;
@@ -193,7 +194,7 @@ static void Corners(UIView *v, CGFloat r) {
 @interface RGLinks ()
 - (void)layOne:(CGSize)z in:(UIView *)box;
 @end
-@implementation RGLinks { UIView *_glass[RGLinkCount]; RGHit *_hit[RGLinkCount], *_corner; UILabel *_title[RGLinkCount], *_state[RGLinkCount]; UIView *_vpn; int _cell; }
+@implementation RGLinks { UIView *_glass[RGLinkCount]; RGHit *_hit[RGLinkCount], *_corner; UILabel *_title[RGLinkCount], *_state[RGLinkCount]; UIView *_vpn; int _cell, _net; }
 
 - (UIScrollView *)box { for (UIView *v in self.of.view.subviews) if ([v isKindOfClass:UIScrollView.class]) return (UIScrollView *)v; return nil; }
 - (UIViewController *)controller:(int)i {
@@ -294,12 +295,19 @@ static UIImage *Crossed(NSString *name, UIImageSymbolConfiguration *z) {   // iO
     double bars = Signal(); UIControl *cell = Round([self button:RGCell]), *spot = Round([self button:RGSpot]);
     [self sign:cell as:cell.selected && bars >= 0 ? @"cellularbars" : nil value:bars]; [self sign:spot as:spot.selected ? nil : @"personalhotspot.slash" value:-1];
     int data = cell ? 1 + cell.selected : 0; if (data != _cell) { BOOL now = _cell == 1 && data == 2; _cell = data; if (now) [self dataChanged]; }
+    // The VPN's state was only asked for when the panel opened: with airplane mode switched on in it, it still said On (0.3.44).
+    UIControl *air = Round([self button:RGAir]), *wifi = Round([self button:RGWifi]);
+    if (air && wifi) {
+        sNoNet = air.selected && !wifi.selected;
+        int net = 1 | air.selected << 1 | wifi.selected << 2 | cell.selected << 3, was = _net; _net = net;
+        if (was && was != net) { int turn = ++sAsked; dispatch_async(dispatch_get_main_queue(), ^{ if (turn == sAsked) LookAtVPN(10, turn); }); }   // iOS takes a few seconds with it
+    }
     static NSArray *plain; if (!plain) plain = @[ @"Airplane Mode", @"Wi-Fi", @"AirDrop", @"Cellular Data", @"Bluetooth", @"Personal Hotspot", @"VPN" ];
     for (int i = 0; i < RGLinkCount; i++) {
         UIViewController *c = [self controller:i]; UIControl *b = Round([self button:i]); NSString *t = c.title, *s = Ask(c, @"subtitle");
         if (i == RGVpn) {
-            t = @"VPN"; NSArray *all = @[ @"Not Set Up", @"Off", @"Connecting…", @"On", @"Connecting…", @"Disconnecting…" ]; s = sVPN < 0 ? @"—" : all[MIN(sVPN, 5)];
-            BOOL on = sVPN == RGVPNOn || sVPN == RGVPNEnding; if (b && b.selected != on) b.selected = on;
+            t = @"VPN"; NSArray *all = @[ @"Not Set Up", @"Off", @"Connecting…", @"On", @"Connecting…", @"Disconnecting…" ]; int now = sNoNet && sVPN > RGVPNOff ? RGVPNOff : sVPN; s = now < 0 ? @"—" : all[MIN(now, 5)];
+            BOOL on = now == RGVPNOn || now == RGVPNEnding; if (b && b.selected != on) b.selected = on;
         }
         if (i == RGDrop && sDropPicked) {   // iOS's own button doesn't notice
             long long m = DropMode(); if (m >= 0 && m < (long long)sDropNames.count) { s = sDropNames[m]; if (b && b.selected != (m > 0)) b.selected = m > 0; }
@@ -307,7 +315,7 @@ static UIImage *Crossed(NSString *name, UIImageSymbolConfiguration *z) {   // iO
         if (![t isKindOfClass:NSString.class] || !t.length) t = plain[i];
         if (![s isKindOfClass:NSString.class] || !s.length) s = b.selected ? @"On" : @"Off";
         if (![_title[i].text isEqualToString:t] || ![_state[i].text isEqualToString:s]) { _title[i].text = t; _state[i].text = s; [self.of.viewIfLoaded setNeedsLayout]; }
-        BOOL none = i == RGVpn && sVPN == RGVPNNone;   // pale: there is none to switch on
+        BOOL none = i == RGVpn && (sVPN == RGVPNNone || sNoNet);   // pale: there is none to switch on, or it can't be now
         if (i == RGVpn && b && fabs(b.alpha - (none ? .5 : 1)) > .01) b.alpha = none ? .5 : 1;
         CGFloat a = (b && !b.enabled) || none ? .45 : 1; if (_title[i].alpha > .01) _title[i].textColor = [UIColor colorWithWhite:1 alpha:a];
     }
