@@ -3538,6 +3538,7 @@ NSString *RGAppText(void) {
     for (UIWindow *w in Windows()) if (!w.hidden) CollectControls(w, out, &some);
     int left = 8;
     for (UIWindow *w in Windows()) if (!w.hidden) CollectPills(w, out, &left);
+    if (RGPhotoTallNote()) [out appendFormat:@"\n%@\n", RGPhotoTallNote()];
     if (RGMenuRowNote()) [out appendFormat:@"\n-- held row\n%@\n", RGMenuRowNote()];
     if (RGTextMenuNote()) [out appendFormat:@"\n-- text menu\n%@", RGTextMenuNote()];
     for (UIWindow *w in Windows()) for (UIViewController *c = w.rootViewController; c; c = c.presentedViewController) if (RGHelperOf(c, 4)) [out appendFormat:@"\n-- drawn by %@\n", RGHelperOf(c, 4)];

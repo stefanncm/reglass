@@ -138,6 +138,7 @@ void RGStartPhoto(void) {
     if (!NSClassFromString(@"PUOneUpViewController") || ![m instancesRespondToSelector:@selector(setToolbarItems:)] || ![m instancesRespondToSelector:@selector(performChanges:)] || ![m instancesRespondToSelector:@selector(_viewController)]) return;
     done = YES;
     %init(PhotoEdit);
+    RGStartPhotoTall();
     if ([UINavigationItem instancesRespondToSelector:NSSelectorFromString(@"pu_shouldUpdateRightBarButtonItems:")]) %init(PhotoEditAsk);
 }
 

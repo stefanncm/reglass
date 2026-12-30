@@ -168,6 +168,8 @@ void RGRefreshSheets(UIView *v);
 NSString *RGHelperOf(UIViewController *c, int depth);
 NSString *RGSheetNote(UIView *drop);   // for the diagnostics
 BOOL RGIsShareHelper(void);
+void RGStartPhotoTall(void);   // RGPhotoTall.x: screenshots between the buttons
+NSString *RGPhotoTallNote(void);
 void RGStartShot(void);   // RGShot.x: that page
 void RGShotRefresh(void);
 NSString *RGShotNote(void);
