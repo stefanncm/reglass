@@ -89,7 +89,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)setBounds:(CGRect)b { [super setBounds:b]; self.maskView.frame = self.bounds; }
 @end
 
-@implementation RGPane { RGRim *_rim; UIView *_soft, *_line; CGFloat _r; }
+@implementation RGPane { RGRim *_rim; UIView *_soft, *_line, *_shade; CGFloat _r; }
 
 - (instancetype)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) {
@@ -100,6 +100,9 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
         [_soft addSubview:_line];
         _rim = [[RGRim alloc] initWithFrame:self.bounds];
         _rim.maskView = _soft;
+        _shade = [[UIView alloc] initWithFrame:self.bounds];   // the darkness slider: a black layer over the platter
+        _shade.hidden = YES;
+        [self addSubview:_shade];
         [self addSubview:_rim];
         for (UIView *v in @[ self, _rim, _soft, _line ]) {
             v.userInteractionEnabled = NO;
@@ -155,6 +158,17 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect b = self.bounds;
+    // The darkness slider: dim Control Center, the widgets, the App Library and the Dock together. Not notifications.
+    CGFloat dark = (_part == RGPartNote || _part == RGPartStack) ? 0 : RG.darken;
+    _shade.hidden = dark <= 0;
+    if (dark > 0) {
+        _shade.frame = b;
+        _shade.layer.cornerRadius = self.layer.cornerRadius;
+        _shade.layer.cornerCurve = kCACornerCurveContinuous;
+        UIColor *c = [UIColor colorWithWhite:0 alpha:MIN(dark * .7f, 1)];
+        if (![_shade.backgroundColor isEqual:c]) _shade.backgroundColor = c;
+        [self bringSubviewToFront:_rim];
+    }
     _rim.hidden = _low || _part == RGPartBack || _part == RGPartPlate || _r < 6 || b.size.height < 20;
     if (_rim.hidden) return;
     CGFloat r = MIN(_r, MIN(b.size.width, b.size.height) / 2), q = r / b.size.height;
