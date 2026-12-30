@@ -293,6 +293,9 @@ static void RoundTop(UIView *drop) {
     CGFloat top = drop.center.y - z.height / 2, own = drop.layer.cornerRadius;
     BOOL sheet = all.width <= 500 && all.height > all.width && z.width >= all.width - 1 && z.height >= 120 && top > 8 && own < 11.5;   // iPhone, upright; the app chose no roundness of its own
     sheet = sheet && (AnySheet() || On()) && (IsShare(drop, content) ? On() : AnySheet());
+    // With the phone turned, only Photos' share sheet: it stands in the middle, narrower than the screen.
+    BOOL side = !sheet && all.width > all.height && all.height > 300 && all.height < 500 && z.width < all.width - 60 && z.width > 300 && z.height > 200 && own < 11.5 && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"] && On() && IsShare(drop, content);
+    sheet = sheet || side;
     // Cut where the sheet itself cuts, not the app's page: that one may be shown somewhere else later.
     UIView *cut = content.superview != drop && CGSizeEqualToSize(content.superview.bounds.size, content.bounds.size) ? content.superview : content;
     NSArray *old = objc_getAssociatedObject(drop, &kOldKey);
@@ -313,7 +316,7 @@ static void RoundTop(UIView *drop) {
         if (!gSheets) gSheets = [NSHashTable weakObjectsHashTable];
         [gSheets addObject:drop];
         if (!l.masksToBounds) l.masksToBounds = YES;
-        CGFloat air = Floats(drop, all), round = kTop + rint((drop.window.safeAreaInsets.bottom > 0 ? 8 : 0) * air);   // the lower corners follow those of the screen
+        CGFloat air = side ? 0 : Floats(drop, all), round = kTop + rint((drop.window.safeAreaInsets.bottom > 0 ? 8 : 0) * air);   // the lower corners follow those of the screen
         CACornerMask upper = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
         if (air > 0) upper |= kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
         if (l.maskedCorners != upper) l.maskedCorners = upper;
@@ -729,7 +732,10 @@ static RGAction *ActionFor(id source, id ident) {
 }
 static BOOL YesTo(id o, NSString *getter) { SEL s = NSSelectorFromString(getter); return [o respondsToSelector:s] && ((BOOL (*)(id, SEL))objc_msgSend)(o, s); }
 
+// Turned, only Photos' sheet gets the round buttons; without them the three (four) were just missing there (up to 0.3.50).
+static BOOL Lying(void) { CGSize z = UIScreen.mainScreen.bounds.size; return z.width > z.height && Wanted() == 3; }
 static id WithoutThree(id source, NSDiffableDataSourceSnapshot *s) {
+    if (Lying()) { objc_setAssociatedObject(source, &kThree, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); objc_setAssociatedObject(source, &kFrom, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); sFirstCard = nil; return s; }
     if (!On() || sNoRounds || ![s isKindOfClass:NSDiffableDataSourceSnapshot.class]) { objc_setAssociatedObject(source, &kThree, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); return s; }
     if (objc_getAssociatedObject(source, &kFrom) == s) return objc_getAssociatedObject(source, &kMade) ?: s;
     objc_setAssociatedObject(source, &kFrom, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -784,7 +790,7 @@ static void Higher(UIView *list, BOOL up);
 @implementation RGRounds
 - (void)fill {
     for (UIView *v in self.subviews.copy) [v removeFromSuperview];
-    CGFloat w = self.bounds.size.width, step = 90.35 * w / 393, first = 47 * w / 393;   // under the apps, as measured on 17.3.1
+    CGFloat w = self.bounds.size.width, step = w > 500 ? 88 : 90.35 * w / 393, first = w > 500 ? 51 : 47 * w / 393;   // under the apps, as measured on 17.3.1
     _line = [[UIView alloc] initWithFrame:CGRectMake(16, 0, w - 32, 1 / UIScreen.mainScreen.scale)]; _line.backgroundColor = UIColor.separatorColor; [self addSubview:_line];
     for (int i = 0; i < 4; i++) {
         RGRoundButton *b = [[RGRoundButton alloc] initWithFrame:CGRectMake(rint(first + step * i - step / 2), 12, rint(step), kRoundH - 12)]; b.tag = i; [self addSubview:b];
@@ -893,7 +899,8 @@ static void SharePage(UIView *drop) {
         found = [NSHashTable weakObjectsHashTable]; [found addObject:list];
         objc_setAssociatedObject(drop, &kListKey, found, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    OpensAtOnce(drop, list);
+    BOOL side = drop.window.bounds.size.width > drop.window.bounds.size.height;   // the phone is turned: one height only
+    if (!side) OpensAtOnce(drop, list);
     Rounds(drop, list);
     static Class line, foot, plain; if (!line) { line = NSClassFromString(@"_UICollectionViewListSeparatorView"); foot = NSClassFromString(@"_UIActivityContentFooterView"); plain = UICollectionReusableView.class; }
     BOOL ltr = list.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionLeftToRight;
@@ -942,6 +949,11 @@ static void SharePage(UIView *drop) {
         if (b.backgroundColor && CGColorGetAlpha(b.backgroundColor.CGColor) > 0) b.backgroundColor = nil;
         Pill(b, b.superview, b.frame);
     }
+    if (side) {   // the line under the top keeps off the edge as well
+        UIView *k = FindKind(bar, NSClassFromString(@"_UIBarBackgroundShadowView"), 4); CGRect f = CGRectMake(20, 0, MAX(k.bounds.size.width - 40, 0), MAX(k.bounds.size.height, 1));
+        if (k && ![k.layer.mask.name isEqualToString:@"RGInset"]) { CALayer *m = [CALayer layer]; m.name = @"RGInset"; m.backgroundColor = UIColor.blackColor.CGColor; k.layer.mask = m; }
+        if (k && !CGRectEqualToRect(k.layer.mask.frame, f)) { [CATransaction begin]; [CATransaction setDisableActions:YES]; k.layer.mask.frame = f; [CATransaction commit]; }
+    }
     UIView *pic = FindKind(head, NSClassFromString(@"LPImageView"), 6);
     CGSize q = pic.bounds.size;
     if (pic && q.width > 44 && q.width < 90 && fabs(q.width - q.height) < 2) {
@@ -953,7 +965,7 @@ static void SharePage(UIView *drop) {
 static void HelperPage(UIView *drop) {
     if (Shares(drop) && On()) {
         SharePage(drop);
-        CloseButton(drop, 4);   // Photos draws the sheet itself: until 0.3.23 it kept iOS's small grey cross
+        CloseButton(drop, drop.window.bounds.size.width > drop.window.bounds.size.height ? 8 : 4);   // Photos draws the sheet itself: until 0.3.23 it kept iOS's small grey cross
         return;
     }
     static int kind;   // 1: neither, 2: Look Up, 3: Translate

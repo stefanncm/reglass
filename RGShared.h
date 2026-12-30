@@ -175,7 +175,9 @@ void RGPhotoAgain(UIViewController *page);   // the page has another size now
 NSString *RGSymbolName(UIImage *i);
 void RGPhotoBarLook(UINavigationBar *bar);   // Tweak.x: nothing may cut the lower buttons of a turned phone
 CGFloat RGSideMargin(UIView *v);   // Tweak.x: from the side of a turned phone to the first button
-void RGStartPhotoSlider(void);   // RGPhotoSlider.x
+void RGStartPhotoSlider(void);
+void RGStartPhotoShare(void);    // RGPhotoShare.x
+NSString *RGPhotoShareNote(void);   // RGPhotoSlider.x
 BOOL RGSliderFits(UIViewController *page);
 void RGSliderUpdate(UIViewController *page);
 NSString *RGPhotoSliderNote(void);

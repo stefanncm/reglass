@@ -163,6 +163,16 @@ static BOOL InPhoto(UIView *bar) {
     return [((UINavigationBar *)bar).delegate isKindOfClass:bg] && IsClass(((UINavigationController *)((UINavigationBar *)bar).delegate).topViewController, @"PUOneUpViewController");
 }
 
+// The page of Photos where the pictures to be shared are chosen. Only seen with the phone turned.
+static BOOL Chooses(UIView *bar) {
+    static Class c; if (!c) c = NSClassFromString(@"PUCarouselSharingViewController");
+    if (!c || ![bar isKindOfClass:UINavigationBar.class] || bar.window.bounds.size.width < bar.window.bounds.size.height) return NO;
+    UINavigationController *n = (UINavigationController *)((UINavigationBar *)bar).delegate; if (![n isKindOfClass:UINavigationController.class]) return NO;
+    UIViewController *v = n.topViewController; if ([v isKindOfClass:c]) return YES;
+    for (UIViewController *k in v.childViewControllers) if ([k isKindOfClass:c]) return YES;
+    return NO;
+}
+
 static void HideBackground(UIView *bar, BOOL hide) {
     for (UIView *s in bar.subviews)
         if (IsClass(s, @"_UIBarBackground") && s.hidden != hide) s.hidden = hide;
@@ -2014,7 +2024,7 @@ static const CGFloat kSideHigh = 44, kSideDown = 21, kSideStep = 54;
 CGFloat RGSideMargin(UIView *v) { UIEdgeInsets s = v.window.safeAreaInsets; return MAX(20, MAX(s.left, s.right) - 3); }
 static BOOL Sideways(UIView *bar) {
     CGSize z = bar.window.bounds.size;
-    return z.width > z.height && z.height < 500 && RG.toolbars && [bar isKindOfClass:UINavigationBar.class] && InPhoto(bar) && NavOn((UINavigationBar *)bar) && bar.effectiveUserInterfaceLayoutDirection != UIUserInterfaceLayoutDirectionRightToLeft;
+    return z.width > z.height && z.height < 500 && RG.toolbars && [bar isKindOfClass:UINavigationBar.class] && (InPhoto(bar) || Chooses(bar)) && NavOn((UINavigationBar *)bar) && bar.effectiveUserInterfaceLayoutDirection != UIUserInterfaceLayoutDirectionRightToLeft;
 }
 static void SideButtons(UIView *host, NSArray<UIView *> *views, UIView *bar) {
     NSMutableArray<RGGlassView *> *pool = GlassPool(host); NSMutableArray<UIView *> *all = [NSMutableArray new];
@@ -2026,9 +2036,9 @@ static void SideButtons(UIView *host, NSArray<UIView *> *views, UIView *bar) {
         BOOL t = NO; q[i] = RowGlyphs(all[i], host, YES, &t); if (CGRectIsNull(q[i])) q[i] = all[i].bounds;
         slot[i] = t ? q[i].size.width + 28 : kSideStep; sum += slot[i]; if (t) word = YES;
     }
-    CGFloat w = n == 1 && !word ? kSideHigh : sum - 6, wide = bar.bounds.size.width, m = RGSideMargin(bar);
+    CGFloat w = n == 1 ? (word ? sum : kSideHigh) : sum - 6, wide = bar.bounds.size.width, m = RGSideMargin(bar);
     BOOL first = [host convertPoint:all[0].center toView:bar].x < wide / 2;
-    CGFloat x = [bar convertPoint:CGPointMake(first ? m + kSideHigh + 12 : wide - m - w, 0) toView:host].x, at = n == 1 ? x + (w - slot[0]) / 2 : x - 3, mid = all[0].center.y;
+    CGFloat x = [bar convertPoint:CGPointMake(first ? (InPhoto(bar) ? m + kSideHigh + 12 : m) : wide - m - w, 0) toView:host].x, at = n == 1 ? x + (w - slot[0]) / 2 : x - 3, mid = all[0].center.y;
     for (NSUInteger i = 0; i < n; i++) {
         UIView *v = all[i]; CGFloat dy = CGRectGetMidY(v.bounds) - CGRectGetMidY(q[i]); if (fabs(dy) > 14) dy = 0; if (q[i].size.height > 29) dy -= 1;
         Move(v, at + slot[i] / 2 - (v.center.x - v.bounds.size.width / 2 + CGRectGetMidX(q[i])), dy + mid - v.center.y + kSideDown);
@@ -2946,7 +2956,7 @@ static void LayoutStrip(UIView *background) {
     if (!bar) return;
     BOOL on = NavOn(bar);
     static char solid;
-    BOOL clear = on && (InPreview(bar) || InPhoto(bar));
+    BOOL clear = on && (InPreview(bar) || InPhoto(bar) || Chooses(bar));
     if (clear || objc_getAssociatedObject(background, &solid)) {   // no colour, no line
         objc_setAssociatedObject(background, &solid, clear ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         float a = clear ? 0 : 1;
@@ -3628,7 +3638,7 @@ NSString *RGAppText(void) {
     for (UIWindow *w in Windows()) if (!w.hidden) CollectControls(w, out, &some);
     int left = 8;
     for (UIWindow *w in Windows()) if (!w.hidden) CollectPills(w, out, &left);
-    if (RGPhotoTallNote()) [out appendFormat:@"\n%@\n%@\n%@\n", RGPhotoTallNote(), RGPhotoSliderNote(), RGPhotoBarNote()];
+    if (RGPhotoTallNote()) [out appendFormat:@"\n%@\n%@\n%@\n%@\n", RGPhotoTallNote(), RGPhotoSliderNote(), RGPhotoBarNote(), RGPhotoShareNote()];
     if (RGMenuRowNote()) [out appendFormat:@"\n-- held row\n%@\n", RGMenuRowNote()];
     if (RGTextMenuNote()) [out appendFormat:@"\n-- text menu\n%@", RGTextMenuNote()];
     for (UIWindow *w in Windows()) for (UIViewController *c = w.rootViewController; c; c = c.presentedViewController) if (RGHelperOf(c, 4)) [out appendFormat:@"\n-- drawn by %@\n", RGHelperOf(c, 4)];
@@ -3807,7 +3817,7 @@ static void StartHelperPages(void) {
         if (gPhotos && NSClassFromString(@"PUOneUpViewController")) %init(PhotosViewer);
         if (gPhotos && NSClassFromString(@"_UINavigationBarContentView")) %init(BarCut);
         if (gPhotos && Has(@"PXNavigationTitleView", @"setVerticalSizeClass:")) %init(DateLines);
-        if (gPhotos && RG.toolbars) { RGStartPhoto(); RGStartPhotoEditor(); }
+        if (gPhotos && RG.toolbars) { RGStartPhoto(); RGStartPhotoEditor(); RGStartPhotoShare(); }
         if (RG.navBars && RG.toolbars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.camera"]) RGStartPhotoLater();
         if (gPhotos && RG.lists) RGStartPhotoInfo();
         if (gPhotos && NSClassFromString(@"PXCuratedLibraryOverlayButton") && NSClassFromString(@"_UISystemBackgroundView")) %init(PhotosButtons);
