@@ -404,16 +404,62 @@ static void Dock(UIView *m, RGPart p, CGFloat radius, BOOL dark) {
     Still(d, YES);
 }
 
+// All cards of a list on one picture. A material that looks for itself at what is behind it sees the card behind it too, and two
+// panes of glass get black; that is why cards lying on each other had to go back to iOS's material, and their background
+// changed when a stack opened. iOS's own cards don't have that: they share one picture (a group), which a material without a
+// look of its own takes at the bottom of the list, where only the wallpaper and the clock are. So the glass joins that group:
+// it is the Dock's at all times, lying on another card, moving or alone.
+static NSHashTable<UIView *> *sTakers;   // iOS's materials that take such a picture
+static int sOne, sAlone;                 // for the report
+static id Of(id o, NSString *key);
+static UIView *TakerOf(UIView *m) {
+    NSString *g = Of(m.layer, @"groupName"); if (![g isKindOfClass:NSString.class] || !g.length || !m.window) return nil;
+    for (UIView *t in sTakers) if (t.window == m.window && !t.hidden && Flag(t, @"isCaptureOnly") && [Of(t.layer, @"groupName") isEqual:g]) return t;
+    return nil;
+}
+// The Dock's material joins iOS's group, which is a quarter as sharp as the screen, like that material. The blur under it is much
+// finer, so it gets a picture of its own, as sharp as what the Dock's blur sees: both must look the same.
+static NSString *OwnTaker(UIView *t) {
+    static char kOwn; static int count; UIView *v = objc_getAssociatedObject(t, &kOwn);
+    if (!v) {
+        v = RGBlurView(1); if (!v || ![v.layer respondsToSelector:NSSelectorFromString(@"setCaptureOnly:")]) return nil;
+        v.layer.filters = nil; v.layer.masksToBounds = NO; Untouchable(v.layer);
+        v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        @try { [v.layer setValue:[NSString stringWithFormat:@"reglass.cards.%d", ++count] forKey:@"groupName"]; [v.layer setValue:@YES forKey:@"captureOnly"]; } @catch (NSException *e) { return nil; }
+        objc_setAssociatedObject(t, &kOwn, v, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (!t.superview) return nil;
+    if (v.superview != t.superview || !CGRectEqualToRect(v.frame, t.frame)) [UIView performWithoutAnimation:^{ v.frame = t.frame; if (v.superview != t.superview) [t.superview insertSubview:v aboveSubview:t]; }];
+    return Of(v.layer, @"groupName");
+}
+static void Join(UIView *m, UIView *taker) {   // without one: each looks for itself again
+    for (int i = 0; i < 2; i++) {
+        UIView *v = objc_getAssociatedObject(m, i ? &kDock : &kBlur); if (!v) continue;
+        NSString *want = !taker ? nil : i ? Of(m.layer, @"groupName") : OwnTaker(taker), *has = Of(v.layer, @"groupName");
+        if (want == has || [want isEqual:has]) continue;
+        [UIView performWithoutAnimation:^{ @try {
+            if (i && taker) for (NSString *k in @[ @"groupNamespace", @"usesGlobalGroupNamespace" ]) [v.layer setValue:Of(m.layer, k) forKey:k];
+            SEL set = NSSelectorFromString(@"setGroupName:");
+            if (i && [v respondsToSelector:set]) ((void (*)(id, SEL, id))objc_msgSend)(v, set, want);
+            if (![Of(v.layer, @"groupName") isEqual:want]) [v.layer setValue:want forKey:@"groupName"];
+        } @catch (NSException *e) {} }];
+    }
+}
+
 static BOOL InSearch(UIView *m) { return RG.enabled && RG.library && [NSStringFromClass(m.superview.class) isEqualToString:@"SBHSearchTextField"]; }
 static void Capsule(UIView *m) { CGFloat r = m.bounds.size.height / 2; if (Differs(m, r)) Round(m, r); }
 
 static void WidgetAround(UIView *v);
 
-static void Dress(UIView *m) {
+static void DressNow(UIView *m) {
     RGPane *pane = PaneOf(m);
     RGPart p = m.window ? PartOf(m) : RGPartNone;
     BOOL turns = NO, low = NO;   // from glass to iOS's material or back
-    if (p == RGPartNote) {
+    UIView *taker = p == RGPartNote && HasDock() ? TakerOf(m) : nil;
+    if (taker) {
+        low = Stacked(m) == 1;
+        turns = CardOf(m) && (!pane || pane.hidden || pane.part != p);
+    } else if (p == RGPartNote) {
         int k = Lies(m); if (k) p = RGPartStack;
         low = k == 1;
         turns = CardOf(m) && (pane && !pane.hidden ? pane.part : RGPartNone) != p;
@@ -457,6 +503,7 @@ static void Dress(UIView *m) {
     [pane round:r];
     Dock(m, p, r, DarkMaterial(m));
     Blur(m, p, r);
+    if (p == RGPartNote) { Join(m, taker); if (CardOf(m) && turns) { if (taker) sOne++; else sAlone++; } }
     // A material turned down to nothing doesn't show what is in it either (0.2.57): the pane goes where the glass is.
     UIView *home = objc_getAssociatedObject(m, &kDock) ?: m;
     if (pane.superview != home) [UIView performWithoutAnimation:^{
@@ -469,6 +516,11 @@ static void Dress(UIView *m) {
     if ((p == RGPartNote || p == RGPartStack) && DarkUnder(pane) && [NSStringFromClass(m.superview.class) isEqualToString:@"NCToggleControl"]) WhiteCross(m.superview);
 }
 
+// A card that is new in the list gets all of its glass at once, not in the animation iOS may be running (0.3.10: black squares).
+static void Dress(UIView *m) {
+    if (!PaneOf(m) && m.window && PartOf(m) == RGPartNote) [UIView performWithoutAnimation:^{ DressNow(m); }]; else DressNow(m);
+}
+
 // A card comes to lie behind another one, or is free again: all of that list anew.
 static void DressAll(UIView *v, int depth) {
     static Class mt; if (!mt) mt = NSClassFromString(@"MTMaterialView");
@@ -476,6 +528,13 @@ static void DressAll(UIView *v, int depth) {
         if ([k isKindOfClass:mt]) { if (!objc_getAssociatedObject(k, &kOurs)) Dress(k); }
         else if (depth > 0) DressAll(k, depth - 1);
     }
+}
+static void Takes(UIView *t) {   // new, or in another place: the cards that were there before it join now, not when they move
+    static char kIn; if (!sTakers) sTakers = [NSHashTable weakObjectsHashTable];
+    [sTakers addObject:t];
+    if (!t.window || objc_getAssociatedObject(t, &kIn) == t.window) return;
+    objc_setAssociatedObject(t, &kIn, t.window, OBJC_ASSOCIATION_ASSIGN);
+    __weak UIView *w = t; dispatch_async(dispatch_get_main_queue(), ^{ UIView *top = w.superview.superview; if (top.window) [UIView performWithoutAnimation:^{ TRY(DressAll(top, 18)); }]; });
 }
 static void HookStacks(void) {
     Class c = NSClassFromString(@"NCNotificationListStackDimmingOverlayView"); SEL s = @selector(setAlpha:);
@@ -753,7 +812,11 @@ static void Recolour(UIView *button) {
 
 %group Materials
 %hook MTMaterialView
-- (void)layoutSubviews { %orig; TRY(Dress(self)); }
+- (void)layoutSubviews {
+    %orig;
+    if (Flag(self, @"isCaptureOnly")) { Takes(self); return; }
+    TRY(Dress(self));
+}
 - (void)didMoveToWindow {
     %orig;
     objc_setAssociatedObject(self, &kPart, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // it may have a new place
@@ -1527,6 +1590,6 @@ NSString *RGHomeGlassNote(void) {
     int n[RGPartCount] = {0};
     for (RGPane *p in sPanes.allObjects) if (p.window) n[p.part]++;
     NSString *more = [NSString stringWithFormat:@"\npill %@\nwidgets elsewhere:\n%@", [sPill componentsJoinedByString:@", "] ?: @"-", [sElsewhere.array componentsJoinedByString:@"\n"] ?: @"-"];
-    return [[NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d stacks %d held %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d, library %d panes %d+%d widgets %d panes %d+%d copies %d %d hooks %@, lock screen %d panes %d hooks %@", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote], sOpened, sHeld,
+    return [[NSString stringWithFormat:@"control center %d panes %d, notifications %d panes %d stacks %d held %d one picture %d alone %d takers %d, dock %d panes %d+%d, folders %d panes %d+%d hooks %@ %@, menu %d, library %d panes %d+%d widgets %d panes %d+%d copies %d %d hooks %@, lock screen %d panes %d hooks %@", RG.controlCenter, n[RGPartModule], RG.notifications, n[RGPartNote], sOpened, sHeld, sOne, sAlone, (int)sTakers.allObjects.count,
         RG.dock, n[RGPartDock], n[RGPartPill], RG.folders, n[RGPartIcon], n[RGPartFolder], sFolderHooks, sFolder, RG.iconMenu, RG.library, n[RGPartSearch], n[RGPartPod], RG.widgets, n[RGPartWidget], n[RGPartPlate], sZooms, sCrossed, sLibrary, RG.lockScreen, n[RGPartButton], sButtons] stringByAppendingFormat:@"%@\n%@\n%@\n%@\n%@\n%@", more, CallNote(), RGPowerNote(), RGEditNote(), RGBlocksNote(), RGPageNote()];
 }
