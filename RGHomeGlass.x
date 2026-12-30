@@ -89,7 +89,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)setBounds:(CGRect)b { [super setBounds:b]; self.maskView.frame = self.bounds; }
 @end
 
-@implementation RGPane { RGRim *_rim; UIView *_soft, *_line, *_shade; CGFloat _r; }
+@implementation RGPane { RGRim *_rim; UIView *_soft, *_line; CGFloat _r; }
 
 - (instancetype)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) {
@@ -100,9 +100,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
         [_soft addSubview:_line];
         _rim = [[RGRim alloc] initWithFrame:self.bounds];
         _rim.maskView = _soft;
-        _shade = [[UIView alloc] initWithFrame:self.bounds];   // the darkness slider: a black layer over the platter
-        _shade.hidden = YES;
-        [self addSubview:_shade];
+        // darken slider removed (0.3.63)
         [self addSubview:_rim];
         for (UIView *v in @[ self, _rim, _soft, _line ]) {
             v.userInteractionEnabled = NO;
@@ -158,19 +156,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect b = self.bounds;
-    // The darkness slider: dim only the background platters — Control Center's background, the Dock, the widget
-    // page and the App Library — not the widgets, the modules, the icons or the notifications on top of them.
-    BOOL platter = _part == RGPartBack || _part == RGPartDock || _part == RGPartPlate || _part == RGPartSearch || _part == RGPartPod;   // CC background, Dock, widget plates, App Library
-    CGFloat dark = platter ? RG.darken : 0;
-    _shade.hidden = dark <= 0;
-    if (dark > 0) {
-        _shade.frame = b;
-        _shade.layer.cornerRadius = self.layer.cornerRadius;
-        _shade.layer.cornerCurve = kCACornerCurveContinuous;
-        UIColor *c = [UIColor colorWithWhite:0 alpha:MIN(dark * .7f, 1)];
-        if (![_shade.backgroundColor isEqual:c]) _shade.backgroundColor = c;
-        [self bringSubviewToFront:_rim];
-    }
+    // darken slider removed (0.3.63)
     _rim.hidden = _low || _part == RGPartBack || _part == RGPartPlate || _r < 6 || b.size.height < 20;
     if (_rim.hidden) return;
     CGFloat r = MIN(_r, MIN(b.size.width, b.size.height) / 2), q = r / b.size.height;

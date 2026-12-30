@@ -78,7 +78,7 @@ static uint64_t PackApp(NSDictionary *p, NSString *bundleID) {
     if (B(p, @"clearWidgets", YES)) s |= 4;   // for the Home Screen; the state for all apps is full
     // borderTheme now lives in the global word (bit 23) so it reaches every app, not only those with a per-app word
     if (B(p, @"searchDown", NO))  s |= 1ULL << 52;   // global
-    s |= (uint64_t)Pct(p, @"darken", 0) << 53;       // bits 53-59, global: darker Control Center, widgets, App Library, Dock
+    // darken removed (0.3.63); bits 53-59 are now unused
     return s;
 }
 
@@ -244,7 +244,7 @@ void RGLoadSettings(void) {
     RG.lightBlue    = a >> 4 & 1;
     RG.borderTheme = g >> 23 & 1;
     // searchDown removed (0.3.63); bit 52 of per-app word is now unused
-    RG.darken      = (a >> 53 & 0x7F) / 100.f;
+    // darken removed (0.3.63); bits 53-59 of per-app word are now unused
     RG.tabTap       = (int)(a >> 5 & 3);
     RG.clockGlass   = (a >> 8 & 0x7F) / 100.f;
     RG.clockTall    = (a >> 15 & 0x7F) / 100.f;

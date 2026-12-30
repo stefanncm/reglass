@@ -14,7 +14,7 @@ typedef struct {
     float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
     float noteGlass, clockGlass, clockTall, clockWide, clockBold;    // notifications: 1 = as `glass` says, 0 = much clearer than that
     float highlights;   // 0 - 1; 0.7 is what iOS 27 shows
-    float darken;       // 0 = none; dims the Control Center, widget, App Library and Dock backgrounds together
+    // darken removed (0.3.63); bits 53-59 of per-app word are now unused
     int   retry;        // goes up when "Try paused apps again" is tapped
     BOOL  appOn, shrink, expand;   // expand: large again as soon as the page stands still
 } RGSettings;
