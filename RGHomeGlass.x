@@ -158,8 +158,10 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect b = self.bounds;
-    // The darkness slider: dim Control Center, the widgets, the App Library and the Dock together. Not notifications.
-    CGFloat dark = (_part == RGPartNote || _part == RGPartStack) ? 0 : RG.darken;
+    // The darkness slider: dim only the background platters — Control Center's background, the Dock, the widget
+    // page and the App Library — not the widgets, the modules, the icons or the notifications on top of them.
+    BOOL platter = _part == RGPartBack || _part == RGPartDock || _part == RGPartPlate || _part == RGPartSearch;
+    CGFloat dark = platter ? RG.darken : 0;
     _shade.hidden = dark <= 0;
     if (dark > 0) {
         _shade.frame = b;
