@@ -3818,6 +3818,7 @@ static void StartHelperPages(void) {
             RGOwnKeys = YES;
             if (RG.keyboard) RGStartKeyboard();
             RGStartSpotlight();
+            RGStartSearchDown();
             return;
         }
         if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.PosterBoard"]) { RGStartPosterHost(); return; }
