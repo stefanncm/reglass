@@ -168,6 +168,15 @@ void RGRefreshSheets(UIView *v);
 NSString *RGHelperOf(UIViewController *c, int depth);
 NSString *RGSheetNote(UIView *drop);   // for the diagnostics
 BOOL RGIsShareHelper(void);
+extern BOOL RGPhotoSliderOn;     // RGPhoto.x: videos have a slider, play and sound leave the row
+UIBarButtonItem *RGPhotoPlayItem(UIViewController *page);   // iOS's own, nil: no video
+UIBarButtonItem *RGPhotoSoundItem(UIViewController *page);
+void RGPhotoAgain(UIViewController *page);   // the page has another size now
+NSString *RGSymbolName(UIImage *i);
+void RGStartPhotoSlider(void);   // RGPhotoSlider.x
+BOOL RGSliderFits(UIViewController *page);
+void RGSliderUpdate(UIViewController *page);
+NSString *RGPhotoSliderNote(void);
 void RGStartPhotoTall(void);   // RGPhotoTall.x: screenshots between the buttons
 NSString *RGPhotoTallNote(void);
 void RGStartShot(void);   // RGShot.x: that page
