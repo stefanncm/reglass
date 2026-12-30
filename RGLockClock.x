@@ -264,13 +264,14 @@ static CGPathRef Drawn(UILabel *l, double s, CGFloat most, CGSize *size, NSMutab
 @end
 
 static void Clock(UIView *time);
-static int sFlips; static NSString *sFlip = @"-";   // new minutes that came smoothly, for the report
+static NSString *sDark = @"-"; static int sFlips; static NSString *sFlip = @"-";   // new minutes that came smoothly, for the report
 
 @implementation RGClock { UIView *_blur; CALayer *_shape; CAShapeLayer *_cut, *_body, *_inside, *_shade, *_glow, *_rim, *_line; CALayer *_light; UIImageView *_fill, *_edge;
     NSArray *_parts; NSString *_text, *_look; CGPathRef _whole; CGSize _size;   // the digits as they are
     NSArray *_old; NSString *_oldText, *_oldLook; CGSize _oldSize; CFTimeInterval _changed;   // as last seen, before iOS began to change it
     NSArray *_was; NSString *_wasText; CGRect _wasInk; RGClock *_in, *_out; CADisplayLink *_flip; CFTimeInterval _start;   // and one of them changing
     CAGradientLayer *_soft[2]; CGPathRef _coming;
+    CADisplayLink *_dark; int _darkTicks; CFTimeInterval _darkFrom, _darkLast, _darkGap;
     NSString *_family; RGClock *_ghost; }   // another font is chosen: the digits as they were
 
 - (instancetype)initWithFrame:(CGRect)f {
@@ -433,6 +434,26 @@ static CGPathRef Below(CGPathRef path, CGFloat y) CF_RETURNS_RETAINED {
     if (_whole) [self showPath:_whole size:[self roomSize] strength:RG.clockGlass];
 }
 
+// Always-On: does the screen take new pictures there when a minute changes, and does iOS set the time ahead of it? A change
+// that stands still half way would show a wrong time, so nothing moves there yet: this only counts, for the report.
+- (void)watchDark {
+    if (_dark) return;
+    _darkTicks = 0; _darkFrom = _darkLast = CACurrentMediaTime(); _darkGap = 0;
+    double second = fmod(NSDate.date.timeIntervalSince1970, 60);
+    _dark = [CADisplayLink displayLinkWithTarget:self selector:@selector(darkTick:)];
+    [_dark addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    __weak RGClock *me = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [me endDark:second]; });
+}
+- (void)darkTick:(CADisplayLink *)k { CFTimeInterval n = CACurrentMediaTime(); _darkGap = MAX(_darkGap, n - _darkLast); _darkLast = n; _darkTicks++; }
+- (void)endDark:(double)second {
+    [_dark invalidate]; _dark = nil;
+    static NSMutableArray<NSString *> *all; if (!all) all = [NSMutableArray new];
+    [all addObject:[NSString stringWithFormat:@"at second %.2f: %d pictures in %.2f s, longest wait %.3f, still dark %d", second, _darkTicks, CACurrentMediaTime() - _darkFrom, _darkGap, self.dim]];
+    if (all.count > 8) [all removeObjectAtIndex:0];
+    sDark = [all componentsJoinedByString:@" | "];
+}
+
 - (void)flipFrom:(NSArray *)was text:(NSString *)text ink:(CGRect)ink {
     _was = was; _wasText = text; _wasInk = ink;
     CGMutablePathRef in = CGPathCreateMutable(), out = CGPathCreateMutable(); NSInteger j;
@@ -549,6 +570,7 @@ static double Morphed(void) { double t = (CACurrentMediaTime() - sMorph) / kMorp
         }
         if (_old && ![_oldText isEqualToString:_text ?: @""]) sFlip = [NSString stringWithFormat:@"%d, last %d %d, look %@ was %@, parts %d %d", sFlips += flips, flips, goes, _look, _oldLook, (int)_parts.count, (int)_old.count];
         if (!goes) [self endFlip];
+        if (dim && self.dim && _text && ![before isEqualToString:_text]) [self watchDark];
         CGSize z = [self room:l].size;
         if (path) { [self showPath:path size:z strength:s]; CGPathRelease(path); }
         else {
@@ -1542,4 +1564,4 @@ static NSString *RGClockText(void) {   // its characters by number: digits only 
     return s;
 }
 
-NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"mends %d first font %@ %d clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d held %d push %.0f hooks %@ times %d %@ error %@ drawn %d of %d frames, %d late, %.1f ms each, slowest %.1f, more %.1f, minutes %@\n   moved: %@", sMends, sFirstName, sFirst, RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHeld, sPush, sHooks, (int)sTimes.count, sLast, sFailed, sDraws, sFrames, sMissed, sDraws ? sDrawn / sDraws * 1000 : 0, sSlowest * 1000, sMore, sFlip, [sKept ?: sTrack componentsJoinedByString:@" | "] ?: @"-"]; }
+NSString *RGLockClockNote(void) { return [NSString stringWithFormat:@"mends %d first font %@ %d clock %d %.2f wide %.2f bold %.2f tall %.2f to %.0f now %.2f weight %.2f text %@ widgets %d %.0f insets %@ list %d beats %d held %d push %.0f hooks %@ times %d %@ error %@ drawn %d of %d frames, %d late, %.1f ms each, slowest %.1f, more %.1f, minutes %@\n   always on %@\n   moved: %@", sMends, sFirstName, sFirst, RG.lockClock, RG.clockGlass, RG.clockWide, RG.clockBold, RG.clockTall, sBottom, sNow, sWeight, RGClockText(), sLow, sBelow, sInsets, sList != nil, sBeats, sHeld, sPush, sHooks, (int)sTimes.count, sLast, sFailed, sDraws, sFrames, sMissed, sDraws ? sDrawn / sDraws * 1000 : 0, sSlowest * 1000, sMore, sFlip, sDark, [sKept ?: sTrack componentsJoinedByString:@" | "] ?: @"-"]; }
