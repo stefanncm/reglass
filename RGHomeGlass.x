@@ -121,9 +121,9 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
     // The theme: notifications take the flat button background (white 0.11), the border stands in for the highlight.
     if (RG.borderTheme && (_part == RGPartNote || _part == RGPartStack)) { self.backgroundColor = [UIColor colorWithWhite:.11f alpha:1]; [self setNeedsLayout]; return; }
     if (_part == RGPartModule) { white = 1; alpha = .46f + .12f * g; }
-    // Reduce Transparency: iOS's background is an opaque, pale material, and a 45% black over it looks muddy.
-    // So Control Center gets a clean solid dark instead.
-    else if (_part == RGPartBack && UIAccessibilityIsReduceTransparencyEnabled()) { self.backgroundColor = [UIColor colorWithWhite:.09f alpha:1]; [self setNeedsLayout]; return; }
+    // Reduce Transparency: iOS already draws Control Center's background solid, the same platter as the widgets
+    // and the App Library. A 45% black over it only muddies it, so the tint is dropped and iOS's own shows.
+    else if (_part == RGPartBack && UIAccessibilityIsReduceTransparencyEnabled()) { self.backgroundColor = UIColor.clearColor; [self setNeedsLayout]; return; }
     else if (_part == RGPartBack) { white = 0; alpha = .45f; }
     else if (_part == RGPartStack) {   // iOS's own material, see Stacked(). It doesn't know about the slider: as dark as the glass is there (0.3.12, slider at .45: 70 next to 47)
         white = 0; alpha = DarkUnder(self) ? MIN(MAX(.07f + .65f * (g - .1f), 0), .65f) * NoteShade() : 0;
