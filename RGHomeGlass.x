@@ -920,6 +920,14 @@ static void Recolour(UIView *button) {
 %end
 %end
 
+// The bar at the side that the volume buttons bring: its ends all round, as wished.
+%group HudCorner
+%hook SBElasticSliderView
+- (void)setCornerRadiusMinorAxisFraction:(double)f { %orig(RG.enabled ? .5 : f); }
+- (void)setContinuousSliderCornerRadius:(double)r { CGSize z = ((UIView *)self).bounds.size; %orig(RG.enabled && r > 0 ? MAX(r, MIN(z.width, z.height) / 2) : r); }
+%end
+%end
+
 %group Button
 %hook CCUIButtonModuleView
 - (void)layoutSubviews { %orig; UIView *t = TileOf(self); if (t) RoundTile(t); }
@@ -1566,6 +1574,7 @@ void RGStartHomeGlass(void) {
     if (Owns(steps, anew, 1)) %init(StepsCornerNew);
     if (Owns(fill, corner, 1)) %init(FillCorner);
     if (Owns(fill, anew, 1)) %init(FillCornerNew);
+    if (Owns(@"SBElasticSliderView", @"setCornerRadiusMinorAxisFraction:", 1) && Owns(@"SBElasticSliderView", anew, 1)) %init(HudCorner);
     if (Owns(@"CCUIButtonModuleView", @"layoutSubviews", 0) && Owns(@"CCUIButtonModuleView", @"setSelected:", 1)) %init(Button);
     if (Owns(@"CCUIRoundButton", @"layoutSubviews", 0)) %init(Connect);
     if (Owns(@"CCUIRoundButton", @"_updateForStateChange", 0)) %init(ConnectState);

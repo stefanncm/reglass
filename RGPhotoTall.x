@@ -20,6 +20,8 @@ static char kFit, kOurs;
 @interface PUTileLayoutInfo : NSObject
 - (CGSize)size;
 - (void)_setCornerRadius:(double)r;
+- (CGPoint)center;
+- (void)_setCenter:(CGPoint)c;
 - (void)_setCornerCurve:(NSString *)c;
 - (void)_setCornerMask:(unsigned long long)m;
 @end
@@ -87,6 +89,11 @@ static void Turn(UIViewController *c) {   // the buttons came or went
 }
 - (id)_createLayoutInfoForTileWithIndexPath:(id)p kind:(NSString *)kind {
     PUTileLayoutInfo *i = %orig;
+    // With the phone turned the buttons stand lower than iOS's: "HDR" was half behind them (0.3.49).
+    TRY(if ([kind isKindOfClass:NSString.class] && [kind containsString:@"Badge"] && [i respondsToSelector:@selector(_setCenter:)] && [i respondsToSelector:@selector(center)] && RGSliderFits((UIViewController *)[self delegate])) {
+        CGRect page = [self _pageRectForItemAtIndexPath:p]; CGPoint m = i.center; CGFloat y = m.y - page.origin.y - i.size.height / 2;
+        if (page.size.width > page.size.height && y > 20 && y < 70) [i _setCenter:CGPointMake(m.x, m.y + 21)];
+    });
     TRY({
         if ([kind isKindOfClass:NSString.class] && [kind containsString:@"Content"] && ![kind containsString:@"Transform"] && [i respondsToSelector:@selector(size)] && [i respondsToSelector:@selector(_setCornerRadius:)]) {
             CGRect r = Place(self, p, [self _pageRectForItemAtIndexPath:p]);

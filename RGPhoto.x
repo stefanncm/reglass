@@ -54,7 +54,10 @@ static BOOL Side(RGPhotoBar *b) {   // the phone turned: Edit, "i", the bin and 
     if (!b.edit || !RGPhotoSliderOn) return NO; int n = 0; for (UIBarButtonItem *i in b.right) if (!Space(i)) n++; return n >= 3;
 }
 static BOOL Moves(RGPhotoBar *b) {   // upright, and with the usual row at the bottom
-    if (!b.edit || Side(b) || b.page.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact) return NO;
+    if (!b.edit || Side(b)) return NO;
+    // Turned back while a video was paused, the page still said it was lying, and Edit stayed at the top as a word (0.3.49): the window knows better.
+    CGSize z = (b.page.viewIfLoaded.window ?: b.page.navigationController.viewIfLoaded.window).bounds.size;
+    if (z.width > 0 ? z.width > z.height : b.page.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact) return NO;
     int n = 0; for (UIBarButtonItem *i in b.tool) if (!Space(i)) n++;
     return n >= 3 && n <= 4;
 }
@@ -100,8 +103,9 @@ static NSArray *Plain(RGPhotoBar *b, NSArray<UIBarButtonItem *> *a, UIBarButtonI
     for (UIBarButtonItem *i in a) { if (i == *play || i == *sound || (Space(i) && left.count && Space(left.lastObject))) continue; [left addObject:i]; }
     return left;
 }
+static void Match(RGPhotoBar *b);
 void RGPhotoAgain(UIViewController *page) {
-    RGPhotoBar *b = BarOf(page); PUToolbarViewModel *t = b.model; BOOL fits = RGSliderFits(page); if (!((b.raw && t) || b.left) || b.fitted == fits) return;
+    RGPhotoBar *b = BarOf(page); Match(b); PUToolbarViewModel *t = b.model; BOOL fits = RGSliderFits(page); if (!((b.raw && t) || b.left) || b.fitted == fits) return;
     b.fitted = fits; __weak UIViewController *weak = page;
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController *c = weak; if (!c) return;
@@ -110,11 +114,11 @@ void RGPhotoAgain(UIViewController *page) {
         if (b.right) TRY([c.navigationItem setRightBarButtonItems:b.right animated:NO]);
     });
 }
-static void Later(RGPhotoBar *b) { __weak UIViewController *page = b.page; dispatch_async(dispatch_get_main_queue(), ^{ if (page && RGPhotoSliderOn) TRY(RGSliderUpdate(page)); }); }
+static void Later(RGPhotoBar *b) { __weak UIViewController *page = b.page; dispatch_async(dispatch_get_main_queue(), ^{ if (page && RGPhotoSliderOn) TRY(Match(BarOf(page)); RGSliderUpdate(page)); }); }
 static NSArray *Left(RGPhotoBar *b, NSArray *a) { UIBarButtonItem *p, *s; b.left = a; NSArray *to = Plain(b, a, &p, &s); b.sidePlay = p; b.sideSound = s; b.leftMoved = to != a; Later(b); return to; }
 // One list decides about the other: what was set too early is set once more.
 static void Match(RGPhotoBar *b) {
-    if (b.waiting) return;
+    if (!b || b.waiting) return;
     BOOL m = Moves(b); if ((!b.right || b.rightMoved == m) && (!b.tool || b.toolMoved == m)) return;
     b.waiting = YES; __weak RGPhotoBar *weak = b;
     dispatch_async(dispatch_get_main_queue(), ^{

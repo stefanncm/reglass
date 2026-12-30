@@ -208,10 +208,46 @@ static RGVideoSlider *On(UIView *bar) { RGVideoSlider *s = objc_getAssociatedObj
 %end
 %end
 
-NSString *RGPhotoSliderNote(void) { return [NSString stringWithFormat:@"video slider: shown %d drags %d seeks %d wrong %@", sShown, sDrags, sSeeks, sWrong ?: @"-"]; }
+// "HDR", "LIVE" and so on at the top of a photo: a pill of glass behind them. (iOS 17 draws them bare, or on a small grey box.)
+@interface PXUIAssetBadgeView : UIView
+- (id)delegate;
+@end
+static int sPills;
+static void Pill(PXUIAssetBadgeView *v) {
+    static char key[2]; UIViewController *tile = [(id)v respondsToSelector:@selector(delegate)] ? [v delegate] : nil; BOOL ours = RG.enabled && RG.appOn && RG.toolbars && [tile isKindOfClass:NSClassFromString(@"PUBadgeTileViewController")];
+    for (int n = 0; n < 2; n++) {
+        RGGlassView *g = objc_getAssociatedObject(v, &key[n]); id group = ours ? Of(v, n ? @"_topLeftSecondaryGroup" : @"_topLeftPrimaryGroup") : nil; CGRect u = CGRectNull;
+        for (NSString *k in @[ @"imageView", @"label", @"chevronImageView" ]) {
+            UIView *p = Of(group, k); if (![p isKindOfClass:UIView.class] || p.hidden || p.alpha < .01 || p.bounds.size.width < 2 || ![p isDescendantOfView:v]) continue;
+            if ([p isKindOfClass:UILabel.class]) { if (!((UILabel *)p).text.length) continue; if (![((UILabel *)p).textColor isEqual:UIColor.labelColor]) ((UILabel *)p).textColor = UIColor.labelColor; }
+            else if (![p.tintColor isEqual:UIColor.labelColor]) p.tintColor = UIColor.labelColor;
+            u = CGRectUnion(u, [p convertRect:p.bounds toView:v]);
+        }
+        if (CGRectIsNull(u)) { g.hidden = YES; continue; }
+        UIView *back = Of(group, @"backgroundView"); if ([back isKindOfClass:UIView.class] && !back.hidden) back.hidden = YES;
+        if (!g) { g = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; g.userInteractionEnabled = NO; objc_setAssociatedObject(v, &key[n], g, OBJC_ASSOCIATION_RETAIN_NONATOMIC); sPills++; }
+        if (g.superview != v || v.subviews.firstObject != g) [v insertSubview:g atIndex:0];
+        CGRect f = CGRectMake(u.origin.x - 11, CGRectGetMidY(u) - 14, u.size.width + 22, 28); g.hidden = NO; if (!CGRectEqualToRect(g.frame, f)) { g.frame = f; [g layoutIfNeeded]; }
+    }
+}
+%group Badges
+%hook PXUIAssetBadgeView
+- (void)layoutSubviews { %orig; TRY([UIView performWithoutAnimation:^{ Pill(self); }]); }
+%end
+%end
+// The title has its two lines with the phone turned too: iOS leaves the time out there when it knows the place.
+%group Title
+%hook PUPhotoBrowserTitleViewController
+- (void)setUsingCompactTitleView:(BOOL)y { CGSize z = UIScreen.mainScreen.bounds.size; %orig(y && !(RG.enabled && RG.appOn && RG.toolbars && RG.navBars && MIN(z.width, z.height) < 500)); }
+%end
+%end
+
+NSString *RGPhotoSliderNote(void) { return [NSString stringWithFormat:@"video slider: shown %d drags %d seeks %d pills %d wrong %@", sShown, sDrags, sSeeks, sPills, sWrong ?: @"-"]; }
 void RGStartPhotoSlider(void) {
     Class b = NSClassFromString(@"PUExtendedToolbar"), p = NSClassFromString(@"PUBrowsingVideoPlayer"), s = NSClassFromString(@"PUScrubberView");
     if (!b || ![p instancesRespondToSelector:@selector(seekToTime:toleranceBefore:toleranceAfter:completionHandler:)] || ![p instancesRespondToSelector:@selector(setPlayingDisabled:forReason:)] || ![p instancesRespondToSelector:@selector(performChanges:)] || ![p instancesRespondToSelector:@selector(duration)]) return;
     RGPhotoSliderOn = YES; %init(Slider);
+    if ([NSClassFromString(@"PXUIAssetBadgeView") instancesRespondToSelector:@selector(delegate)] && NSClassFromString(@"PUBadgeTileViewController")) %init(Badges);
+    if ([NSClassFromString(@"PUPhotoBrowserTitleViewController") instancesRespondToSelector:@selector(setUsingCompactTitleView:)]) %init(Title);
     if ([s instancesRespondToSelector:@selector(_lengthForDuration:)] && [s instancesRespondToSelector:@selector(layout:shouldShowTimeIndicatorForExpandedItemAtIndexPath:)] && [s instancesRespondToSelector:@selector(layout:aspectRatioForItemAtIndexPath:)]) %init(Strip);
 }
