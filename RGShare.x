@@ -325,6 +325,15 @@ static void RoundTop(UIView *drop) {
         if (l.maskedCorners != upper) l.maskedCorners = upper;
         if (fabs(l.cornerRadius - round) > .1) l.cornerRadius = round;
         if (![l.cornerCurve isEqual:kCACornerCurveCircular]) l.cornerCurve = kCACornerCurveCircular;   // the curve of the line
+        // Solid border around the whole sheet when the theme is on (0.3.64)
+        if (RG.borderTheme) {
+            CGFloat bw = 1.5 / UIScreen.mainScreen.scale;
+            BOOL dark = drop.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+            l.borderWidth = bw;
+            l.borderColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.6].CGColor;
+        } else if (l.borderWidth > 0) {
+            l.borderWidth = 0;
+        }
         CGRect at = Within(cut, drop);
         Lift(drop, air);
         Backing(drop, content, at, round, air > 0 && !Shares(drop));   // the share sheet has iOS's own blur behind everything
