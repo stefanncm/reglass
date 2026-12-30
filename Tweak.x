@@ -3641,7 +3641,7 @@ NSString *RGAppText(void) {
     for (UIWindow *w in Windows()) if (!w.hidden) CollectControls(w, out, &some);
     int left = 8;
     for (UIWindow *w in Windows()) if (!w.hidden) CollectPills(w, out, &left);
-    if (RGPhotoTallNote()) [out appendFormat:@"\n%@\n%@\n%@\n%@\n", RGPhotoTallNote(), RGPhotoSliderNote(), RGPhotoBarNote(), RGPhotoShareNote()];
+    if (RGPhotoTallNote()) [out appendFormat:@"\n%@\n%@\n%@\n%@\n%@\n%@\n", RGPhotoTallNote(), RGPhotoSliderNote(), RGPhotoBarNote(), RGPhotoShareNote(), RGPhotoMenuNote(), RGPhotoEditNote()];
     if (RGMenuRowNote()) [out appendFormat:@"\n-- held row\n%@\n", RGMenuRowNote()];
     if (RGTextMenuNote()) [out appendFormat:@"\n-- text menu\n%@", RGTextMenuNote()];
     for (UIWindow *w in Windows()) for (UIViewController *c = w.rootViewController; c; c = c.presentedViewController) if (RGHelperOf(c, 4)) [out appendFormat:@"\n-- drawn by %@\n", RGHelperOf(c, 4)];
@@ -3820,7 +3820,7 @@ static void StartHelperPages(void) {
         if (gPhotos && NSClassFromString(@"PUOneUpViewController")) %init(PhotosViewer);
         if (gPhotos && NSClassFromString(@"_UINavigationBarContentView")) %init(BarCut);
         if (gPhotos && Has(@"PXNavigationTitleView", @"setVerticalSizeClass:")) %init(DateLines);
-        if (gPhotos && RG.toolbars) { RGStartPhoto(); RGStartPhotoEditor(); RGStartPhotoShare(); }
+        if (gPhotos && RG.toolbars) { RGStartPhoto(); RGStartPhotoEditor(); RGStartPhotoShare(); RGStartPhotoMenu(); }
         if (RG.navBars && RG.toolbars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.camera"]) RGStartPhotoLater();
         if (gPhotos && RG.lists) RGStartPhotoInfo();
         if (gPhotos && NSClassFromString(@"PXCuratedLibraryOverlayButton") && NSClassFromString(@"_UISystemBackgroundView")) %init(PhotosButtons);

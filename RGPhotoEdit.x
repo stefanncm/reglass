@@ -1,12 +1,15 @@
 // The editor of Photos. Measured on iOS 27.0.1 (SE): one row at the top with a round X and a round tick, the buttons between them in
 // capsules of glass, no name of the page; Adjust, Filters and Crop in one bar of glass at the bottom. iOS 17 has all these buttons too:
-// they stay iOS's own and are only shown elsewhere (by a transform, so iOS's layout doesn't notice), the glass is drawn behind them.
+// With the phone turned the same row stands lower, as over a photo, with the page's name in it, and the four pages are in an upright bar on
+// the right. iOS 17 has all of it there too, at the very edge of the screen. (Measured on the SE's recording.)
+// They stay iOS's own and are only shown elsewhere (by a transform, so iOS's layout doesn't notice), the glass is drawn behind them.
 #import "RGShared.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 
-#define TRY(...) @try { __VA_ARGS__; } @catch (NSException *e) {}
-static const CGFloat kRound = 44, kSide = 16, kApart = 12, kEach = 50, kToolBar = 62, kToolEach = 46.8, kToolEnd = 37;
+static NSString *sSide, *sWrong; static int sFront;
+#define TRY(...) @try { __VA_ARGS__; } @catch (NSException *e) { sWrong = [NSString stringWithFormat:@"%@ %@", e.name, e.reason]; }
+static const CGFloat kRound = 44, kSide = 16, kApart = 12, kEach = 50, kToolBar = 62, kToolEach = 46.8, kToolEnd = 37, kSideY = 43, kSideStep = 50, kSideFirst = 32, kSideEnd = 65;
 
 static NSHashTable<UIView *> *sBars;
 static char kRow, kMoved;
@@ -17,6 +20,11 @@ static BOOL Use(UIView *bar) {
     CGSize z = bar.window.bounds.size;
     return RG.enabled && RG.appOn && RG.toolbars && z.width > 300 && z.width < 500 && z.height > z.width && fabs(bar.bounds.size.width - z.width) < 1;
 }
+
+static BOOL Lies(UIView *bar) {   // the phone is turned
+    CGSize z = bar.window.bounds.size; return RG.enabled && RG.appOn && RG.toolbars && z.height > 300 && z.height < 500 && z.width > z.height + 100;
+}
+static BOOL LiesTop(UIView *bar) { return Lies(bar) && fabs(bar.bounds.size.width - bar.window.bounds.size.width) < 1 && bar.bounds.size.height < 70; }
 
 // iOS shows these symbols in a grey that lets six tenths through. This makes them full, and the switched off ones as faint as iOS 27's.
 typedef struct { float m[20]; } RGFull;
@@ -72,16 +80,17 @@ static void Show(UIImageView *v, NSString *name, UIColor *c, CGPoint at, CGFloat
     v.hidden = NO; if (fabs(v.alpha - alpha) > .01) v.alpha = alpha;
 }
 
-static NSArray<UIView *> *Notches(UIView *bar) {   // Cancel and Done, from the left; nil: not in this bar
-    NSMutableArray *a = [NSMutableArray new]; for (UIView *k in bar.subviews) if ([k isKindOfClass:cNotch]) [a addObject:k];
+static void NotchesIn(UIView *v, int depth, NSMutableArray *to) { for (UIView *k in v.subviews) { if ([k isKindOfClass:cNotch]) [to addObject:k]; else if (depth > 0) NotchesIn(k, depth - 1, to); } }
+static NSArray<UIView *> *Notches(UIView *bar) {   // Cancel and Done, from the left; nil: not in this bar. Upright they are in the bar itself, turned in the box with the buttons
+    NSMutableArray *a = [NSMutableArray new]; NotchesIn(bar, 2, a);
     if (a.count != 2) return nil;
-    return [a sortedArrayUsingComparator:^NSComparisonResult(UIView *x, UIView *y) { return [@(x.center.x) compare:@(y.center.x)]; }];
+    return [a sortedArrayUsingComparator:^NSComparisonResult(UIView *x, UIView *y) { return [@([x.superview convertPoint:x.center toView:bar].x) compare:@([y.superview convertPoint:y.center toView:bar].x)]; }];
 }
 static void Clear(UIView *bar) {   // iOS's own look again
     RGEditRow *r = objc_getAssociatedObject(bar, &kRow); if (!r) return;
     for (UIView *g in r.glass) g.hidden = YES;
     r.cross.hidden = r.tick.hidden = YES;
-    for (UIView *n in bar.subviews) if ([n isKindOfClass:cNotch]) { Hide(n, NO); Back(n); }
+    for (UIView *n in Notches(bar)) { Hide(n, NO); Back(n); }
     UIView *in = Of(bar, @"mainToolbarContainer"); NSMutableArray *all = [in.subviews mutableCopy]; for (UIView *k in in.subviews) [all addObjectsFromArray:k.subviews];
     for (UIView *k in all) {
         Hide(k, NO); Back(k);
@@ -106,14 +115,25 @@ static void Capsule(NSArray<UIControl *> *buttons, RGGlassView *g, UIView *bar, 
 
 static void Top(UIView *bar) {
     NSArray<UIView *> *ends = Notches(bar); UIView *in = Of(bar, @"mainToolbarContainer");
-    if (!Use(bar) || !ends || !in || in.superview != bar) { Clear(bar); return; }
+    BOOL side = LiesTop(bar);
+    if ((!side && !Use(bar)) || !ends || !in || in.superview != bar) { Clear(bar); return; }
     [bar layoutIfNeeded]; [in layoutIfNeeded];
-    CGFloat w = bar.bounds.size.width, y = CGRectGetMidY(in.frame); if (y < kRound / 2) { Clear(bar); return; }
+    CGFloat w = bar.bounds.size.width, y = side ? kSideY : CGRectGetMidY(in.frame), end = side ? RGSideMargin(bar) : kSide; if (y < kRound / 2) { Clear(bar); return; }
+    if (side) {   // the row is lower than iOS's strip: nothing may cut it, and it has to be over the page to get the touches
+        if (bar.clipsToBounds) bar.clipsToBounds = NO;
+        if (in.clipsToBounds) in.clipsToBounds = NO;
+        static Class page; if (!page) page = NSClassFromString(@"PUPhotoEditToolControllerView");
+        NSArray *near = bar.superview.subviews; NSUInteger at = [near indexOfObjectIdenticalTo:bar]; BOOL under = NO;
+        for (NSUInteger i = at + 1; i < near.count; i++) if (page && [near[i] isKindOfClass:page]) under = YES;
+        if (under) { [bar.superview bringSubviewToFront:bar]; sFront++; }
+    }
     RGEditRow *r = RowOf(bar, 4); if (!r.cross) { r.cross = Symbol(bar); r.tick = Symbol(bar); }
     NSMutableArray<UIControl *> *left = [NSMutableArray new], *right = [NSMutableArray new];
     for (UIView *k in in.subviews) {
-        if (k.hidden || k.alpha < .02 || k.bounds.size.width < 4) continue;
-        if ([k isKindOfClass:UILabel.class]) Hide(k, YES);   // the name of the page
+        if (k.hidden || k.alpha < .02 || k.bounds.size.width < 4 || [k isKindOfClass:cNotch]) continue;
+        if ([k isKindOfClass:UILabel.class]) {   // the name of the page: only with the phone turned
+            Hide(k, !side); if (side) Move(k, k.center.x, [bar convertPoint:CGPointMake(0, y) toView:in].y); else Back(k);
+        }
         else if (cExtra && [k isKindOfClass:cExtra]) {   // Auto in Crop, Portrait: on the picture, as there. Dark behind it, or a bright one swallows it
             Move(k, k.center.x, [bar convertPoint:CGPointMake(0, y + kRound / 2 + 26) toView:in].y);
             if (k.layer.filters != Full()) { k.layer.filters = Full(); k.layer.backgroundColor = [UIColor colorWithWhite:0 alpha:.36].CGColor; k.layer.cornerRadius = 5; }
@@ -121,12 +141,13 @@ static void Top(UIView *bar) {
     }
     NSComparator order = ^NSComparisonResult(UIView *a, UIView *b) { return [@(a.center.x) compare:@(b.center.x)]; };
     [left sortUsingComparator:order]; [right sortUsingComparator:order];
-    CGFloat from = kSide + kRound + kApart, to = w - from, lw = Wide(left), rw = Wide(right), room = to - from - (lw && rw ? 8 : 0);
+    if (side) for (UIControl *k in right.copy) { id n = [k isKindOfClass:cButton] ? Of(k, @"unselectedGlyphName") : nil; if ([n isKindOfClass:NSString.class] && [n hasPrefix:@"ellipsis"]) { [right removeObject:k]; [right addObject:k]; break; } }   // the dots come last
+    CGFloat from = end + kRound + kApart, to = w - from, lw = Wide(left), rw = Wide(right), room = to - from - (lw && rw ? 8 : 0);
     if (lw + rw > room) { CGFloat k = room / (lw + rw); lw = floor(lw * k); rw = floor(rw * k); }
     Capsule(left, r.glass[1], bar, in, from, lw, y); Capsule(right, r.glass[2], bar, in, to - rw, rw, y);
     // The two at the ends. Theirs is drawn new: iOS paints the words into a picture.
-    UIButton *x = (UIButton *)ends[0], *done = (UIButton *)ends[1]; CGPoint a = CGPointMake(kSide + kRound / 2, y), b = CGPointMake(w - kSide - kRound / 2, y);
-    for (UIButton *n in ends) { Hide(n, YES); CGPoint p = n == x ? a : b; Move(n, p.x, p.y); }
+    UIButton *x = (UIButton *)ends[0], *done = (UIButton *)ends[1]; CGPoint a = CGPointMake(end + kRound / 2, y), b = CGPointMake(w - end - kRound / 2, y);
+    for (UIButton *n in ends) { Hide(n, YES); CGPoint p = [bar convertPoint:n == x ? a : b toView:n.superview]; Move(n, p.x, p.y); }
     CGFloat xa = x.hidden ? 0 : x.alpha, da = done.hidden ? 0 : done.alpha;
     Put(r.glass[0], bar, in, CGRectMake(a.x - kRound / 2, y - kRound / 2, kRound, kRound), xa); Put(r.glass[3], bar, in, CGRectMake(b.x - kRound / 2, y - kRound / 2, kRound, kRound), da);
     CGFloat q[4] = { 1, .84, .04, 1 }; UIColor *c = done.backgroundColor; if ([c isKindOfClass:UIColor.class]) [[c resolvedColorWithTraitCollection:done.traitCollection] getRed:q green:q + 1 blue:q + 2 alpha:q + 3];
@@ -135,9 +156,32 @@ static void Top(UIView *bar) {
     if (r.glass[3].fill != fill && ![r.glass[3].fill isEqual:fill]) r.glass[3].fill = fill;
     Show(r.cross, @"xmark", UIColor.labelColor, a, xa * (x.highlighted ? .4 : x.enabled ? 1 : .35));
     Show(r.tick, revert ? @"arrow.counterclockwise" : @"checkmark", !done.enabled ? UIColor.tertiaryLabelColor : revert ? UIColor.whiteColor : UIColor.blackColor, b, da * (done.highlighted ? .4 : 1));
+    if (side) sSide = [NSString stringWithFormat:@"%d+%d buttons, ends in %@, bar %@", (int)left.count, (int)right.count, NSStringFromClass(x.superview.class), NSStringFromCGRect(bar.frame)];
+}
+
+// Turned: one upright bar of glass around the pages, a little closer together, its top under the row.
+static void Side(UIView *bar) {
+    UIView *in = Of(bar, @"mainToolbarContainer"), *box = nil; NSMutableArray<UIButton *> *tools = [NSMutableArray new];
+    for (UIView *k in in.subviews) {
+        [tools removeAllObjects]; for (UIView *b in k.subviews) if ([b isKindOfClass:cButton] && !b.hidden && b.bounds.size.width > 4) [tools addObject:(UIButton *)b];
+        if (tools.count > 1) { box = k; break; }
+    }
+    if (!box || in.superview != bar || tools.count > 5 || bar.bounds.size.width > 220 || bar.bounds.size.height < 300 || Notches(bar)) { Clear(bar); return; }
+    [bar layoutIfNeeded]; [box layoutIfNeeded];
+    [tools sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) { return [@(a.center.y) compare:@(b.center.y)]; }];
+    if (fabs(tools.firstObject.center.x - tools.lastObject.center.x) > 12) { Clear(bar); return; }
+    UIWindow *w = bar.window; BOOL right = [bar convertPoint:CGPointMake(bar.bounds.size.width / 2, 0) toView:w].x > w.bounds.size.width / 2;
+    CGFloat edge = RGSideMargin(bar) + 10, x = right ? w.bounds.size.width - edge - kToolBar : edge;
+    CGPoint o = [w convertPoint:CGPointMake(x, kSideY + kRound / 2 + kApart) toView:bar]; CGFloat high = (tools.count - 1) * kSideStep + kSideEnd;
+    RGEditRow *r = RowOf(bar, 1); Put(r.glass[0], bar, in, CGRectMake(o.x, o.y, kToolBar, high), box.hidden ? 0 : box.alpha);
+    for (NSUInteger i = 0; i < tools.count; i++) {
+        CGPoint p = [bar convertPoint:CGPointMake(o.x + kToolBar / 2, o.y + kSideFirst + i * kSideStep) toView:box]; Move(tools[i], p.x, p.y);
+        UIView *t = Of(tools[i], @"selectionIndicator"); if (t.bounds.size.width > 2) Move(t, tools[i].bounds.size.width / 2 + (t.center.x < tools[i].bounds.size.width / 2 ? -1 : 1) * (kToolBar / 2 - 11), t.center.y);   // the little triangle, inside
+    }
 }
 
 static void Bottom(UIView *bar) {
+    if (Lies(bar)) { Side(bar); return; }
     UIView *in = Of(bar, @"mainToolbarContainer"), *box = nil; NSMutableArray<UIButton *> *tools = [NSMutableArray new];
     for (UIView *k in in.subviews) {
         [tools removeAllObjects]; for (UIView *b in k.subviews) if ([b isKindOfClass:cButton] && !b.hidden && b.bounds.size.width > 4) [tools addObject:(UIButton *)b];
@@ -187,6 +231,14 @@ static NSString *Bare(NSString *n) {
     TRY({
         UIView *me = (UIView *)self, *in = [me isKindOfClass:cTop] ? Of(me, @"mainToolbarContainer") : nil;
         if (cExtra) for (UIView *k in in.subviews) if ([k isKindOfClass:cExtra] && objc_getAssociatedObject(k, &kMoved) && !k.hidden && k.alpha > .02 && k.userInteractionEnabled && CGRectContainsPoint(CGRectInset(k.bounds, -6, -8), [k convertPoint:p fromView:me])) return k;
+        if (in && LiesTop(me) && e.type != UIEventTypeHover && fabs(p.y - kSideY) < kRound / 2 + 4) {   // the row is lower than the bar itself
+            NSMutableArray<UIView *> *all = [in.subviews mutableCopy]; [all addObjectsFromArray:Notches(me) ?: @[]];
+            for (UIView *k in all) {
+                if (![k isKindOfClass:UIControl.class] || !objc_getAssociatedObject(k, &kMoved) || k.hidden || k.alpha < .02 || !k.userInteractionEnabled) continue;
+                CGPoint q = [k convertPoint:p fromView:me]; CGFloat half = [k isKindOfClass:cNotch] ? kRound / 2 + 5 : Share(k) / 2;
+                if (fabs(q.x - k.bounds.size.width / 2) <= half && fabs(q.y - k.bounds.size.height / 2) <= kRound / 2 + 5) return ((UIControl *)k).enabled ? k : me;
+            }
+        }
     });
     return %orig;
 }
@@ -224,3 +276,5 @@ void RGStartPhotoEditor(void) {
     if ([cTop instancesRespondToSelector:@selector(setCenterView:leadingViews:trailingViews:)]) %init(EditorPages);
     if ([cButton respondsToSelector:@selector(buttonWithImageNamed:selectedImageNamed:accessibilityLabel:spec:)] && [cButton instancesRespondToSelector:@selector(setSelectedGlyphName:)] && [cButton instancesRespondToSelector:@selector(setUnselectedGlyphName:)]) %init(EditorNames);
 }
+
+NSString *RGPhotoEditNote(void) { return [NSString stringWithFormat:@"editor sideways: %@ to the front %d wrong %@", sSide ?: @"-", sFront, sWrong ?: @"-"]; }

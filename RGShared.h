@@ -179,6 +179,9 @@ void RGPhotoBarLook(UINavigationBar *bar);   // Tweak.x: nothing may cut the low
 CGFloat RGSideMargin(UIView *v);   // Tweak.x: from the side of a turned phone to the first button
 void RGStartPhotoSlider(void);
 void RGStartPhotoShare(void);    // RGPhotoShare.x
+void RGStartPhotoMenu(void);                    // the three dots over a photo, RGPhotoMenu.x
+NSString *RGPhotoMenuNote(void);
+NSString *RGPhotoEditNote(void);
 NSString *RGPhotoShareNote(void);   // RGPhotoSlider.x
 BOOL RGSliderFits(UIViewController *page);
 void RGSliderUpdate(UIViewController *page);
