@@ -20,6 +20,7 @@ typedef struct {
 extern RGSettings RG;
 
 // RGPrefs.m
+extern int RGAodColour;      // SpringBoard: of the clock in Always-On, 0xRRGGBB; -1: that of the Lock Screen
 void RGStartRelay(void);     // in SpringBoard: hands the settings to every app
 void RGLoadSettings(void);   // in apps
 void RGAskSwitches(BOOL shrink, BOOL expand);   // in apps: SpringBoard writes them down

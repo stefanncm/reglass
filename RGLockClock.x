@@ -625,7 +625,14 @@ static double Morphed(void) { double t = (CACurrentMediaTime() - sMorph) / kMorp
         }
     }
     if (![_fill.tintColor isEqual:colour]) _fill.tintColor = colour;
-    if (!_body.hidden) { [CATransaction begin]; [CATransaction setDisableActions:YES]; _body.fillColor = colour.CGColor; [CATransaction commit]; }
+    if (!_body.hidden) {
+        if (dim != self.dim && !self.hidden && _body.fillColor && !CGColorEqualToColor(_body.fillColor, colour.CGColor)) {   // from one colour to the other together with the light, see below
+            CABasicAnimation *k = [CABasicAnimation animationWithKeyPath:@"fillColor"];
+            k.fromValue = (__bridge id)_body.fillColor; k.duration = .35; k.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            [_body addAnimation:k forKey:@"RGColour"];
+        }
+        [CATransaction begin]; [CATransaction setDisableActions:YES]; _body.fillColor = colour.CGColor; [CATransaction commit];
+    }
     CGFloat a = (_blur && !UIAccessibilityIsReduceTransparencyEnabled() ? .10 : .30) + (_blur ? .88 : .68) * s;
     a = dim || RG.clockSolid ? 1 : MIN(a, 1);   // Always-On: as bright as the date and the widgets, iOS dims them all
     CGFloat glass = dim || RG.clockSolid ? 0 : 1;   // solid: just the colour
@@ -730,6 +737,14 @@ static BOOL Pictured(UIView *v) {
     return NO;
 }
 
+// In Always-On there is no glass and no light on the edges, only the colour on black: a black clock was gone.
+static UIColor *OnBlack(UIColor *c) {
+    if (RGAodColour >= 0) return [UIColor colorWithRed:(RGAodColour >> 16 & 255) / 255. green:(RGAodColour >> 8 & 255) / 255. blue:(RGAodColour & 255) / 255. alpha:1];
+    CGFloat r = 1, g = 1, b = 1, a = 1;
+    if (![c getRed:&r green:&g blue:&b alpha:&a]) return c;
+    return MAX(MAX(r, g), b) < .35 ? [UIColor colorWithWhite:.75 alpha:1] : c;
+}
+
 static void Clock(UIView *time) {
     TRY({
         UILabel *l = Of(time, @"textLabel");
@@ -760,6 +775,7 @@ static void Clock(UIView *time) {
         sAlpha = alpha;
         if (alpha < .99) colour = [colour colorWithAlphaComponent:1];
         colour = Shade(colour, alpha);
+        if (dim) colour = OnBlack(colour);
         [UIView performWithoutAnimation:^{
             if (g.superview != screen) [screen insertSubview:g aboveSubview:part];
             [g showLabel:l colour:colour dim:dim];

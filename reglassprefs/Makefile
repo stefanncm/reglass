@@ -4,7 +4,7 @@ ARCHS = arm64 arm64e
 include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = ReglassPrefs
-ReglassPrefs_FILES = RGRootListController.m RGAppsController.m
+ReglassPrefs_FILES = RGRootListController.m RGAppsController.m RGColourCell.m
 ReglassPrefs_FRAMEWORKS = UIKit
 ReglassPrefs_PRIVATE_FRAMEWORKS = Preferences
 ReglassPrefs_INSTALL_PATH = /Library/PreferenceBundles

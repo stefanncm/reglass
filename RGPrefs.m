@@ -95,10 +95,13 @@ static void SetState(NSString *name, uint64_t state) {
     notify_set_state(t.intValue, state);
 }
 
+int RGAodColour = -1;
 static void Publish(void) {
     static NSMutableSet *apps;   // also those whose settings were removed again
     if (!apps) apps = [NSMutableSet new];
     NSDictionary *p = ReadDomain();
+    id aod = p[@"aodColour"];
+    RGAodColour = !B(p, @"aodOwn", NO) ? -1 : [aod respondsToSelector:@selector(intValue)] ? [aod intValue] & 0xFFFFFF : 0xFFFFFF;
     [apps addObject:@"com.apple.springboard"];
     for (NSString *k in p) {
         if ([k hasPrefix:@"on."]) [apps addObject:[k substringFromIndex:3]];
