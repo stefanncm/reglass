@@ -243,7 +243,7 @@ void RGLoadSettings(void) {
     RG.lockClock    = a >> 3 & 1;
     RG.lightBlue    = a >> 4 & 1;
     RG.borderTheme = g >> 23 & 1;
-    RG.searchDown  = a >> 52 & 1;
+    // searchDown removed (0.3.63); bit 52 of per-app word is now unused
     RG.darken      = (a >> 53 & 0x7F) / 100.f;
     RG.tabTap       = (int)(a >> 5 & 3);
     RG.clockGlass   = (a >> 8 & 0x7F) / 100.f;

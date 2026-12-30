@@ -405,6 +405,15 @@ static void RoundRow(UIView *v, CGFloat width, int depth) {
     if (l.cornerRadius > 4 && l.cornerRadius < kRows - .1 && v.bounds.size.width > width - 2 && v.bounds.size.height > 40) {
         l.cornerRadius = kRows;
         if (![l.cornerCurve isEqual:kCACornerCurveContinuous]) l.cornerCurve = kCACornerCurveContinuous;
+        // The theme: a solid border like the buttons in the rest of the app (0.3.63)
+        if (RG.borderTheme) {
+            CGFloat bw = 1.5 / UIScreen.mainScreen.scale;
+            BOOL dark = v.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+            l.borderWidth = bw;
+            l.borderColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.6].CGColor;
+        } else if (l.borderWidth > 0) {
+            l.borderWidth = 0;
+        }
     }
     if (depth > 0) for (UIView *k in v.subviews) RoundRow(k, width, depth - 1);
 }

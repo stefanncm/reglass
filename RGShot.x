@@ -47,7 +47,10 @@ static UIImage *Symbol(NSString *n, CGFloat size) { return [[UIImage systemImage
 - (instancetype)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) {
         for (int i = 0; i < 4; i++) { _glass[i] = [[RGGlassView alloc] initWithStyle:RGStyleGlass]; _glass[i].userInteractionEnabled = NO; [self addSubview:_glass[i]]; }
-        _glass[3].fill = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) { return [UIColor colorWithWhite:t.userInterfaceStyle == UIUserInterfaceStyleDark ? .86 : .1 alpha:1]; }];   // dark: measured, light: not seen yet
+        _glass[3].fill = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+            if (RG.borderTheme) return [UIColor colorWithRed:.0 green:.48 blue:1 alpha:1];   // blue when themed, like iOS 27's Done button
+            return [UIColor colorWithWhite:t.userInterfaceStyle == UIUserInterfaceStyleDark ? .86 : .1 alpha:1];   // dark: measured, light: not seen yet
+        }];
         _x = [self button:@"xmark" size:19 name:@"Delete" does:@selector(away)];
         _undo = [self button:@"arrow.uturn.backward" size:18 name:@"Undo" does:@selector(undo)];
         _redo = [self button:@"arrow.uturn.forward" size:18 name:@"Redo" does:@selector(redo)];
@@ -110,6 +113,7 @@ static UIImage *Symbol(NSString *n, CGFloat size) { return [[UIImage systemImage
     UIMenu *m = done.menu; SEL build = NSSelectorFromString(@"_buildDoneMenu");
     if (!m && !_menu && [c respondsToSelector:build]) m = ((id (*)(id, SEL))objc_msgSend)(c, build);
     if (m && m != _menu) { _menu = m; _tick.menu = m; }
+    _tick.tintColor = RG.borderTheme ? UIColor.whiteColor : UIColor.systemBackgroundColor;
     _there = YES;
 }
 @end

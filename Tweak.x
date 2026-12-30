@@ -3136,7 +3136,7 @@ static UIView *GlassTouch(UIView *bar, CGPoint p, UIEvent *e, UIView *found) {
     // The back button, title and the three-dots sit a touch too close to a search bar under them; lift the
     // whole row 4 points. The search bar is iOS's own, a sibling of this view, so it stays where it is.
     UINavigationBar *navBar = (UINavigationBar *)Ancestor(me, UINavigationBar.class, 4);
-    CGFloat up = navBar && NavOn(navBar) ? 4 : 0;
+    CGFloat up = navBar && NavOn(navBar) ? 8 : 0;
     CGAffineTransform t = CGAffineTransformMakeTranslation(0, -up);
     if (!CGAffineTransformEqualToTransform(me.transform, t)) me.transform = t;
     Work(me, ^{ LayoutBackButton(me); });
@@ -3870,7 +3870,7 @@ static void StartHelperPages(void) {
         if (RG.alerts) RGStartAlerts();
         if (RG.share || RG.sheets) RGStartShare();
         if (RG.whiteText) RGStartText();
-        RGStartSearchDown();   // Settings' search bar at the bottom; does nothing where that bar's class is absent
+        // searchDown removed: not worth the hassle (0.3.63)
         if (RG.searchBars) { StartSearchFields(); if (Returns(@"_UISearchControllerAnimator", @"transitionDuration:", "d")) %init(SearchSpeed); }
         if (RG.lists) {
             StartRows();
