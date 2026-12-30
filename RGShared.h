@@ -168,6 +168,9 @@ void RGRefreshSheets(UIView *v);
 NSString *RGHelperOf(UIViewController *c, int depth);
 NSString *RGSheetNote(UIView *drop);   // for the diagnostics
 BOOL RGIsShareHelper(void);
+void RGStartShot(void);   // RGShot.x: that page
+void RGShotRefresh(void);
+NSString *RGShotNote(void);
 BOOL RGIsScreenshots(void);   // the helper app that shows a screenshot to be edited
 void RGStartShareHelper(void);
 NSString *RGDescribeView(UIView *v);   // in Tweak.x

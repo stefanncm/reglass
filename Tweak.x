@@ -3655,16 +3655,17 @@ static void StartHelperPages(void) {
         // A screenshot being edited: only the lists of choices ("Delete Screenshot"), pop-ups and menus.
         if (RGIsScreenshots()) {
             RGLoadSettings();
-            if (!RG.enabled || !RG.appOn || !(RG.alerts || RG.menus)) return;
+            if (!RG.enabled || !RG.appOn || !(RG.alerts || RG.menus || RG.toolbars)) return;
             if (!RGGuardAllows()) return;
             RGGuardStart();
             StartTurnCounter();
             if (RG.alerts) RGStartAlerts();
             if (RG.menus) RGStartMenus();
-            RGReport(^{ return [NSString stringWithFormat:@"Reglass %s, page of a screenshot", RG_VERSION]; });
+            if (RG.toolbars) RGStartShot();
+            RGReport(^{ return [NSString stringWithFormat:@"Reglass %s, page of a screenshot: %@", RG_VERSION, RGShotNote()]; });
             // iOS keeps it in memory over a respring, with the old Reglass in it: while nobody sees it, it ends and is started anew when needed.
             int fresh;
-            notify_register_dispatch(kRGUpdated, &fresh, dispatch_get_main_queue(), ^(int t) { if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) exit(0); RGLoadSettings(); });
+            notify_register_dispatch(kRGUpdated, &fresh, dispatch_get_main_queue(), ^(int t) { if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) exit(0); RGLoadSettings(); RGShotRefresh(); });
             return;
         }
         if (RGIsSpotlight()) {
