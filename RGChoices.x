@@ -395,7 +395,7 @@ static void NoBlur(UIView *bar, UIVisualEffectView *blur) {
 // together with the tab bar, in the same movement, and a tap on either brings both back.
 static char kSmallKey;
 static BOOL gSmall, gMoves;   // gMoves: this is the movement itself
-@interface RGSmallBar : UIControl
+@interface RGSmallBar : RGCircle
 @property (nonatomic, strong) UIImageView *symbol;
 @end
 @implementation RGSmallBar

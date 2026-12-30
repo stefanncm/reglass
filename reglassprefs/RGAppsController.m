@@ -43,7 +43,7 @@ static PSSpecifier *Group(NSString *title, NSString *footer) {
     return _specifiers = [@[
         Group(nil, @"Turn this off if the app looks wrong or misbehaves. Close and reopen the app after a change."),
         Switch(self, @"Use Reglass", [@"on." stringByAppendingString:app], YES),
-        Group(nil, @"The tab bar, or a row of buttons at the bottom, becomes one round button when you scroll. It comes back when you tap it or scroll to the top. Tapped while the page still moves, it stays open until you scroll again after the page has stopped."),
+        Group(nil, @"The tab bar, or a row of buttons at the bottom, becomes one round button when you scroll. It comes back when you tap it or scroll to the top. Tapped while the page still moves, it stays open until you scroll again after the page has stopped. Hold the round button to change both switches of this page in the app itself."),
         Switch(self, @"Shrink Tab Bar on Scroll", [@"shrink." stringByAppendingString:app], NO),
         Group(nil, @"The bar also comes back by itself as soon as the page stands still. For apps like Photos, where the newest is at the bottom. Works together with the switch above."),
         Switch(self, @"Expand When Scrolling Stops", [@"expand." stringByAppendingString:app], NO),

@@ -627,7 +627,7 @@ static void LayoutTabBar(UITabBar *b) {
         s.bubble.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
             return [UIColor colorWithWhite:0 alpha:t.userInterfaceStyle == UIUserInterfaceStyleDark ? .75 : .058];
         }];
-        s.expand = [UIControl new];
+        s.expand = [RGCircle new];
         s.expand.accessibilityLabel = @"Show tab bar";
         __weak UITabBar *weakBar = b;
         [s.expand addAction:[UIAction actionWithHandler:^(UIAction *a) { UITabBar *bar = weakBar; if (bar) SetMini(bar, NO); }]
@@ -1530,7 +1530,7 @@ static void Dots(UIView *host, UIView *bar, CGRect at, BOOL mini) {
     UIControl *c = objc_getAssociatedObject(host, &kDotsKey);
     if (!c && !mini) return;
     if (!c) {
-        c = [[UIControl alloc] initWithFrame:CGRectMake(0, 0, at.size.width, at.size.height)];   // its size first: the dots grow along with it
+        c = [[RGCircle alloc] initWithFrame:CGRectMake(0, 0, at.size.width, at.size.height)];   // its size first: the dots grow along with it
         c.accessibilityLabel = @"Show toolbar";
         UIImageView *i = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightMedium]]];
         i.tintColor = UIColor.labelColor; i.contentMode = UIViewContentModeCenter; i.frame = CGRectMake(0, 0, at.size.width, at.size.height);
@@ -2657,6 +2657,41 @@ static void LookAtBar(UIViewController *photo) {
 // tab is picked or the page is left. Tapped while the page still moves, it stays large until the page has come to rest, however
 // often it is pushed on; only the next scrolling makes it small again. (Up to 0.3.19 only the way down did, as on iOS 27.0.1, and it
 // did at once: a tap on the way down opened the bar for a twentieth of a second.)
+// The circle, held: this app's two switches. While a finger is on it or the menu is open, the bar stays small.
+static NSHashTable<RGCircle *> *sCircles;
+@implementation RGCircle { BOOL _open; }
+- (instancetype)initWithFrame:(CGRect)f {
+    if ((self = [super initWithFrame:f])) {
+        if (!sCircles) sCircles = [NSHashTable weakObjectsHashTable];
+        [sCircles addObject:self];
+        self.contextMenuInteractionEnabled = YES;   // with this alone a tap is still a tap
+    }
+    return self;
+}
+- (BOOL)busy { return self.window && (_open || self.tracking); }
+- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)i configurationForMenuAtLocation:(CGPoint)p {
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *more) {
+        BOOL shrink = RG.shrink, expand = RG.expand;
+        UIAction *a = [UIAction actionWithTitle:@"Shrink Tab Bar on Scroll" image:nil identifier:nil handler:^(UIAction *x) { RGAskSwitches(!shrink, expand); if (shrink) RGTabsGrow(); }];
+        UIAction *b = [UIAction actionWithTitle:@"Expand When Scrolling Stops" image:nil identifier:nil handler:^(UIAction *x) { RGAskSwitches(shrink, !expand); }];
+        a.state = shrink ? UIMenuElementStateOn : UIMenuElementStateOff; b.state = expand ? UIMenuElementStateOn : UIMenuElementStateOff;
+        return [UIMenu menuWithTitle:@"" children:@[ a, b ]];
+    }];
+}
+// Nothing of its own behind the symbol: the glass under it stays where it is.
+- (UITargetedPreview *)bare {
+    if (!self.window) return nil;
+    UIPreviewParameters *p = [UIPreviewParameters new];
+    p.backgroundColor = UIColor.clearColor; p.visiblePath = [UIBezierPath bezierPathWithOvalInRect:self.bounds]; p.shadowPath = [UIBezierPath bezierPath];
+    return [[UITargetedPreview alloc] initWithView:self parameters:p];
+}
+- (UITargetedPreview *)contextMenuInteraction:(UIContextMenuInteraction *)i previewForHighlightingMenuWithConfiguration:(UIContextMenuConfiguration *)c { return [self bare]; }
+- (UITargetedPreview *)contextMenuInteraction:(UIContextMenuInteraction *)i previewForDismissingMenuWithConfiguration:(UIContextMenuConfiguration *)c { return [self bare]; }
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)i willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)c animator:(id<UIContextMenuInteractionAnimating>)a { [super contextMenuInteraction:i willDisplayMenuForConfiguration:c animator:a]; _open = YES; }
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)i willEndForConfiguration:(UIContextMenuConfiguration *)c animator:(id<UIContextMenuInteractionAnimating>)a { [super contextMenuInteraction:i willEndForConfiguration:c animator:a]; _open = NO; }
+@end
+static BOOL CircleHeld(void) { for (RGCircle *c in sCircles) if ([c busy]) return YES; return NO; }
+
 static __weak UIScrollView *sMoving; static __weak UIView *sSmall;   // a tab bar or a toolbar
 static CFTimeInterval sMovedAt; static CGFloat sFrom;   // where this scrolling began
 static BOOL sKept;   // tapped while the page moves
@@ -2710,6 +2745,7 @@ static void WhileSmall(void) {
         waiting = NO;
         UIScrollView *v = sMoving; UIView *b = sSmall;
         if (!b) return;
+        if (IsSmall(b) && CircleHeld()) { WhileSmall(); return; }
         if (!IsSmall(b)) { sSmall = nil; sKept = YES; if (v) sFrom = v.contentOffset.y; return; }   // tapped
         // Standing still, and no finger on it that might go on.
         if (RG.expand && v && !v.tracking && !v.dragging && !v.decelerating && CACurrentMediaTime() - sMovedAt > .3) { Grow(); return; }

@@ -5,6 +5,7 @@
 #define kRGChanged "com.stefanncm.reglass.changed"   // settings page -> SpringBoard
 #define kRGUpdated "com.stefanncm.reglass.updated"   // SpringBoard -> apps, once the new values are readable
 #define kRGState   "com.stefanncm.reglass.state"
+#define kRGAsk     "com.stefanncm.reglass.ask"       // app -> SpringBoard: a switch was changed in the menu of the small bar
 
 typedef struct {
     int   tabTap;   // how strong a tab is felt under the sliding finger
@@ -21,6 +22,7 @@ extern RGSettings RG;
 // RGPrefs.m
 void RGStartRelay(void);     // in SpringBoard: hands the settings to every app
 void RGLoadSettings(void);   // in apps
+void RGAskSwitches(BOOL shrink, BOOL expand);   // in apps: SpringBoard writes them down
 BOOL RGIsFilePicker(void);
 BOOL RGIsPhotoPicker(void);   // RGSearch.x
 BOOL RGIsSpotlight(void);
@@ -149,6 +151,9 @@ void RGStartChoices(void);
 void RGRefreshChoices(UIView *v);
 void RGChoicesSmall(BOOL small);   // Years, Months ... in Photos: small together with the tab bar
 void RGTabsGrow(void);             // Tweak.x: tapped, both come back
+// Tweak.x: takes the touches of a small bar. Held, it shows a menu with the two switches this app has for it.
+@interface RGCircle : UIControl
+@end
 NSString *RGChoiceNote(UISegmentedControl *s);   // for the diagnostics
 
 // RGMenus.x

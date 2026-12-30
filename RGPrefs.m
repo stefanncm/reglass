@@ -141,9 +141,26 @@ static void Keep(uint64_t s) {
     Publish();
 }
 
+static uint64_t GetState(NSString *name);
+static NSString *AskName(NSString *app);
+static void Asked(void) {   // the menu only shows where the bar shrinks, so the app that asks is one of those
+    uint64_t now = (uint64_t)NSDate.date.timeIntervalSince1970; NSDictionary *p = ReadDomain(); CFStringRef dom = (__bridge CFStringRef)kRGDomain; BOOL any = NO;
+    for (NSString *k in p) if ([k hasPrefix:@"shrink."]) {
+        NSString *app = [k substringFromIndex:7]; uint64_t s = GetState(AskName(app)), at = s >> 8 & 0xFFFFFFFF;
+        if (!(s & VALID) || now - at + 2 > 12) continue;   // of a moment ago only
+        CFPreferencesSetValue((__bridge CFStringRef)k, s & 1 ? kCFBooleanTrue : kCFBooleanFalse, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFPreferencesSetValue((__bridge CFStringRef)[@"expand." stringByAppendingString:app], s & 2 ? kCFBooleanTrue : kCFBooleanFalse, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        any = YES;
+    }
+    if (!any) return;
+    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    Publish();
+}
+
 void RGStartRelay(void) {
     Publish();
     int token;
+    notify_register_dispatch(kRGAsk, &token, dispatch_get_main_queue(), ^(int t) { Asked(); });
     notify_register_dispatch(kRGClock, &token, dispatch_get_main_queue(), ^(int t) { uint64_t s = 0; notify_get_state(t, &s); Keep(s); });
     static int seen; notify_register_check(kRGSeen, &seen);   // so that it is remembered
     notify_register_dispatch(kRGChanged, &token, dispatch_get_main_queue(), ^(int t) { Publish(); });
@@ -164,8 +181,20 @@ BOOL RGIsFilePicker(void) {   // and "Save to Files" in the share sheet, which i
     return [at containsString:@"/DocumentManagerUICore.framework/PlugIns/com.apple.DocumentManager"] || [at containsString:@"/DocumentManagerUICore.framework/PlugIns/SaveToFiles"];
 }
 
+static NSString *Us(void) {   // follow the switches of Files and Photos
+    return RGIsFilePicker() ? @"com.apple.DocumentsApp" : RGIsPhotoPicker() ? @"com.apple.mobileslideshow" : RGIsPoster() || [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.PosterBoard"] ? @"com.apple.springboard" : NSBundle.mainBundle.bundleIdentifier ?: @"";
+}
+
+// Apps may not write settings: what is wanted goes to SpringBoard as the state of a name with the app in it, and comes back as any change does.
+static NSString *AskName(NSString *app) { return [@kRGAsk "." stringByAppendingString:app]; }
+void RGAskSwitches(BOOL shrink, BOOL expand) {
+    RG.shrink = shrink; RG.expand = expand;
+    SetState(AskName(Us()), VALID | (uint64_t)shrink | (uint64_t)expand << 1 | ((uint64_t)NSDate.date.timeIntervalSince1970 & 0xFFFFFFFF) << 8);
+    notify_post(kRGAsk);
+}
+
 void RGLoadSettings(void) {
-    NSString *app = RGIsFilePicker() ? @"com.apple.DocumentsApp" : RGIsPhotoPicker() ? @"com.apple.mobileslideshow" : RGIsPoster() || [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.PosterBoard"] ? @"com.apple.springboard" : NSBundle.mainBundle.bundleIdentifier ?: @"";   // follow the switches of Files and Photos
+    NSString *app = Us();
     uint64_t g = GetState(@kRGState), a = GetState(AppStateName(app));
     if (!(g & VALID)) g = PackGlobal(@{});
     if (!(a & VALID)) a = PackApp(@{}, app);
