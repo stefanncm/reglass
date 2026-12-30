@@ -394,23 +394,36 @@ static UIControl *Taps(UIView *v, int depth) {
     return nil;
 }
 
-@implementation RGTabSlide { CADisplayLink *_link; CGFloat _x, _to, _from; CFTimeInterval _last; NSInteger _at; BOOL _moved; UIView *_lit, *_window, *_shine; NSMutableArray<RGPart *> *_parts; UIImpactFeedbackGenerator *_tick; UILongPressGestureRecognizer *_hold; }
+@implementation RGTabSlide { CADisplayLink *_link; CGFloat _x, _to, _from; CFTimeInterval _last; NSInteger _at; BOOL _moved; UIView *_lit, *_window, *_shine; NSMutableArray<RGPart *> *_parts; UIImpactFeedbackGenerator *_tick; UILongPressGestureRecognizer *_hold; UIPanGestureRecognizer *_pan; }
 
 - (void)setBar:(UIView *)bar {
     _bar = bar; if (_hold || !bar) return;
     _hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
     _hold.minimumPressDuration = .17; _hold.allowableMovement = 10000; _hold.delegate = self;   // however far it has gone by then
     [bar addGestureRecognizer:_hold];
+    // A fast slide is over before that time (0.3.40: 13 fast ones, 4 ticks where 26 belong, 3 did nothing): moving sideways begins at once.
+    _pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
+    _pan.maximumNumberOfTouches = 1; _pan.delegate = self;
+    [bar addGestureRecognizer:_pan];
 }
+- (void)ready {   // the motor needs a moment to wake up: from the first touch on
+    if (!RG.tabTap) { _tick = nil; return; }
+    _tick = [[UIImpactFeedbackGenerator alloc] initWithStyle:RG.tabTap == 1 ? UIImpactFeedbackStyleLight : RG.tabTap == 2 ? UIImpactFeedbackStyleMedium : UIImpactFeedbackStyleHeavy];
+    [_tick prepare];
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t { if (g == _hold && !self.runs) [self ready]; return YES; }
+- (void)at:(NSInteger)k { if (k != _at) { _at = k; [_tick impactOccurred]; [_tick prepare]; } }
+- (void)giveUp { for (UIGestureRecognizer *g in @[ _hold, _pan ]) { g.enabled = NO; g.enabled = YES; } }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
     UIView *b = self.bar; NSUInteger n = self.tabs.count;
+    if (g == _pan) { CGPoint v = [_pan velocityInView:b]; if (self.runs || fabs(v.x) <= fabs(v.y)) return NO; }
     if (!b.window || n < 2 || self.places.count != n || self.bubble.alpha < .5 || self.selected < 0 || self.selected >= (NSInteger)n) return NO;
     if (!CGRectContainsPoint(CGRectInset(self.glass.frame, -6, -6), [g locationInView:b])) return NO;
     for (UIView *v in self.tabs) if (!v.window || !Taps(v, 3)) return NO;
     return YES;
 }
 // The apps' own long presses on a tab still work: when one begins, this one ends without picking anything.
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)o { return ![o isKindOfClass:UIPanGestureRecognizer.class]; }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)o { return g != _pan && ![o isKindOfClass:UIPanGestureRecognizer.class]; }
 - (BOOL)theirs {
     NSMutableArray<UIView *> *all = [self.tabs mutableCopy]; for (UIView *v in self.tabs) { UIControl *c = Taps(v, 3); if (c && c != v) [all addObject:c]; } if (self.bar) [all addObject:self.bar];
     for (UIView *v in all) for (UIGestureRecognizer *g in v.gestureRecognizers) if (g != _hold && [g isKindOfClass:UILongPressGestureRecognizer.class] && (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged)) return YES;
@@ -428,20 +441,20 @@ static UIControl *Taps(UIView *v, int depth) {
 }
 
 - (void)held:(UIGestureRecognizer *)g {
-    if (g.state == UIGestureRecognizerStateBegan) TRY([self begin:[g locationInView:self.bar].x])
+    if (g.state == UIGestureRecognizerStateBegan) { TRY([self begin:[g locationInView:self.bar].x]) if (g == _pan) _moved = YES; }
     else if (!self.runs) return;
     else if (g.state == UIGestureRecognizerStateChanged) {
         _to = [g locationInView:self.bar].x; if (fabs(_to - _from) > 10) _moved = YES;
-        NSInteger k = [self nearest:_to];
-        if (k != _at) { _at = k; [_tick impactOccurred]; [_tick prepare]; }
-    } else if (g.state == UIGestureRecognizerStateEnded) TRY([self end:YES])
+        [self at:[self nearest:_to]];
+    } else if (g.state == UIGestureRecognizerStateEnded) TRY({ _to = [g locationInView:self.bar].x; [self at:[self nearest:_to]]; [self end:YES]; })
     else TRY([self end:NO])
 }
 - (void)begin:(CGFloat)x {
     if (self.runs) return;
-    UIView *b = self.bar; _from = _to = x; _at = [self nearest:x]; _moved = NO; _x = [self middle:self.selected];
+    UIView *b = self.bar; _from = _to = x; _moved = NO; if (!_tick) [self ready];
+    _at = self.selected; [self at:[self nearest:x]];   // it goes there from the tab that is picked: that is felt too
+    _x = [self middle:self.selected];
     CALayer *now = self.bubble.layer.presentationLayer; if (now) _x = CGRectGetMidX(now.frame);
-    if (RG.tabTap) { _tick = [[UIImpactFeedbackGenerator alloc] initWithStyle:RG.tabTap == 1 ? UIImpactFeedbackStyleLight : RG.tabTap == 2 ? UIImpactFeedbackStyleMedium : UIImpactFeedbackStyleHeavy]; [_tick prepare]; }
     _shine = [[UIView alloc] initWithFrame:self.glass.frame]; _shine.userInteractionEnabled = NO; _shine.layer.cornerRadius = _shine.bounds.size.height / 2; _shine.layer.cornerCurve = kCACornerCurveContinuous;
     _shine.backgroundColor = [UIColor colorWithWhite:1 alpha:b.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? .095 : .3]; _shine.alpha = 0;
     [b insertSubview:_shine aboveSubview:self.glass];
@@ -482,7 +495,7 @@ static UIControl *Taps(UIView *v, int depth) {
 - (void)step:(CADisplayLink *)k {
     if (!self.bar.window) { [self end:NO]; return; }
     CFTimeInterval d = _last ? MIN(k.timestamp - _last, .05) : 1 / 120.; _last = k.timestamp;
-    if (!_moved && [self theirs]) { _hold.enabled = NO; _hold.enabled = YES; [self end:NO]; return; }
+    if (!_moved && [self theirs]) { [self giveUp]; [self end:NO]; return; }
     _x += (_to - _x) * (1 - exp(-d / .045)); TRY([self put]);
 }
 - (void)put {
@@ -504,7 +517,7 @@ static UIControl *Taps(UIView *v, int depth) {
     [_link invalidate]; _link = nil;
     NSInteger to = pick ? _at : self.selected; if (to < 0 || to >= (NSInteger)self.tabs.count) to = self.selected;
     for (RGPart *p in _parts) if (p.real.layer.mask == p.hole) p.real.layer.mask = nil;
-    _parts = nil; [_lit removeFromSuperview]; _lit = nil; _window = nil; _tick = nil;
+    _parts = nil; [_lit removeFromSuperview]; _lit = nil; _window = nil;   // the tick stays: let go of now, the last one could be lost
     if (self.looks && self.selected >= 0 && self.selected < (NSInteger)self.tabs.count) {   // as it was; iOS changes it itself if another one is picked now
         UIView *old = self.tabs[self.selected]; objc_setAssociatedObject(old, &kDullKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); Picked(Symbol(old), YES); AsAsked(old);
         UILabel *l = FindLabel(old); SEL again = NSSelectorFromString(@"_updateToMatchCurrentState"); if ([old respondsToSelector:again]) ((void (*)(id, SEL))objc_msgSend)(old, again); else l.textColor = self.bar.tintColor;
@@ -525,8 +538,8 @@ static UIControl *Taps(UIView *v, int depth) {
     [UIView performWithoutAnimation:^{ [bubble.layer removeAllAnimations]; bubble.frame = now; bubble.alpha = .82; }];   // the layout has put it there at once
     [UIView animateWithDuration:.42 delay:0 usingSpringWithDamping:.78 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{ bubble.frame = f; bubble.alpha = 1; } completion:nil];
 }
-- (void)drop { if (_hold) [_hold.view removeGestureRecognizer:_hold]; _hold = nil; }
-- (void)stop { if (self.runs) { _hold.enabled = NO; _hold.enabled = YES; TRY([self end:NO]); } self.tabs = nil; self.places = nil; }
+- (void)drop { for (UIGestureRecognizer *g in _hold ? @[ _hold, _pan ] : @[]) [g.view removeGestureRecognizer:g]; _hold = nil; _pan = nil; }
+- (void)stop { if (self.runs) { [self giveUp]; TRY([self end:NO]); } self.tabs = nil; self.places = nil; }
 @end
 
 static void Slides(RGTabSlide *l, UIView *bar, RGGlassView *glass, UIView *bubble, NSArray<UIView *> *tabs, NSArray<NSValue *> *places, NSInteger selected, BOOL looks) {

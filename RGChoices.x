@@ -102,6 +102,7 @@ static UIImpactFeedbackGenerator *Tick(void) {
     if (!RG.tabTap) return nil;
     UIImpactFeedbackGenerator *t = [[UIImpactFeedbackGenerator alloc] initWithStyle:RG.tabTap == 1 ? UIImpactFeedbackStyleLight : RG.tabTap == 2 ? UIImpactFeedbackStyleMedium : UIImpactFeedbackStyleHeavy];
     [t prepare];
+    static UIImpactFeedbackGenerator *last; last = t;   // kept: let go of at once, a tick could be lost
     return t;
 }
 
@@ -124,13 +125,16 @@ static NSInteger Under(UISegmentedControl *s, NSSet<UITouch *> *t) {
 @interface RGPillSlide : NSObject <UIGestureRecognizerDelegate>
 @property (nonatomic, weak) UISegmentedControl *bar;
 @end
-@implementation RGPillSlide { UILongPressGestureRecognizer *_pan; CADisplayLink *_link; UIImageView *_pill; NSArray<UIView *> *_parts; NSHashTable<UIView *> *_hid; UIEdgeInsets _in; CGFloat _x, _to; NSInteger _at; CFTimeInterval _last; UIImpactFeedbackGenerator *_tick; }
+@implementation RGPillSlide { UILongPressGestureRecognizer *_hold; UIPanGestureRecognizer *_pan; CADisplayLink *_link; UIImageView *_pill; NSArray<UIView *> *_parts; NSHashTable<UIView *> *_hid; void (^_finish)(void); UIEdgeInsets _in; CGFloat _x, _to; NSInteger _at; CFTimeInterval _last; UIImpactFeedbackGenerator *_tick; }
 - (instancetype)initWithBar:(UISegmentedControl *)b {
     if ((self = [super init])) {
         _bar = b; _hid = [NSHashTable weakObjectsHashTable];
-        _pan = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(panned:)];
-        _pan.minimumPressDuration = .17; _pan.allowableMovement = 10000; _pan.delegate = self;   // as on the tab bar: a quick tap stays iOS's, and the page still scrolls
-        [b addGestureRecognizer:_pan];
+        // As on the tab bar: held, or at once when moved sideways. A quick tap stays iOS's, and the page still scrolls.
+        _hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(panned:)];
+        _hold.minimumPressDuration = .17; _hold.allowableMovement = 10000; _hold.delegate = self;
+        _pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(panned:)];
+        _pan.maximumNumberOfTouches = 1; _pan.delegate = self;
+        [b addGestureRecognizer:_hold]; [b addGestureRecognizer:_pan];
     }
     return self;
 }
@@ -158,20 +162,24 @@ static NSInteger Under(UISegmentedControl *s, NSSet<UITouch *> *t) {
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
     UISegmentedControl *b = self.bar; NSInteger i = b.selectedSegmentIndex, n = b.numberOfSegments;
+    if (g == _pan) { CGPoint v = [_pan velocityInView:b]; if (fabs(v.x) <= fabs(v.y)) return NO; }
+    void (^last)(void) = _finish; if (_pill && !_link && last) last();   // the last one is still settling
     return On() && !_link && !_pill && b.window && b.enabled && !b.momentary && n > 1 && i >= 0 && i < n && [self segments] && [self real];
 }
 - (void)panned:(UIGestureRecognizer *)g {
-    if (g.state == UIGestureRecognizerStateBegan) Safe(^{ [self begin]; });
+    if (g.state == UIGestureRecognizerStateBegan) Safe(^{ [self begin:[g locationInView:self.bar].x]; });
     else if (!_link) return;
     else if (g.state == UIGestureRecognizerStateChanged) Safe(^{
-        self->_to = [g locationInView:self.bar].x;
-        NSInteger k = [self nearest:self->_to];
-        if (k != self->_at) { self->_at = k; [self->_tick impactOccurred]; [self->_tick prepare]; }
+        [self to:[g locationInView:self.bar].x];
     });
-    else { BOOL pick = g.state == UIGestureRecognizerStateEnded; Safe(^{ [self end:pick]; }); }
+    else { BOOL pick = g.state == UIGestureRecognizerStateEnded; Safe(^{ if (pick) [self to:[g locationInView:self.bar].x]; [self end:pick]; }); }
 }
 - (void)hide { for (UIImageView *p in [self pills]) if (!p.hidden) { p.hidden = YES; [_hid addObject:p]; } }
-- (void)begin {
+- (void)to:(CGFloat)x {
+    _to = x; NSInteger k = [self nearest:x];
+    if (k != _at) { _at = k; [_tick impactOccurred]; [_tick prepare]; }
+}
+- (void)begin:(CGFloat)x {
     UISegmentedControl *b = self.bar; UIImageView *real = [self real]; NSArray *parts = [self segments];
     NSInteger i = b.selectedSegmentIndex;
     if (!real || !parts || i < 0 || i >= (NSInteger)parts.count) return;
@@ -182,8 +190,8 @@ static NSInteger Under(UISegmentedControl *s, NSSet<UITouch *> *t) {
     _pill = [[UIImageView alloc] initWithImage:real.image]; _pill.tintColor = real.tintColor; _pill.contentMode = real.contentMode; _pill.userInteractionEnabled = NO; _pill.frame = f;
     if (real.superview == b) [b insertSubview:_pill aboveSubview:real]; else [b insertSubview:_pill atIndex:MIN((NSUInteger)1, b.subviews.count)];
     [self hide];
-    _x = c.x; _to = [_pan locationInView:b].x; _at = [self nearest:_to]; _tick = Tick(); _last = 0;
-    if (_at != i && !gFelt) { [_tick impactOccurred]; [_tick prepare]; }
+    _x = c.x; _tick = gTick ?: Tick(); _last = 0;   // the one that is awake since the touch, if iOS hasn't taken the touch back yet
+    _at = gFelt ? gAt : i; [self to:x];   // what was felt already isn't felt twice
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(step:)]; _link.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
@@ -204,7 +212,7 @@ static NSInteger Under(UISegmentedControl *s, NSSet<UITouch *> *t) {
 }
 - (void)end:(BOOL)pick {
     if (!_link) return;
-    [_link invalidate]; _link = nil; _tick = nil;
+    [_link invalidate]; _link = nil;
     UISegmentedControl *b = self.bar; UIImageView *mine = _pill; NSInteger to = _at;
     if (pick && b && to != b.selectedSegmentIndex && to >= 0 && to < (NSInteger)b.numberOfSegments) {
         [UIView performWithoutAnimation:^{ b.selectedSegmentIndex = to; }];
@@ -213,10 +221,17 @@ static NSInteger Under(UISegmentedControl *s, NSSet<UITouch *> *t) {
         [b sendActionsForControlEvents:UIControlEventValueChanged];
     }
     NSInteger is = b.selectedSegmentIndex; NSArray *now = [self segments];
-    void (^done)(BOOL) = ^(BOOL f) { [mine removeFromSuperview]; for (UIView *v in self->_hid.allObjects) v.hidden = NO; [self->_hid removeAllObjects]; self->_pill = nil; self->_parts = nil; };
-    if (!b.window || !now || is < 0 || is >= (NSInteger)now.count) { done(YES); return; }
-    _parts = now; CGRect f = [self place:is];
-    [UIView animateWithDuration:.35 delay:0 usingSpringWithDamping:.82 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{ mine.frame = f; } completion:done];
+    __weak RGPillSlide *me = self;
+    void (^finish)(void) = ^{
+        RGPillSlide *o = me;
+        [mine removeFromSuperview];
+        if (!o || o->_pill != mine) return;   // done already
+        for (UIView *v in o->_hid.allObjects) v.hidden = NO;
+        [o->_hid removeAllObjects]; o->_pill = nil; o->_parts = nil; o->_finish = nil;
+    };
+    if (!b.window || !now || is < 0 || is >= (NSInteger)now.count) { finish(); return; }
+    _finish = finish; _parts = now; CGRect f = [self place:is];
+    [UIView animateWithDuration:.35 delay:0 usingSpringWithDamping:.82 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{ mine.frame = f; } completion:^(BOOL y) { finish(); }];
 }
 @end
 
