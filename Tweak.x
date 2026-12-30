@@ -2041,6 +2041,26 @@ static void SideButtons(UIView *host, NSArray<UIView *> *views, UIView *bar) {
     for (NSUInteger i = 1; i < pool.count; i++) Hide(pool[i], YES);
 }
 
+// The buttons stand lower than the bar is high. iOS cuts the bar at its end now and then, and half of them was gone (0.3.50, after sharing).
+static char kCutKey; static int sUncut; static NSString *sCutBy;
+static BOOL gUncutting;
+static void Uncut(UIView *from, UINavigationBar *bar, BOOL side) {
+    if (gUncutting) return; gUncutting = YES;
+    for (UIView *v = from; v; v = v.superview) {
+        if (side && v.clipsToBounds) { objc_setAssociatedObject(v, &kCutKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); v.clipsToBounds = NO; sUncut++; sCutBy = NSStringFromClass(v.class); }
+        else if (!side && objc_getAssociatedObject(v, &kCutKey)) { objc_setAssociatedObject(v, &kCutKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); v.clipsToBounds = YES; }
+        if (side && v.layer.mask && ![v.layer.mask.name isEqualToString:@"RGHide"]) sCutBy = [NSString stringWithFormat:@"%@ by a mask %@", NSStringFromClass(v.class), NSStringFromClass(v.layer.mask.class)];
+        if (v == bar) break;
+    }
+    gUncutting = NO;
+}
+static UIView *ContentIn(UIView *v, int depth) {
+    for (UIView *k in v.subviews) { if (IsClass(k, @"_UINavigationBarContentView")) return k; UIView *c = depth > 0 ? ContentIn(k, depth - 1) : nil; if (c) return c; }
+    return nil;
+}
+void RGPhotoBarLook(UINavigationBar *bar) { UIView *c = gPhotos && bar.window ? ContentIn(bar, 3) : nil; if (c) Uncut(c, bar, NavOn(bar) && Sideways(bar)); }
+NSString *RGPhotoBarNote(void) { return [NSString stringWithFormat:@"bar sideways: uncut %d last %@", sUncut, sCutBy ?: @"-"]; }
+
 // The back button isn't in a stack: it sits in the bar's content view. Its glass goes inside the
 // button, so both move together when a page slides in.
 static void LayoutBackButton(UIView *content) {
@@ -2080,6 +2100,7 @@ static void LayoutBackButton(UIView *content) {
         if (fresh) [UIView performWithoutAnimation:^{ g.frame = r; [g layoutIfNeeded]; }]; else Place(g, r);
     }
     ShiftTitle(content, bar);
+    if (gPhotos) Uncut(content, bar, side);
 }
 
 // ------------------------------------------------- YouTube's own page headers ---
@@ -2668,6 +2689,16 @@ static void LookAtBar(UIViewController *photo) {
 - (void)viewDidAppear:(BOOL)a { %orig; TRY(LookAtBar((UIViewController *)self)); }
 - (void)viewWillDisappear:(BOOL)a { %orig; TRY(LookAtBar((UIViewController *)self)); }
 - (void)viewDidDisappear:(BOOL)a { %orig; TRY(LookAtBar((UIViewController *)self)); }
+%end
+%end
+
+%group BarCut
+%hook _UINavigationBarContentView
+- (void)setClipsToBounds:(BOOL)y { %orig; if (y && !gUncutting) TRY({ UINavigationBar *b = (UINavigationBar *)Ancestor((UIView *)self, UINavigationBar.class, 4); if (b) RGPhotoBarLook(b); }); }
+%end
+%hook UINavigationBar
+- (void)setClipsToBounds:(BOOL)y { %orig; if (y && !gUncutting) TRY(RGPhotoBarLook(self)); }
+- (void)didAddSubview:(UIView *)v { %orig; TRY(if (!gUncutting && ![v isKindOfClass:RGGlassView.class]) { __weak UINavigationBar *b = self; dispatch_async(dispatch_get_main_queue(), ^{ if (b) TRY(RGPhotoBarLook(b)); }); }); }
 %end
 %end
 
@@ -3597,7 +3628,7 @@ NSString *RGAppText(void) {
     for (UIWindow *w in Windows()) if (!w.hidden) CollectControls(w, out, &some);
     int left = 8;
     for (UIWindow *w in Windows()) if (!w.hidden) CollectPills(w, out, &left);
-    if (RGPhotoTallNote()) [out appendFormat:@"\n%@\n%@\n", RGPhotoTallNote(), RGPhotoSliderNote()];
+    if (RGPhotoTallNote()) [out appendFormat:@"\n%@\n%@\n%@\n", RGPhotoTallNote(), RGPhotoSliderNote(), RGPhotoBarNote()];
     if (RGMenuRowNote()) [out appendFormat:@"\n-- held row\n%@\n", RGMenuRowNote()];
     if (RGTextMenuNote()) [out appendFormat:@"\n-- text menu\n%@", RGTextMenuNote()];
     for (UIWindow *w in Windows()) for (UIViewController *c = w.rootViewController; c; c = c.presentedViewController) if (RGHelperOf(c, 4)) [out appendFormat:@"\n-- drawn by %@\n", RGHelperOf(c, 4)];
@@ -3774,6 +3805,7 @@ static void StartHelperPages(void) {
         gPhotos = RG.navBars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobileslideshow"];
         if (gPhotos) { %init(PhotosPills); WatchLoose(); }
         if (gPhotos && NSClassFromString(@"PUOneUpViewController")) %init(PhotosViewer);
+        if (gPhotos && NSClassFromString(@"_UINavigationBarContentView")) %init(BarCut);
         if (gPhotos && Has(@"PXNavigationTitleView", @"setVerticalSizeClass:")) %init(DateLines);
         if (gPhotos && RG.toolbars) { RGStartPhoto(); RGStartPhotoEditor(); }
         if (RG.navBars && RG.toolbars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.camera"]) RGStartPhotoLater();

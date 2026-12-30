@@ -221,6 +221,8 @@ static void Pill(PXUIAssetBadgeView *v) {
             UIView *p = Of(group, k); if (![p isKindOfClass:UIView.class] || p.hidden || p.alpha < .01 || p.bounds.size.width < 2 || ![p isDescendantOfView:v]) continue;
             if ([p isKindOfClass:UILabel.class]) { if (!((UILabel *)p).text.length) continue; if (![((UILabel *)p).textColor isEqual:UIColor.labelColor]) ((UILabel *)p).textColor = UIColor.labelColor; }
             else if (![p.tintColor isEqual:UIColor.labelColor]) p.tintColor = UIColor.labelColor;
+            if (p.alpha < 1) p.alpha = 1;
+            if (p.layer.compositingFilter) p.layer.compositingFilter = nil;
             u = CGRectUnion(u, [p convertRect:p.bounds toView:v]);
         }
         if (CGRectIsNull(u)) { g.hidden = YES; continue; }
@@ -233,6 +235,7 @@ static void Pill(PXUIAssetBadgeView *v) {
 %group Badges
 %hook PXUIAssetBadgeView
 - (void)layoutSubviews { %orig; TRY([UIView performWithoutAnimation:^{ Pill(self); }]); }
+- (void)_updateIfNeeded { %orig; TRY([UIView performWithoutAnimation:^{ Pill(self); }]); }   // iOS gives it its grey again
 %end
 %end
 // The title has its two lines with the phone turned too: iOS leaves the time out there when it knows the place.

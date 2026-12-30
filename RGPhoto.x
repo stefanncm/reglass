@@ -105,7 +105,7 @@ static NSArray *Plain(RGPhotoBar *b, NSArray<UIBarButtonItem *> *a, UIBarButtonI
 }
 static void Match(RGPhotoBar *b);
 void RGPhotoAgain(UIViewController *page) {
-    RGPhotoBar *b = BarOf(page); Match(b); PUToolbarViewModel *t = b.model; BOOL fits = RGSliderFits(page); if (!((b.raw && t) || b.left) || b.fitted == fits) return;
+    RGPhotoBar *b = BarOf(page); Match(b); RGPhotoBarLook(page.navigationController.navigationBar); PUToolbarViewModel *t = b.model; BOOL fits = RGSliderFits(page); if (!((b.raw && t) || b.left) || b.fitted == fits) return;
     b.fitted = fits; __weak UIViewController *weak = page;
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController *c = weak; if (!c) return;
@@ -114,7 +114,7 @@ void RGPhotoAgain(UIViewController *page) {
         if (b.right) TRY([c.navigationItem setRightBarButtonItems:b.right animated:NO]);
     });
 }
-static void Later(RGPhotoBar *b) { __weak UIViewController *page = b.page; dispatch_async(dispatch_get_main_queue(), ^{ if (page && RGPhotoSliderOn) TRY(Match(BarOf(page)); RGSliderUpdate(page)); }); }
+static void Later(RGPhotoBar *b) { __weak UIViewController *page = b.page; dispatch_async(dispatch_get_main_queue(), ^{ if (page && RGPhotoSliderOn) TRY(Match(BarOf(page)); RGPhotoBarLook(page.navigationController.navigationBar); RGSliderUpdate(page)); }); }
 static NSArray *Left(RGPhotoBar *b, NSArray *a) { UIBarButtonItem *p, *s; b.left = a; NSArray *to = Plain(b, a, &p, &s); b.sidePlay = p; b.sideSound = s; b.leftMoved = to != a; Later(b); return to; }
 // One list decides about the other: what was set too early is set once more.
 static void Match(RGPhotoBar *b) {

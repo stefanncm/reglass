@@ -173,6 +173,7 @@ UIBarButtonItem *RGPhotoPlayItem(UIViewController *page);   // iOS's own, nil: n
 UIBarButtonItem *RGPhotoSoundItem(UIViewController *page);
 void RGPhotoAgain(UIViewController *page);   // the page has another size now
 NSString *RGSymbolName(UIImage *i);
+void RGPhotoBarLook(UINavigationBar *bar);   // Tweak.x: nothing may cut the lower buttons of a turned phone
 CGFloat RGSideMargin(UIView *v);   // Tweak.x: from the side of a turned phone to the first button
 void RGStartPhotoSlider(void);   // RGPhotoSlider.x
 BOOL RGSliderFits(UIViewController *page);
