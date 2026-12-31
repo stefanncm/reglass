@@ -392,8 +392,8 @@ static void KeypadLayout(UIView *self) {
     ring.frame = circle.frame;
     ring.layer.cornerRadius = circle.layer.cornerRadius;
     BOOL dark = RGIsDark(self);
-    CGFloat bw = 1.5 / UIScreen.mainScreen.scale;
-    CGColorRef bc = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.6].CGColor;
+    CGFloat bw = RGBorderWidth();
+    CGColorRef bc = [UIColor colorWithWhite:dark ? 1 : 0 alpha:1].CGColor;
     if (ring.layer.borderWidth != bw) ring.layer.borderWidth = bw;
     if (!CGColorEqualToColor(ring.layer.borderColor, bc)) ring.layer.borderColor = bc;
 }
@@ -420,16 +420,25 @@ static void KeypadLayout(UIView *self) {
 - (void)layoutSubviews {
     %orig;
     @try {
+        // Save original bg color so we can restore when theme off
+        static char kOrigBG;
+        if (!objc_getAssociatedObject(self, &kOrigBG) && self.backgroundColor)
+            objc_setAssociatedObject(self, &kOrigBG, self.backgroundColor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (!RG.enabled || !RG.appOn || !RG.borderTheme) {
             if (self.layer.borderWidth > 0) self.layer.borderWidth = 0;
+            UIColor *orig = objc_getAssociatedObject(self, &kOrigBG);
+            if (orig) self.backgroundColor = orig;
             return;
         }
         if (self.layer.cornerRadius < 10) return;
         BOOL dark = RGIsDark((UIView *)self);
-        CGFloat bw = 1.5 / UIScreen.mainScreen.scale;
-        CGColorRef bc = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.6].CGColor;
+        CGFloat bw = RGBorderWidth();
+        CGColorRef bc = [UIColor colorWithWhite:dark ? 1 : 0 alpha:1].CGColor;
         if (self.layer.borderWidth != bw) self.layer.borderWidth = bw;
         if (!CGColorEqualToColor(self.layer.borderColor, bc)) self.layer.borderColor = bc;
+        // Keypad blue call button: rgb(92,185,255)
+        UIColor *keyBlue = [UIColor colorWithRed:92/255.0 green:185/255.0 blue:255/255.0 alpha:1];
+        self.backgroundColor = keyBlue;
     } @catch (NSException *e) {}
 }
 %end

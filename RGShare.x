@@ -327,10 +327,10 @@ static void RoundTop(UIView *drop) {
         if (![l.cornerCurve isEqual:kCACornerCurveCircular]) l.cornerCurve = kCACornerCurveCircular;   // the curve of the line
         // Solid border around the whole sheet when the theme is on (0.3.64)
         if (RG.borderTheme) {
-            CGFloat bw = 1.5 / UIScreen.mainScreen.scale;
+            CGFloat bw = RGBorderWidth();
             BOOL dark = drop.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
             l.borderWidth = bw;
-            l.borderColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.6].CGColor;
+            l.borderColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:1].CGColor;
         } else if (l.borderWidth > 0) {
             l.borderWidth = 0;
         }
@@ -416,10 +416,10 @@ static void RoundRow(UIView *v, CGFloat width, int depth) {
         if (![l.cornerCurve isEqual:kCACornerCurveContinuous]) l.cornerCurve = kCACornerCurveContinuous;
         // The theme: a solid border like the buttons in the rest of the app (0.3.63)
         if (RG.borderTheme) {
-            CGFloat bw = 1.5 / UIScreen.mainScreen.scale;
+            CGFloat bw = RGBorderWidth();
             BOOL dark = v.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
             l.borderWidth = bw;
-            l.borderColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.6].CGColor;
+            l.borderColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:1].CGColor;
         } else if (l.borderWidth > 0) {
             l.borderWidth = 0;
         }

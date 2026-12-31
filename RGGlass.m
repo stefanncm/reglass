@@ -221,11 +221,11 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
         if (_keepsEdge && _corner > 0) { panel = YES; round = _corner; }
         if (RG.borderTheme) {
             // The theme: no soft highlight, a solid border on the glass itself, like the keypad buttons.
-            CGFloat bw = 1.5 / UIScreen.mainScreen.scale;
+            CGFloat bw = RGBorderWidth();
             [CATransaction begin]; [CATransaction setDisableActions:YES];
             _edge.contents = nil;
             _backdrop.layer.borderWidth = bw;
-            _backdrop.layer.borderColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.6].CGColor;
+            _backdrop.layer.borderColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:1].CGColor;
             [CATransaction commit];
             self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:b cornerRadius:r].CGPath;
         } else {

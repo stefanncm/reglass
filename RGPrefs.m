@@ -55,7 +55,8 @@ static uint64_t PackGlobal(NSDictionary *p) {
     s |= (uint64_t)Pct(p, @"noteGlass", 100) << 50;   // to bit 56
     if (B(p, @"borderTheme", NO)) s |= 1ULL << 23;   // the iOS 27 theme: global, so every app (Phone, Safari, share sheet, the screenshot editor) reads it, not only apps with a per-app word
     id r = p[@"retry"];
-    s |= (uint64_t)([r respondsToSelector:@selector(intValue)] ? [r intValue] & 0xFFFF : 0) << 24;
+    s |= (uint64_t)([r respondsToSelector:@selector(intValue)] ? [r intValue] & 0x1FF : 0) << 24;   // 9 bits (24-32)
+    s |= (uint64_t)Pct(p, @"borderWidth", 0) << 33;   // 7 bits (33-39); 0=1x base, 100=10x base
     return s;
 }
 
@@ -235,7 +236,8 @@ void RGLoadSettings(void) {
     RG.lockScreen = g >> 62 & 1;
     RG.noteGlass   = (g >> 50 & 0x7F) / 100.f;
     RG.highlights  = (g >> 16 & 0x7F) / 100.f;
-    RG.retry       = (int)(g >> 24 & 0xFFFF);
+    RG.borderWidth = (g >> 33 & 0x7F) / 100.f;   // 0-1; default 0.4 = 1pt on 3x
+    RG.retry       = (int)(g >> 24 & 0x1FF);
     RG.appOn       = a & 1;
     RG.shrink      = a >> 1 & 1;
     RG.expand      = a >> 7 & 1;

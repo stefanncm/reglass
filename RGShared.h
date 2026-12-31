@@ -14,8 +14,9 @@ typedef struct {
     float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
     float noteGlass, clockGlass, clockTall, clockWide, clockBold;    // notifications: 1 = as `glass` says, 0 = much clearer than that
     float highlights;   // 0 - 1; 0.7 is what iOS 27 shows
+    float borderWidth;  // 0 - 1; 0.4 = default (1pt on 3x); global bits 33-39
     // darken removed (0.3.63); bits 53-59 of per-app word are now unused
-    int   retry;        // goes up when "Try paused apps again" is tapped
+    int   retry;        // goes up when "Try paused apps again" is tapped (9 bits, bits 24-32)
     BOOL  appOn, shrink, expand;   // expand: large again as soon as the page stands still
 } RGSettings;
 extern RGSettings RG;
@@ -214,6 +215,12 @@ NSString *RGKeyboardNote(void);  // for the diagnostics
 
 // RGText.x
 void RGStartText(void);
+
+// Border thickness from slider: 1x at left (0.5pt), 10x at right (5pt)
+static inline CGFloat RGBorderWidth(void) {
+    CGFloat base = 1.5 / UIScreen.mainScreen.scale;   // 0.5pt on 3x — the original thin border
+    return base * (1.0 + RG.borderWidth * 9.0);       // slider 0%=1x, 100%=10x
+}
 
 // RGGlass.m
 BOOL RGIsDark(UIView *v);
