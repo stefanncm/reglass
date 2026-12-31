@@ -2,13 +2,17 @@
 // (which can) publishes them as Darwin notification states, which every app may read.
 #import "RGShared.h"
 #import <notify.h>
+
 RGSettings RG;
+
 #define VALID (1ULL << 63)
+
 static BOOL B(NSDictionary *p, NSString *k, BOOL d) { id v = p[k]; return [v respondsToSelector:@selector(boolValue)] ? [v boolValue] : d; }
 static int Pct(NSDictionary *p, NSString *k, int d) {
     id v = p[k]; int i = [v respondsToSelector:@selector(floatValue)] ? (int)lroundf([v floatValue]) : d;
     return MIN(MAX(i, 0), 100);
 }
+
 static NSDictionary *ReadDomain(void) {
     CFStringRef dom = (__bridge CFStringRef)kRGDomain;
     CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -18,12 +22,14 @@ static NSDictionary *ReadDomain(void) {
     CFRelease(keys);
     return d ?: @{};
 }
+
 static BOOL ReadSystemDark(void) {
     CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     NSString *style = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
     if (style) return [style isEqualToString:@"Dark"];
     return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
 }
+
 static uint64_t PackGlobal(NSDictionary *p) {
     uint64_t s = VALID;
     if (B(p, @"enabled", YES))     s |= 1 << 0;
@@ -60,6 +66,7 @@ static uint64_t PackGlobal(NSDictionary *p) {
     s |= (uint64_t)Pct(p, @"borderWidth", 0) << 33;
     return s;
 }
+
 static uint64_t PackApp(NSDictionary *p, NSString *bundleID) {
     uint64_t s = VALID;
     if (B(p, [@"on." stringByAppendingString:bundleID], YES)) s |= 1;
@@ -80,6 +87,7 @@ static uint64_t PackApp(NSDictionary *p, NSString *bundleID) {
     if (B(p, @"searchDown", NO))  s |= 1ULL << 52;
     return s;
 }
+
 static NSString *AppStateName(NSString *bundleID) { return [@"com.stefanncm.reglass.app." stringByAppendingString:bundleID]; }
 static void SetState(NSString *name, uint64_t state) {
     static NSMutableDictionary *tokens;
@@ -92,6 +100,7 @@ static void SetState(NSString *name, uint64_t state) {
     }
     notify_set_state(t.intValue, state);
 }
+
 int RGAodColour = -1;
 static void Publish(void) {
     static NSMutableSet *apps;
@@ -116,6 +125,7 @@ static void Publish(void) {
     RGKeyboardRelay((int)(PackGlobal(p) >> 24 & 0xFFFF));
     notify_post(kRGUpdated);
 }
+
 uint64_t RGGetState(const char *name) {
     int token; uint64_t s = 0;
     if (notify_register_check(name, &token) != NOTIFY_STATUS_OK) return 0;
@@ -124,13 +134,17 @@ uint64_t RGGetState(const char *name) {
     return s;
 }
 void RGSetState(const char *name, uint64_t state) { SetState(@(name), state); }
+
 static uint64_t Part(float v) { return (uint64_t)MIN(MAX(lroundf(v * 100), 0), 100); }
 void RGSendClock(BOOL save, CGFloat lower) {
-    uint64_t s = VALID | Part(RG.clockGlass) | Part(RG.clockTall) << 7 | Part(RG.clockWide) << 14 | Part(RG.clockBold) << 21 | (uint64_t)RG.clockSolid << 28 | (uint64_t)save << 29 | (uint64_t)MIN(MAX(lround(lower), 0), 1000) << 32 | (RG.clockTint < -1.5 ? 126ULL : RG.clockTint < 0 ? 127ULL : Part(RG.clockTint)) << 42 | Part(RG.clockAlpha) << 49;
+    uint64_t s = VALID | Part(RG.clockGlass) | Part(RG.clockTall) << 7 | Part(RG.clockWide) << 14 | Part(RG.clockBold) << 21 | (uint64_t)RG.clockSolid << 28 | (uint64_t)save << 29 | (uint64_t)MIN(MAX(lround(lower), 0), 1000) << 32
+
+        | (RG.clockTint < -1.5 ? 126ULL : RG.clockTint < 0 ? 127ULL : Part(RG.clockTint)) << 42 | Part(RG.clockAlpha) << 49;
     RGSetState(kRGClock, s);
     notify_post(kRGClock);
 }
 CGFloat RGSentLower(uint64_t s) { return s & VALID ? s >> 32 & 0x3FF : 0; }
+
 static void Keep(uint64_t s) {
     if (!(s & VALID) || !(s >> 29 & 1)) return;
     NSDictionary *d = @{ @"clockGlass": @(MIN((int)(s & 0x7F), 100)), @"clockTall": @(MIN((int)(s >> 7 & 0x7F), 100)), @"clockWide": @(MIN((int)(s >> 14 & 0x7F), 100)), @"clockBold": @(MIN((int)(s >> 21 & 0x7F), 100)), @"clockSolid": @((BOOL)(s >> 28 & 1)), @"clockTint": @((int)(s >> 42 & 0x7F)), @"clockAlpha": @(MIN((int)(s >> 49 & 0x7F), 100)) };
@@ -139,6 +153,7 @@ static void Keep(uint64_t s) {
     CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     Publish();
 }
+
 static uint64_t GetState(NSString *name);
 static NSString *AskName(NSString *app);
 static void Asked(void) {
@@ -154,6 +169,7 @@ static void Asked(void) {
     CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     Publish();
 }
+
 void RGStartRelay(void) {
     Publish();
     int token;
@@ -163,3 +179,92 @@ void RGStartRelay(void) {
     notify_register_dispatch(kRGChanged, &token, dispatch_get_main_queue(), ^(int t) { Publish(); });
     notify_register_dispatch("com.apple.uikit.UserInterfaceStyleModeChangedNotification", &token, dispatch_get_main_queue(), ^(int t) { Publish(); });
     notify_register_dispatch("AppleInterfaceStyleChangedNotification", &token, dispatch_get_main_queue(), ^(int t) { Publish(); });
+    notify_register_dispatch("com.stefanncm.flightbox.changed", &token, dispatch_get_main_queue(), ^(int t) { CFPreferencesSynchronize(CFSTR("com.stefanncm.flightbox.prefs"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost); Publish(); });
+}
+
+static uint64_t GetState(NSString *name) {
+    int token; uint64_t s = 0;
+    if (notify_register_check(name.UTF8String, &token) != NOTIFY_STATUS_OK) return 0;
+    notify_get_state(token, &s);
+    notify_cancel(token);
+    return s;
+}
+
+BOOL RGIsFilePicker(void) {
+    NSString *at = NSBundle.mainBundle.bundlePath;
+    return [at containsString:@"/DocumentManagerUICore.framework/PlugIns/com.apple.DocumentManager"] || [at containsString:@"/DocumentManagerUICore.framework/PlugIns/SaveToFiles"];
+}
+
+static NSString *Us(void) {
+    return RGIsFilePicker() ? @"com.apple.DocumentsApp" : RGIsPhotoPicker() ? @"com.apple.mobileslideshow" : RGIsPoster() || [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.PosterBoard"] ? @"com.apple.springboard" : NSBundle.mainBundle.bundleIdentifier ?: @"";
+}
+
+static NSString *AskName(NSString *app) { return [@kRGAsk "." stringByAppendingString:app]; }
+void RGAskSwitches(BOOL shrink, BOOL expand) {
+    RG.shrink = shrink; RG.expand = expand;
+    SetState(AskName(Us()), VALID | (uint64_t)shrink | (uint64_t)expand << 1 | ((uint64_t)NSDate.date.timeIntervalSince1970 & 0xFFFFFFFF) << 8);
+    notify_post(kRGAsk);
+}
+
+void RGLoadSettings(void) {
+    NSString *app = Us();
+    uint64_t g = GetState(@kRGState), a = GetState(AppStateName(app));
+    if (!(g & VALID)) g = PackGlobal(@{});
+    if (!(a & VALID)) a = PackApp(@{}, app);
+    RG.enabled     = g >> 0 & 1;
+    RG.tabBars     = g >> 1 & 1;
+    RG.navBars     = g >> 2 & 1;
+    RG.toolbars    = g >> 3 & 1;
+    RG.searchBars  = g >> 4 & 1;
+    RG.diagnostics = g >> 5 & 1;
+    RG.showTaps    = g >> 15 & 1;
+    RG.lists       = g >> 6 & 1;
+    RG.controls    = g >> 7 & 1;
+    RG.menus       = g >> 40 & 1;
+    RG.alerts      = g >> 41 & 1;
+    RG.share       = g >> 43 & 1;
+    RG.sheets      = g >> 44 & 1;
+    RG.textMenu    = g >> 45 & 1;
+    RG.hideWebBar  = g >> 47 & 1;
+    RG.keyboard    = g >> 46 & 1;
+    RG.whiteText   = g >> 42 & 1;
+    RG.controlCenter = g >> 48 & 1;
+    RG.notifications = g >> 49 & 1;
+    RG.glass       = (g >> 8 & 0x7F) / 100.f;
+    RG.dock     = g >> 57 & 1;
+    RG.folders  = g >> 58 & 1;
+    RG.iconMenu = g >> 59 & 1;
+    RG.library  = g >> 60 & 1;
+    RG.widgets  = g >> 61 & 1;
+    RG.lockScreen = g >> 62 & 1;
+    RG.noteGlass   = (g >> 50 & 0x7F) / 100.f;
+    RG.highlights  = (g >> 16 & 0x7F) / 100.f;
+    RG.borderWidth = (g >> 33 & 0x7F) / 100.f;
+    RG.retry       = (int)(g >> 24 & 0x1FF);
+    RG.appOn       = a & 1;
+    RG.shrink      = a >> 1 & 1;
+    RG.expand      = a >> 7 & 1;
+    RG.clearWidgets = a >> 2 & 1;
+    RG.lockClock    = a >> 3 & 1;
+    RG.lightBlue    = a >> 4 & 1;
+    RG.borderTheme = g >> 23 & 1;
+    RG.tabTap       = (int)(a >> 5 & 3);
+    RG.clockGlass   = (a >> 8 & 0x7F) / 100.f;
+    RG.clockTall    = (a >> 15 & 0x7F) / 100.f;
+    RG.clockWide    = (a >> 22 & 0x7F) / 100.f;
+    RG.clockBold    = (a >> 29 & 0x7F) / 100.f;
+    RG.clockSolid   = a >> 36 & 1;
+    int tint = a >> 37 & 0x7F;
+    RG.clockTint    = tint == 127 ? -1 : tint > 100 ? -2 : tint / 100.f;
+    RG.clockAlpha   = (a >> 44 & 0x7F) / 100.f;
+    uint64_t bc = GetState(@kRGBorder);
+    if (bc & VALID) {
+        RG.borderColorLight = (int)((bc >> 24) & 0xFFFFFF);
+        RG.borderColorDark  = (int)(bc & 0xFFFFFF);
+        RG.systemDark       = (bc >> 48) & 1;
+    } else {
+        RG.borderColorLight = 0x000000;
+        RG.borderColorDark  = 0xFFFFFF;
+        RG.systemDark       = NO;
+    }
+}
