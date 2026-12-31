@@ -5,6 +5,7 @@
 #define kRGChanged "com.stefanncm.reglass.changed"   // settings page -> SpringBoard
 #define kRGUpdated "com.stefanncm.reglass.updated"   // SpringBoard -> apps, once the new values are readable
 #define kRGState   "com.stefanncm.reglass.state"
+#define kRGBorder  "com.stefanncm.reglass.border"
 #define kRGAsk     "com.stefanncm.reglass.ask"       // app -> SpringBoard: a switch was changed in the menu of the small bar
 
 typedef struct {
