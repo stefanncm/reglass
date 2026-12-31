@@ -3861,6 +3861,7 @@ static void StartHelperPages(void) {
         if (RG.keyboard) RGStartKeyboard();
         if (RG.hideWebBar) RGStartWebBar();
         if (RG.toolbars && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobilesafari"]) RGStartSafari();
+        if (RG.menus && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobilesafari"]) RGStartSafariMenu();
         if (RG.alerts) RGStartAlerts();
         if (RG.share || RG.sheets) RGStartShare();
         if (RG.whiteText) RGStartText();

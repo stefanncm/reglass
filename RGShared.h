@@ -208,6 +208,7 @@ void RGStartKeyboard(void);
 void RGStartKeyboardHelper(void);
 void RGStartWebBar(void);
 void RGStartSafari(void);
+void RGStartSafariMenu(void);
 void RGKeyboardRelay(int retry); // in SpringBoard
 NSString *RGKeyboardNote(void);  // for the diagnostics
 
