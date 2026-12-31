@@ -177,17 +177,19 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 // (Until 0.3.33 a line of a point, strong only at the top and bottom, with a soft light under it.)
 - (void)moduleEdge:(CGFloat)r {
     id c = (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(.82f * (float)MIN(RG.highlights / .7f, 1.2f), 1)].CGColor;
+    CGFloat bw = RG.borderTheme ? RGBorderWidth() : .5;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    _soft.layer.borderWidth = 0; _line.layer.borderWidth = .5;
+    _soft.layer.borderWidth = 0; _line.layer.borderWidth = bw;
     CAGradientLayer *g = (CAGradientLayer *)_rim.layer; g.colors = @[ c, c ]; g.locations = @[ @0, @1 ];
     [CATransaction commit];
 }
 
 // The theme: the same solid border on notifications and the rest, in place of the bright top-and-bottom edge.
 - (void)themeEdge:(CGFloat)r {
-    id c = (__bridge id)[UIColor colorWithWhite:1 alpha:.6f].CGColor;
+    id c = (__bridge id)[UIColor colorWithWhite:1 alpha:1].CGColor;
+    CGFloat bw = RGBorderWidth();
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    _soft.layer.borderWidth = 0; _line.layer.borderWidth = .8;
+    _soft.layer.borderWidth = 0; _line.layer.borderWidth = bw;
     CAGradientLayer *g = (CAGradientLayer *)_rim.layer; g.colors = @[ c, c ]; g.locations = @[ @0, @1 ];
     [CATransaction commit];
 }

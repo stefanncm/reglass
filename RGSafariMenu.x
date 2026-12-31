@@ -143,12 +143,12 @@ static UIView *PopoverClip(UIView *from) {
         if (!border) {
             border = [CAShapeLayer layer];
             border.fillColor = nil;
-            border.lineWidth = 1.5 / UIScreen.mainScreen.scale;
+            border.lineWidth = RGBorderWidth();
             [target.layer addSublayer:border];
             objc_setAssociatedObject(target, &kBorderKey, border, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         BOOL dark = RGIsDark(target);
-        border.strokeColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.25].CGColor;
+        border.strokeColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:1].CGColor;
         // Follow the mask path if there is one, otherwise use a rounded rect.
         CAShapeLayer *mask = [target.layer.mask isKindOfClass:[CAShapeLayer class]] ? (CAShapeLayer *)target.layer.mask : nil;
         if (mask && mask.path) {
