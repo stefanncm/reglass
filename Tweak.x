@@ -3133,12 +3133,12 @@ static UIView *GlassTouch(UIView *bar, CGPoint p, UIEvent *e, UIView *found) {
     for (UIView *v in ((UIView *)self).subviews) if ([v isKindOfClass:UILabel.class] && objc_getAssociatedObject(v, &kTitleKey)) SetTitleShift(v, 0);
     %orig;
     UIView *me = (UIView *)self;
-    // The back button, title and the three-dots sit a touch too close to a search bar under them; lift the
-    // whole row 20 points. The search bar is iOS's own, a sibling of this view, so it stays where it is.
+    // Lift the back button, title and three-dots 12 points away from the search bar under them.
+    // Adjusting frame.origin.y after %orig sticks; transforms get reset by iOS. (0.3.65)
     UINavigationBar *navBar = (UINavigationBar *)Ancestor(me, UINavigationBar.class, 4);
-    CGFloat up = navBar && RG.enabled && RG.appOn && RG.navBars ? 20 : 0;
-    CGAffineTransform t = CGAffineTransformMakeTranslation(0, -up);
-    if (!CGAffineTransformEqualToTransform(me.transform, t)) me.transform = t;
+    if (navBar && RG.enabled && RG.appOn && RG.navBars) {
+        CGRect f = me.frame; if (f.origin.y >= 0) { f.origin.y -= 12; me.frame = f; }
+    }
     Work(me, ^{ LayoutBackButton(me); });
 }
 %end

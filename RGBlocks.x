@@ -297,6 +297,11 @@ static UIImage *Crossed(NSString *name, UIImageSymbolConfiguration *z) {   // iO
     int data = cell ? 1 + cell.selected : 0; if (data != _cell) { BOOL now = _cell == 1 && data == 2; _cell = data; if (now) [self dataChanged]; }
     // The VPN's state was only asked for when the panel opened: with airplane mode switched on in it, it still said On (0.3.44).
     UIControl *air = Round([self button:RGAir]), *wifi = Round([self button:RGWifi]);
+    // Turn the hotspot off when there is no internet to share (0.3.64).
+    if (spot.selected && !cell.selected && !(wifi && wifi.selected)) {
+        UIControlEvents e = spot.allControlEvents & (UIControlEventTouchUpInside | UIControlEventPrimaryActionTriggered);
+        TRY([spot sendActionsForControlEvents:e ?: UIControlEventTouchUpInside]);
+    }
     if (air && wifi) {
         sNoNet = air.selected && !wifi.selected;
         int net = 1 | air.selected << 1 | wifi.selected << 2 | cell.selected << 3, was = _net; _net = net;
