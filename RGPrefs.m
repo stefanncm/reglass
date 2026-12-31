@@ -1,5 +1,3 @@
-RGPrefs.m
-
 // Settings. Apps are sandboxed and can't read another app's settings, so SpringBoard
 // (which can) publishes them as Darwin notification states, which every app may read.
 #import "RGShared.h"
