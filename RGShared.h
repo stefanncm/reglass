@@ -1,4 +1,4 @@
-// Reglass: shared settings, glass material and safety code.
+// ReGlass: shared settings, glass material and safety code.
 #import <UIKit/UIKit.h>
 
 #define kRGDomain  @"com.stefanncm.reglass.prefs"
@@ -34,13 +34,13 @@ void RGStartPicker(void);
 extern BOOL RGOwnKeys;       // Spotlight: this process draws its keyboard itself
 
 // RGGuard.m
-BOOL RGGuardAllows(void);    // NO when this app crashed several times in a row with Reglass
+BOOL RGGuardAllows(void);    // NO when this app crashed several times in a row with ReGlass
 BOOL RGGuardHome(void);      // the same for SpringBoard, counted from its start
 void RGGuardHomePart(void);  // SpringBoard: before the first change to a part of it
 void RGGuardStart(void);     // while the app is loading
 BOOL RGGuardCounts(void);                      // it was written down, so a crash will be remembered
 void RGGuardTurn(void);      // every turn of the run loop: the app isn't stuck
-void RGGuardWorking(void);   // called just before Reglass changes something on screen
+void RGGuardWorking(void);   // called just before ReGlass changes something on screen
 
 CGFloat RGModified(CALayer *l, int *count);   // RGLockClock.x: how far iOS shows a layer from its place without an animation
 extern BOOL RGRecording;     // RGRecord.m: Flightbox is recording, if it is there
@@ -105,7 +105,7 @@ void RGClockSlid(double t);                      // where the slider under the c
 BOOL RGClockResizes(void);                      // the first font only
 BOOL RGAfter(NSString *c, NSString *m, void (^after)(id));
 #define kRGClock  "com.stefanncm.reglass.clock"        // Customise page -> SpringBoard and PosterBoard: the clock as it is being changed
-#define kRGSeen   "com.stefanncm.reglass.poster.seen"  // what of Reglass was reached there
+#define kRGSeen   "com.stefanncm.reglass.poster.seen"  // what of ReGlass was reached there
 #define kRGRow    "com.stefanncm.reglass.poster.row"       // Customise page -> PosterBoard: how far down the row of widgets goes
 #define kRGRowMoves "com.stefanncm.reglass.poster.moves"  // PosterBoard can do that
 uint64_t RGGetState(const char *name);

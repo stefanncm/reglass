@@ -1,4 +1,4 @@
-// Reglass, Phase 1: iOS 27's floating tab bars, glass bar buttons, toolbars, search fields and
+// ReGlass, Phase 1: iOS 27's floating tab bars, glass bar buttons, toolbars, search fields and
 // the strip under the title, in every app.
 //
 // Rules this file keeps: glass views never take touches; every bar can go back to iOS's own look
@@ -14,7 +14,7 @@ static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlai
 // What went wrong, for the diagnostics.
 static NSMutableOrderedSet<NSString *> *gErrors;
 static void Failed(NSException *e) {
-    NSLog(@"[Reglass] %@", e);
+    NSLog(@"[ReGlass] %@", e);
     if (!gErrors) gErrors = [NSMutableOrderedSet new];
     if (gErrors.count < 12) [gErrors addObject:[NSString stringWithFormat:@"%@: %@", e.name, e.reason.length > 300 ? [e.reason substringToIndex:300] : e.reason]];
 }
@@ -23,7 +23,7 @@ static void Failed(NSException *e) {
 // The brake. iOS lays a view out again whenever something in it changes, so a change made here on
 // every pass would go round forever and freeze the app before it shows. Each view may be worked on
 // a limited number of times before the app gets to breathe (one turn of its run loop); after that
-// Reglass leaves the view alone for good.
+// ReGlass leaves the view alone for good.
 static NSUInteger gTurn = 1;
 static NSMutableArray<NSString *> *gBraked;   // for the diagnostics
 static char kBrakeKey;
@@ -48,7 +48,7 @@ static void Work(UIView *v, void (^work)(void)) {
         b->off = YES;
         if (!gBraked) gBraked = [NSMutableArray new];
         [gBraked addObject:NSStringFromClass(v.class)];
-        NSLog(@"[Reglass] stopped working on %@: it kept laying itself out", v.class);
+        NSLog(@"[ReGlass] stopped working on %@: it kept laying itself out", v.class);
         return;
     }
     RGGuardWorking();
@@ -3638,7 +3638,7 @@ static NSArray<UIWindow *> *Windows(void) {
 }
 
 NSString *RGAppText(void) {
-    NSMutableString *out = [NSMutableString stringWithFormat:@"Reglass %s, iOS %@, %@, screen %@ @%.0fx, dark %d\nglass %.2f highlights %.2f shrink %d\n",
+    NSMutableString *out = [NSMutableString stringWithFormat:@"ReGlass %s, iOS %@, %@, screen %@ @%.0fx, dark %d\nglass %.2f highlights %.2f shrink %d\n",
         RG_VERSION, UIDevice.currentDevice.systemVersion, NSBundle.mainBundle.bundleIdentifier, NSStringFromCGSize(UIScreen.mainScreen.bounds.size), UIScreen.mainScreen.scale,
         UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, RG.glass, RG.highlights, RG.shrink];
     for (NSString *e in gErrors) [out appendFormat:@"ERROR %@\n", e];
@@ -3699,7 +3699,7 @@ static void StartSearchFields(void) {
 // Pages the Home Screen shows itself, as the lists in a widget's settings: their search field and Cancel.
 void RGStartHomePages(void) { StartTurnCounter(); StartSearchFields(); }
 
-// The apps that can remove Reglass: only where a crash is sure to be remembered, so that it stays out the third time.
+// The apps that can remove ReGlass: only where a crash is sure to be remembered, so that it stays out the third time.
 static BOOL CanRemoveUs(void) {
     return [@[ @"org.coolstar.SileoStore", @"xyz.willy.Zebra", @"me.apptapp.installer", @"com.tigisoftware.Filza" ] containsObject:NSBundle.mainBundle.bundleIdentifier ?: @""];
 }
@@ -3726,7 +3726,7 @@ static BOOL WantedHere(void) {
     // Some background services are packaged as apps, like the one that delivers messages
     // (imagent.app). They live in the system's library; apps with an icon don't.
     if ([b.bundlePath containsString:@"/System/Library/"]) return NO;
-    // The jailbreak itself must work whatever Reglass does: from there all tweaks can be turned off.
+    // The jailbreak itself must work whatever ReGlass does: from there all tweaks can be turned off.
     if ([app hasPrefix:@"com.opa334.Dopamine"]) return NO;
     // iOS's helper apps (screenshots, sharing, calls...) that never show an icon.
     if ([app hasPrefix:@"com.apple."] && [app rangeOfString:@"service" options:NSCaseInsensitiveSearch].location != NSNotFound) return NO;
@@ -3805,8 +3805,8 @@ static void StartHelperPages(void) {
             if (RG.alerts) RGStartAlerts();
             if (RG.menus) RGStartMenus();
             if (RG.toolbars) RGStartShot();
-            RGReport(^{ return [NSString stringWithFormat:@"Reglass %s, page of a screenshot: %@", RG_VERSION, RGShotNote()]; });
-            // iOS keeps it in memory over a respring, with the old Reglass in it: while nobody sees it, it ends and is started anew when needed.
+            RGReport(^{ return [NSString stringWithFormat:@"ReGlass %s, page of a screenshot: %@", RG_VERSION, RGShotNote()]; });
+            // iOS keeps it in memory over a respring, with the old ReGlass in it: while nobody sees it, it ends and is started anew when needed.
             int fresh;
             notify_register_dispatch(kRGUpdated, &fresh, dispatch_get_main_queue(), ^(int t) { if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) exit(0); RGLoadSettings(); RGShotRefresh(); });
             return;

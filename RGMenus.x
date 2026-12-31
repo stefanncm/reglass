@@ -1,4 +1,4 @@
-// Reglass, Phase 2: iOS 27's menus (the "..." buttons, holding something down).
+// ReGlass, Phase 2: iOS 27's menus (the "..." buttons, holding something down).
 //
 // iOS's menu stays as it is: its rows, their height, scrolling, submenus and touches. Changed are the
 // glass it stands on, where the symbols and the words are, and the lines between the rows. Every place
@@ -14,7 +14,7 @@ static const CGFloat kIcon = 39, kText = 64, kTightIcon = 29, kTightText = 50, k
 
 static BOOL On(void) { return RG.enabled && (RGInHome ? RG.iconMenu : RG.appOn && RG.menus); }
 static BOOL Named(UIView *v, NSString *n) { return [NSStringFromClass(v.class) isEqualToString:n]; }
-static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); } }
+static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { NSLog(@"[ReGlass] %@", e); } }
 
 static UIView *Find(UIView *v, Class c, int depth) {
     for (UIView *s in v.subviews) {

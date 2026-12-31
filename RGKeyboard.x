@@ -332,7 +332,7 @@ static void Learn(id key, id contents) {
 %end
 
 // iOS keeps pictures of its keys, also over a restart. Ours get names of their own: iOS's aren't
-// shown in their place, and none of ours stay behind when Reglass is off or gone.
+// shown in their place, and none of ours stay behind when ReGlass is off or gone.
 static id MarkedAll(id keys) {
     if (![keys isKindOfClass:NSArray.class]) return Marked(keys);
     NSMutableArray *a = [NSMutableArray new];
@@ -805,7 +805,7 @@ static NSArray *ViewsAround(UIView *plane) { NSMutableArray *a = [NSMutableArray
 
 // What draws the keyboard and how: names of keys and colours, never what was typed.
 static NSString *Text(void) {
-    NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s keyboard, in %@, hooks %@paused %d count %d error %@\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, sHooks, sPaused, (int)Counter(NO, 0), sError];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"ReGlass %s keyboard, in %@, hooks %@paused %d count %d error %@\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, sHooks, sPaused, (int)Counter(NO, 0), sError];
     [s appendFormat:@"left out %d blank %d arrows %d shift %d planes %d return type %d\ntop: %@ strips %d pads %d %@ room %.1f grey %@\n", sLeft, sBlank, sArrows, sShifts, (int)sPlanes.count, Int([NSClassFromString(@"UIKeyboardImpl") valueForKey:@"activeInstance"], @"returnKeyType"), sTop, sStrips, sPads, NSStringFromCGRect(sPad), sRoom, sGrey ? NSStringFromCGRect(sGrey.frame) : @"-"];
     for (UIView *p in sPlanes.allObjects) if (p.window) for (UIView *v in ViewsAround(p)) if ((objc_getAssociatedObject(v, &kCap) || Named([(id)v key], @"shift-key"))) {
         id page = [(id)p valueForKey:@"keyplane"];

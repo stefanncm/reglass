@@ -46,7 +46,7 @@ static NSString *Widgets(NSArray<UIWindow *> *windows) {
 
 // Class names, sizes and materials only: never a text or a picture from the screen.
 static NSString *Text(void) {
-    NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s Home Screen, iOS %@, screen %@ @%.0fx, dark %d, allowed %d\nglass %.2f notes %.2f highlights %.2f\n%@\n", RG_VERSION, UIDevice.currentDevice.systemVersion,
+    NSMutableString *s = [NSMutableString stringWithFormat:@"ReGlass %s Home Screen, iOS %@, screen %@ @%.0fx, dark %d, allowed %d\nglass %.2f notes %.2f highlights %.2f\n%@\n", RG_VERSION, UIDevice.currentDevice.systemVersion,
         NSStringFromCGSize(UIScreen.mainScreen.bounds.size), UIScreen.mainScreen.scale, UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, sAllowed, RG.glass, RG.noteGlass, RG.highlights, RGHomeGlassNote()];
     NSArray *windows = AllWindows();
     [s appendFormat:@"\n%@\n", RGLockClockNote()];

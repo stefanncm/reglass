@@ -1,5 +1,5 @@
 // The Liquid Glass slider in Settings > Display & Brightness, right under Light and Dark (iOS 27 has it in Appearance).
-// The same setting as the one in Reglass's own page.
+// The same setting as the one in ReGlass's own page.
 #import "RGShared.h"
 #import <objc/message.h>
 #import <objc/runtime.h>

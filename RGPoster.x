@@ -247,7 +247,7 @@ static RGPosterPage *sPage;
 
 // For the recorder: what this page is made of.
 - (NSString *)report {
-    NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s Customise page in %@, iOS %@\nframe %@ lower %.1f one %.1f done %@ active %d modal %d hidden %d %d error %@\nseen %llx host", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, UIDevice.currentDevice.systemVersion, NSStringFromCGRect(_frame), _lower, _one, _done.class, Yes(self.root, @"titleReticleActive"), Yes(self.root, @"presentingModalViewController"), Yes(self.root, @"controlsHidden"), Yes(self.root, @"topButtonsHidden"), sError, RGGetState(kRGSeen)];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"ReGlass %s Customise page in %@, iOS %@\nframe %@ lower %.1f one %.1f done %@ active %d modal %d hidden %d %d error %@\nseen %llx host", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, UIDevice.currentDevice.systemVersion, NSStringFromCGRect(_frame), _lower, _one, _done.class, Yes(self.root, @"titleReticleActive"), Yes(self.root, @"presentingModalViewController"), Yes(self.root, @"controlsHidden"), Yes(self.root, @"topButtonsHidden"), sError, RGGetState(kRGSeen)];
     for (int i = 0; i < 4; i++) { uint64_t h = RGGetState([NSString stringWithFormat:@"%s.%d", kRGSeen, i].UTF8String); [s appendFormat:@" {%d %d %d %d}", (int)(h & 0xFFFF), (int)(h >> 16 & 0xFFFF), (int)(h >> 32 & 0xFFFF), (int)(h >> 48 & 0xFFFF)]; }
     [s appendFormat:@"\n%@\n", RGLockClockNote()];
     for (NSString *k in @[ @"titleReticleView", @"titleGestureView", @"complicationRowReticleView", @"complicationRowEmptyStateView", @"inlineComplicationReticleView", @"cancelButton", @"acceptButton", @"timeContainerView", @"complicationsContainerView", @"reticleVibrancyView" ]) {

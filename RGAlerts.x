@@ -1,4 +1,4 @@
-// Reglass, Phase 2: iOS 27's pop-ups (questions, "Delete?" sheets).
+// ReGlass, Phase 2: iOS 27's pop-ups (questions, "Delete?" sheets).
 //
 // iOS lays a pop-up out itself, from numbers a "visual style" gives it: those numbers are iOS 27's here,
 // so long texts, text fields and touches stay iOS's. On top of that the panel is glass, and each button
@@ -17,7 +17,7 @@ static const CGFloat kRow = kButton + kGap, kBelow = kPad - kGap / 2;   // a but
 static BOOL Phone(void) { CGSize z = UIScreen.mainScreen.bounds.size; return MIN(z.width, z.height) < 500; }
 static BOOL On(void) { return RG.enabled && RG.appOn && RG.alerts && Phone(); }
 static BOOL Named(UIView *v, NSString *n) { return [NSStringFromClass(v.class) isEqualToString:n]; }
-static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); } }
+static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { NSLog(@"[ReGlass] %@", e); } }
 
 @interface RGActionRow : UIView   // UIInterfaceActionRepresentationView
 - (UIView *)backgroundHighlightView;

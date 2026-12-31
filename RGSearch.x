@@ -1,4 +1,4 @@
-// iOS's search (Spotlight) and Apple's photo picker: two programs of iOS of their own that Reglass goes into,
+// iOS's search (Spotlight) and Apple's photo picker: two programs of iOS of their own that ReGlass goes into,
 // each with the crash counter of an app. The picker is dressed like any app; search has a field of its own kind.
 #import "RGShared.h"
 #import <notify.h>
@@ -103,7 +103,7 @@ static NSArray<UIWindow *> *Windows(void) {
     return ((NSArray *(*)(id, SEL, BOOL, BOOL))[UIWindow methodForSelector:s])(UIWindow.class, s, YES, YES);
 }
 static NSString *Report(void) {
-    NSMutableString *s = [NSMutableString stringWithFormat:@"Reglass %s in %@, iOS %@\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, UIDevice.currentDevice.systemVersion];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"ReGlass %s in %@, iOS %@\n", RG_VERSION, NSBundle.mainBundle.bundleIdentifier, UIDevice.currentDevice.systemVersion];
     for (UIWindow *w in Windows()) [s appendFormat:@"\n-- window %@ level %.0f\n%@", NSStringFromClass(w.class), w.windowLevel, RGDescribeView(w)];
     if (RG.keyboard && RGKeyboardNote()) [s appendFormat:@"\n-- keyboard\n%@", RGKeyboardNote()];
     return s;

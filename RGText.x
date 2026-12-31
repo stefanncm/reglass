@@ -1,4 +1,4 @@
-// Reglass, extra: "White Text Instead of Blue". Off unless switched on.
+// ReGlass, extra: "White Text Instead of Blue". Off unless switched on.
 //
 // Only how a text is shown changes, never the colour an app gave it or can read back. Kept blue: links,
 // tabs, text that is only partly blue, and text on something bright, where white couldn't be read.

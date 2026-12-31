@@ -10,7 +10,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>An app that crashes or freezes twice in a row is paused: Reglass stays out of it until you tap this. The same goes for the Home Screen, which needs a respring afterwards.</string>
+			<string>An app that crashes or freezes twice in a row is paused: ReGlass stays out of it until you tap this. The same goes for the Home Screen, which needs a respring afterwards.</string>
 			<key>label</key>
 			<string>Troubleshooting</string>
 		</dict>

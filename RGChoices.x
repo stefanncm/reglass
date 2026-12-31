@@ -1,4 +1,4 @@
-// Reglass, Phase 2: bars with choices.
+// ReGlass, Phase 2: bars with choices.
 //
 // iOS 27 has two kinds. Inside a page (Weather's conditions) it is iOS 17's own bar, only as round as
 // it can be. Floating over the page (Years, Months, All in Photos) it is glass, with a dark pill.
@@ -9,7 +9,7 @@
 #import <objc/message.h>
 
 static BOOL On(void) { return RG.enabled && RG.appOn && RG.controls; }
-static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { NSLog(@"[Reglass] %@", e); } }
+static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { NSLog(@"[ReGlass] %@", e); } }
 
 @interface UISegmentedControl (RGNumbers)
 + (double)_defaultHeightForTraitCollection:(UITraitCollection *)t size:(int)size;
@@ -497,7 +497,7 @@ static void DressBar(UIView *bar) {
     if (gMoves) dress(); else [UIView performWithoutAnimation:dress];
 }
 
-// What Photos chose before Reglass was asked is handed in once more: the two methods at the end put
+// What Photos chose before ReGlass was asked is handed in once more: the two methods at the end put
 // iOS 27's colours in.
 static void FirstTime(UIView *bar) {
     UISegmentedControl *seg = Part(bar, "_segmentedControl", UISegmentedControl.class);

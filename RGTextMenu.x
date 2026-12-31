@@ -1,4 +1,4 @@
-// Reglass, Phase 2: the menu for selected text (Cut, Copy, Paste...), as in iOS 27: one glass capsule with short
+// ReGlass, Phase 2: the menu for selected text (Cut, Copy, Paste...), as in iOS 27: one glass capsule with short
 // lines between the words, and an arrow that opens everything as a normal menu instead of turning pages.
 //
 // iOS's bar stays: its words, their places, their touches, and its protected Paste. The big menu hands what is
@@ -22,7 +22,7 @@ static NSMutableString *gTried;
 
 static BOOL On(void) { return RG.enabled && RG.appOn && RG.textMenu; }
 static BOOL Named(UIView *v, NSString *n) { return [NSStringFromClass(v.class) isEqualToString:n]; }
-static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { gError = e.reason; NSLog(@"[Reglass] %@", e); } }
+static void Safe(void (^work)(void)) { RGGuardWorking(); @try { work(); } @catch (NSException *e) { gError = e.reason; NSLog(@"[ReGlass] %@", e); } }
 static id Get(id o, NSString *key) {
     @try { return [o respondsToSelector:NSSelectorFromString(key)] ? [o valueForKey:key] : nil; } @catch (NSException *e) { return nil; }
 }
