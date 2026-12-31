@@ -268,3 +268,92 @@ void RGLoadSettings(void) {
         RG.systemDark       = NO;
     }
 }
+    notify_register_dispatch("com.stefanncm.flightbox.changed", &token, dispatch_get_main_queue(), ^(int t) { CFPreferencesSynchronize(CFSTR("com.stefanncm.flightbox.prefs"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost); Publish(); });
+}
+
+static uint64_t GetState(NSString *name) {
+    int token; uint64_t s = 0;
+    if (notify_register_check(name.UTF8String, &token) != NOTIFY_STATUS_OK) return 0;
+    notify_get_state(token, &s);
+    notify_cancel(token);
+    return s;
+}
+
+BOOL RGIsFilePicker(void) {
+    NSString *at = NSBundle.mainBundle.bundlePath;
+    return [at containsString:@"/DocumentManagerUICore.framework/PlugIns/com.apple.DocumentManager"] || [at containsString:@"/DocumentManagerUICore.framework/PlugIns/SaveToFiles"];
+}
+
+static NSString *Us(void) {
+    return RGIsFilePicker() ? @"com.apple.DocumentsApp" : RGIsPhotoPicker() ? @"com.apple.mobileslideshow" : RGIsPoster() || [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.PosterBoard"] ? @"com.apple.springboard" : NSBundle.mainBundle.bundleIdentifier ?: @"";
+}
+
+static NSString *AskName(NSString *app) { return [@kRGAsk "." stringByAppendingString:app]; }
+void RGAskSwitches(BOOL shrink, BOOL expand) {
+    RG.shrink = shrink; RG.expand = expand;
+    SetState(AskName(Us()), VALID | (uint64_t)shrink | (uint64_t)expand << 1 | ((uint64_t)NSDate.date.timeIntervalSince1970 & 0xFFFFFFFF) << 8);
+    notify_post(kRGAsk);
+}
+
+void RGLoadSettings(void) {
+    NSString *app = Us();
+    uint64_t g = GetState(@kRGState), a = GetState(AppStateName(app));
+    if (!(g & VALID)) g = PackGlobal(@{});
+    if (!(a & VALID)) a = PackApp(@{}, app);
+    RG.enabled     = g >> 0 & 1;
+    RG.tabBars     = g >> 1 & 1;
+    RG.navBars     = g >> 2 & 1;
+    RG.toolbars    = g >> 3 & 1;
+    RG.searchBars  = g >> 4 & 1;
+    RG.diagnostics = g >> 5 & 1;
+    RG.showTaps    = g >> 15 & 1;
+    RG.lists       = g >> 6 & 1;
+    RG.controls    = g >> 7 & 1;
+    RG.menus       = g >> 40 & 1;
+    RG.alerts      = g >> 41 & 1;
+    RG.share       = g >> 43 & 1;
+    RG.sheets      = g >> 44 & 1;
+    RG.textMenu    = g >> 45 & 1;
+    RG.hideWebBar  = g >> 47 & 1;
+    RG.keyboard    = g >> 46 & 1;
+    RG.whiteText   = g >> 42 & 1;
+    RG.controlCenter = g >> 48 & 1;
+    RG.notifications = g >> 49 & 1;
+    RG.glass       = (g >> 8 & 0x7F) / 100.f;
+    RG.dock     = g >> 57 & 1;
+    RG.folders  = g >> 58 & 1;
+    RG.iconMenu = g >> 59 & 1;
+    RG.library  = g >> 60 & 1;
+    RG.widgets  = g >> 61 & 1;
+    RG.lockScreen = g >> 62 & 1;
+    RG.noteGlass   = (g >> 50 & 0x7F) / 100.f;
+    RG.highlights  = (g >> 16 & 0x7F) / 100.f;
+    RG.borderWidth = (g >> 33 & 0x7F) / 100.f;
+    RG.retry       = (int)(g >> 24 & 0x1FF);
+    RG.appOn       = a & 1;
+    RG.shrink      = a >> 1 & 1;
+    RG.expand      = a >> 7 & 1;
+    RG.clearWidgets = a >> 2 & 1;
+    RG.lockClock    = a >> 3 & 1;
+    RG.lightBlue    = a >> 4 & 1;
+    RG.borderTheme = g >> 23 & 1;
+    RG.tabTap       = (int)(a >> 5 & 3);
+    RG.clockGlass   = (a >> 8 & 0x7F) / 100.f;
+    RG.clockTall    = (a >> 15 & 0x7F) / 100.f;
+    RG.clockWide    = (a >> 22 & 0x7F) / 100.f;
+    RG.clockBold    = (a >> 29 & 0x7F) / 100.f;
+    RG.clockSolid   = a >> 36 & 1;
+    int tint = a >> 37 & 0x7F;
+    RG.clockTint    = tint == 127 ? -1 : tint > 100 ? -2 : tint / 100.f;
+    RG.clockAlpha   = (a >> 44 & 0x7F) / 100.f;
+    uint64_t bc = GetState(@kRGBorder);
+    if (bc & VALID) {
+        RG.borderColorLight = (int)((bc >> 24) & 0xFFFFFF);
+        RG.borderColorDark  = (int)(bc & 0xFFFFFF);
+        RG.systemDark       = (bc >> 48) & 1;
+    } else {
+        RG.borderColorLight = 0x000000;
+        RG.borderColorDark  = 0xFFFFFF;
+        RG.systemDark       = NO;
+    }
+}
