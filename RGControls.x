@@ -359,12 +359,11 @@ static void WatchSwitches(void) {
 
 // Phone app keypad: 12 circular buttons (PHHandsetDialerNumberPadButton) each containing a UIView
 // circle at {12,9} 78×78 r39 with white bg at alpha 0.20 in dark mode.  When Solid Borders is on,
-// give every circle a border like the rest of the UI.  The class lives only in the Phone app, so
-// it's loaded at runtime with NSClassFromString. (0.3.64)
+// give every circle a border like the rest of the UI.  Uses a Logos %hook so the method is added
+// correctly even if the class doesn't override layoutSubviews. (0.3.68)
 
 static void KeypadLayout(UIView *self) {
     if (!RG.enabled || !RG.appOn || !RG.borderTheme) {
-        // Remove border if it was set
         for (UIView *sub in self.subviews) {
             if (sub.layer.cornerRadius > 10 && sub.layer.borderWidth > 0) {
                 sub.layer.borderWidth = 0;
@@ -383,6 +382,15 @@ static void KeypadLayout(UIView *self) {
     }
 }
 
+%group Keypad
+%hook PHHandsetDialerNumberPadButton
+- (void)layoutSubviews {
+    %orig;
+    @try { KeypadLayout((UIView *)self); } @catch (NSException *e) {}
+}
+%end
+%end
+
 // Called while the app is loading: nothing here may ask UIKit anything.
 void RGStartControls(void) {
     %init(Switches);
@@ -391,18 +399,8 @@ void RGStartControls(void) {
     %init(Buttons);
     if (NSClassFromString(@"PSSegmentableSlider")) %init(SettingsSliders);
 
-    // Phone keypad borders (runtime hook — the class exists only in the Phone app)
-    Class keypad = NSClassFromString(@"PHHandsetDialerNumberPadButton");
-    if (keypad) {
-        SEL sel = @selector(layoutSubviews);
-        Method m = class_getInstanceMethod(keypad, sel);
-        __block void (*original)(id, SEL) = NULL;
-        IMP newIMP = imp_implementationWithBlock(^(UIView *self) {
-            if (original) ((void(*)(id, SEL))original)(self, sel);
-            @try { KeypadLayout(self); } @catch (NSException *e) {}
-        });
-        original = (void(*)(id, SEL))method_setImplementation(m, newIMP);
-    }
+    // Phone keypad borders (Logos hook — the class exists only in the Phone app)
+    if (NSClassFromString(@"PHHandsetDialerNumberPadButton")) %init(Keypad);
 
     WatchSwitches();
 }
