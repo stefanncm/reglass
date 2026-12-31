@@ -15,6 +15,7 @@ typedef struct {
     float noteGlass, clockGlass, clockTall, clockWide, clockBold;    // notifications: 1 = as `glass` says, 0 = much clearer than that
     float highlights;   // 0 - 1; 0.7 is what iOS 27 shows
     float borderWidth;  // 0 - 1; 0.4 = default (1pt on 3x); global bits 33-39
+    int   borderColorLight, borderColorDark;   // 0xRRGGBB; from prefs plist, not state word
     // darken removed (0.3.63); bits 53-59 of per-app word are now unused
     int   retry;        // goes up when "Try paused apps again" is tapped (9 bits, bits 24-32)
     BOOL  appOn, shrink, expand;   // expand: large again as soon as the page stands still
@@ -209,7 +210,6 @@ void RGStartKeyboard(void);
 void RGStartKeyboardHelper(void);
 void RGStartWebBar(void);
 void RGStartSafari(void);
-void RGStartSafariMenu(void);
 void RGKeyboardRelay(int retry); // in SpringBoard
 NSString *RGKeyboardNote(void);  // for the diagnostics
 
@@ -220,6 +220,12 @@ void RGStartText(void);
 static inline CGFloat RGBorderWidth(void) {
     CGFloat base = 1.5 / UIScreen.mainScreen.scale;   // 0.5pt on 3x — the original thin border
     return base * (1.0 + RG.borderWidth * 4.0);       // slider 0%=1x, 100%=5x
+}
+
+// Border color for Solid Borders mode: user-chosen color per light/dark
+static inline UIColor *RGBorderColor(BOOL dark) {
+    int c = dark ? RG.borderColorDark : RG.borderColorLight;
+    return [UIColor colorWithRed:(c >> 16 & 255) / 255.f green:(c >> 8 & 255) / 255.f blue:(c & 255) / 255.f alpha:1];
 }
 
 // RGGlass.m

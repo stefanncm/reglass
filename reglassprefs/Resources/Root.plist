@@ -123,6 +123,46 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Border Colour</string>
+			<key>footerText</key>
+			<string>Pick a custom colour for the solid borders in light and dark mode.</string>
+		</dict>
+		<dict>
+			<key>cellClass</key>
+			<string>RGColourCell</string>
+			<key>cell</key>
+			<string>PSStaticTextCell</string>
+			<key>label</key>
+			<string>Light Mode</string>
+			<key>key</key>
+			<string>borderColorLight</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.stefanncm.reglass.prefs</string>
+			<key>PostNotification</key>
+			<string>com.stefanncm.reglass.changed</string>
+		</dict>
+		<dict>
+			<key>cellClass</key>
+			<string>RGColourCell</string>
+			<key>cell</key>
+			<string>PSStaticTextCell</string>
+			<key>label</key>
+			<string>Dark Mode</string>
+			<key>key</key>
+			<string>borderColorDark</string>
+			<key>default</key>
+			<integer>16777215</integer>
+			<key>defaults</key>
+			<string>com.stefanncm.reglass.prefs</string>
+			<key>PostNotification</key>
+			<string>com.stefanncm.reglass.changed</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
 		</dict>
 		<dict>
 			<key>cell</key>

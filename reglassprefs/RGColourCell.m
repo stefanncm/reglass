@@ -38,7 +38,7 @@
 - (void)open {
     _picked = NO;
     UIColorPickerViewController *p = [UIColorPickerViewController new];
-    p.title = @"Always-On Clock"; p.supportsAlpha = NO; p.selectedColor = _well.selectedColor ?: UIColor.whiteColor; p.delegate = self;
+    p.title = self.specifier.name ?: @"Colour"; p.supportsAlpha = NO; p.selectedColor = _well.selectedColor ?: UIColor.whiteColor; p.delegate = self;
     [[self list] presentViewController:p animated:YES completion:nil];
 }
 - (void)take:(UIColor *)colour {

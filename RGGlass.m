@@ -225,7 +225,7 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
             [CATransaction begin]; [CATransaction setDisableActions:YES];
             _edge.contents = nil;
             _backdrop.layer.borderWidth = bw;
-            _backdrop.layer.borderColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:1].CGColor;
+            _backdrop.layer.borderColor = RGBorderColor(dark).CGColor;
             [CATransaction commit];
             self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:b cornerRadius:r].CGPath;
         } else {

@@ -330,7 +330,7 @@ static UIImage *Draw(CGSize z, void (^b)(CGContextRef c, CGRect r)) {
     for (CAShapeLayer *k in @[ _cut, _body, _inside, _rim, _line ]) { k.path = digits; k.contentsScale = scale; }
     for (CAShapeLayer *k in @[ _shade, _glow ]) { k.path = around; k.contentsScale = scale; }
     _shade.shadowOpacity = .34 * (1 - .45 * s); _glow.shadowOpacity = .44 * line;
-    if (RG.borderTheme) { CGFloat bw = RGBorderWidth(); _rim.lineWidth = bw; _rim.opacity = 1; _line.lineWidth = bw; _line.opacity = 0; }
+    if (RG.borderTheme) { CGFloat bw = RGBorderWidth(); _rim.lineWidth = bw; _rim.opacity = 1; _rim.strokeColor = RGBorderColor(YES).CGColor; _line.lineWidth = bw; _line.opacity = 0; }
     else { _rim.lineWidth = 2; _rim.opacity = .62 * line; _line.lineWidth = 1.6; _line.opacity = .16; }
     _fill.image = nil; _edge.image = nil;
     _body.hidden = _line.hidden = _light.hidden = NO;

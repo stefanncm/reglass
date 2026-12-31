@@ -256,4 +256,11 @@ void RGLoadSettings(void) {
     int tint = a >> 37 & 0x7F;
     RG.clockTint    = tint == 127 ? -1 : tint > 100 ? -2 : tint / 100.f;
     RG.clockAlpha   = (a >> 44 & 0x7F) / 100.f;
+    // Border colors from prefs plist (too large for the state word)
+    CFStringRef dom = (__bridge CFStringRef)kRGDomain;
+    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    id lc = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("borderColorLight"), dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    id dc = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("borderColorDark"), dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    RG.borderColorLight = [lc respondsToSelector:@selector(intValue)] ? [lc intValue] : 0x000000;   // default black in light
+    RG.borderColorDark  = [dc respondsToSelector:@selector(intValue)] ? [dc intValue] : 0xFFFFFF;   // default white in dark
 }
