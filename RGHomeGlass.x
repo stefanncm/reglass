@@ -120,7 +120,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)colour {
     float g = RG.glass, white, alpha;
     // The theme: notifications take the flat button background (white 0.11), the border stands in for the highlight.
-    if (RG.borderTheme && (_part == RGPartNote || _part == RGPartStack || _part == RGPartSearch)) { self.backgroundColor = [UIColor colorWithWhite:.11f alpha:1]; [self setNeedsLayout]; return; }
+    if (RG.borderTheme && (_part == RGPartNote || _part == RGPartStack || _part == RGPartSearch)) { BOOL dark = DarkUnder(self); self.backgroundColor = [UIColor colorWithWhite:dark ? .11f : .94f alpha:1]; [self setNeedsLayout]; return; }
     if (_part == RGPartModule) { white = 1; alpha = .46f + .12f * g; }
     // Reduce Transparency: iOS already draws Control Center's background solid, the same platter as the widgets
     // and the App Library. A 45% black over it only muddies it, so the tint is dropped and iOS's own shows.
