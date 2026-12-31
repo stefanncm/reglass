@@ -17,9 +17,49 @@
 static const CGFloat kIconCX = 39;   // icon centre X
 static const CGFloat kTextX  = 64;   // text left edge
 
-static char kBorderKey;
+static char kBorderKey, kRoundedKey;
 
 static BOOL On(void) { return RG.enabled && RG.appOn && RG.menus; }
+
+// Recursively find separator-like views (thin, wide, with background) and make them hairlines.
+// The popover's internal hierarchy varies across iOS 17 versions; this catches separators
+// wherever they are instead of depending on UIStackView.
+static void ThinSeps(UIView *v, CGFloat minW, CGFloat hair, int depth) {
+    static Class btnCls, stepCls;
+    if (!btnCls) { btnCls = NSClassFromString(@"_SFSettingsAlertButton"); stepCls = NSClassFromString(@"_SFSettingsAlertStepper"); }
+    for (UIView *sub in v.subviews) {
+        if (btnCls && [sub isKindOfClass:btnCls]) continue;
+        if (stepCls && [sub isKindOfClass:stepCls]) continue;
+        CGFloat h = sub.bounds.size.height, w = sub.bounds.size.width;
+        // Thick separator: height 1.5–16 pt, wide enough, has visible background colour
+        if (h > 1.5 && h < 16 && w > minW && sub.backgroundColor &&
+            CGColorGetAlpha([sub.backgroundColor resolvedColorWithTraitCollection:sub.traitCollection].CGColor) > 0.01) {
+            CGRect f = sub.frame;
+            f.size.height = hair;
+            sub.frame = f;
+            BOOL dark = sub.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+            sub.backgroundColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.10 : 0.08];
+        }
+        if (depth > 0 && ![sub isKindOfClass:[UIScrollView class]]) ThinSeps(sub, minW, hair, depth - 1);
+    }
+}
+
+// Walk up from a view to find the popover's clipping container (the view that clips with a
+// corner radius). Returns nil when it can't be found.
+static UIView *PopoverClip(UIView *from) {
+    for (UIView *v = from; v; v = v.superview) {
+        // _UIPopoverView's clipping child
+        if ([NSStringFromClass(v.class) containsString:@"Popover"]) {
+            for (UIView *sub in v.subviews)
+                if (sub.clipsToBounds && sub.layer.cornerRadius > 0) return sub;
+            return v;   // the popover itself
+        }
+        // Any clipping container above our content that has a corner radius
+        if (v != from && v.clipsToBounds && v.layer.cornerRadius > 5 && v.layer.cornerRadius < 30)
+            return v;
+    }
+    return nil;
+}
 
 // ------------------------------------------------------------------ rows ---
 
@@ -65,91 +105,58 @@ static BOOL On(void) { return RG.enabled && RG.appOn && RG.menus; }
 }
 %end
 
-// Also flip the stepper row's inner buttons — the small-A / 100% / large-A strip.
-// The stepper contains three _SFSettingsAlertButton children; each has an icon or a label.
-// We leave the stepper layout alone since iOS 27 replaced it with a "Page Zoom" row,
-// and we can't change the button's action — just its look.
-
 // ----------------------------------------------------------- separators ---
 
-// The thick section separators (8 pt, dark) → hairlines matching the thin row dividers.
-// The stack view is inside a scroll view, not a direct child of self.view.
+// Thin the thick section separators and round the popover corners.
 %hook _SFSettingsAlertContentController
 - (void)viewDidLayoutSubviews {
     %orig;
     if (!On()) return;
     @try {
-        // Find stack: self.view → UIScrollView → UIStackView
-        UIStackView *stack = nil;
-        for (UIView *sv in self.view.subviews) {
-            if ([sv isKindOfClass:[UIStackView class]]) { stack = (UIStackView *)sv; break; }
-            for (UIView *inner in sv.subviews)
-                if ([inner isKindOfClass:[UIStackView class]]) { stack = (UIStackView *)inner; break; }
-            if (stack) break;
-        }
-        if (!stack) return;
-
         CGFloat hair = 1.0 / UIScreen.mainScreen.scale;
-        Class btnClass = NSClassFromString(@"_SFSettingsAlertButton");
-        Class stepClass = NSClassFromString(@"_SFSettingsAlertStepper");
-        for (UIView *sub in stack.subviews) {
-            // Skip actual buttons and stepper
-            if (btnClass && [sub isKindOfClass:btnClass]) continue;
-            if (stepClass && [sub isKindOfClass:stepClass]) continue;
-            // Thick separator: height between 2–12pt
-            if (sub.bounds.size.height > 2 && sub.bounds.size.height < 16) {
-                CGRect f = sub.frame;
-                f.size.height = hair;
-                sub.frame = f;
-                sub.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
-            }
-        }
-        // Also remove extra spacing from the stack
-        if (stack.spacing > 1) stack.spacing = 0;
+        CGFloat minW = self.view.bounds.size.width * 0.4;
+        ThinSeps(self.view, minW, hair, 15);
     } @catch (NSException *e) {}
 }
 %end
 
-// ------------------------------------------------------- popover border ---
+// ------------------------------------------------------- popover rounding + border ---
 
-// When Solid Borders is on, draw a thin border around the popover's clipping view.
 %hook _SFSettingsAlertController
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    if (!On() || !RG.borderTheme) return;
+    if (!On()) return;
     @try {
-        // Walk up to _UIPopoverView → its first UIView child (the clipping mask view).
-        UIView *v = self.view;
-        for (int i = 0; v && i < 10; i++, v = v.superview) {
-            if ([NSStringFromClass(v.class) isEqualToString:@"_UIPopoverView"]) break;
+        // Round the popover's clipping container to iOS 27's radius (16 pt continuous).
+        UIView *clip = PopoverClip(self.view);
+        if (clip && !objc_getAssociatedObject(clip, &kRoundedKey)) {
+            clip.layer.cornerRadius = 16;
+            clip.layer.cornerCurve = kCACornerCurveContinuous;
+            clip.clipsToBounds = YES;
+            objc_setAssociatedObject(clip, &kRoundedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        if (!v || ![NSStringFromClass(v.class) isEqualToString:@"_UIPopoverView"]) return;
 
-        // The clipping child: UIView with a CAShapeLayer mask at index 0 or 1
-        UIView *clip = nil;
-        for (UIView *sub in v.subviews) {
-            if ([sub isKindOfClass:[UIView class]] && sub.clipsToBounds && sub.layer.mask) {
-                clip = sub; break;
-            }
-        }
-        if (!clip) return;
-
-        // Add or update a border layer following the mask shape.
-        CAShapeLayer *border = objc_getAssociatedObject(clip, &kBorderKey);
+        // Solid border when the theme is on.
+        if (!RG.borderTheme) return;
+        UIView *target = clip ?: self.view;
+        CAShapeLayer *border = objc_getAssociatedObject(target, &kBorderKey);
         if (!border) {
             border = [CAShapeLayer layer];
             border.fillColor = nil;
             border.lineWidth = 1.5 / UIScreen.mainScreen.scale;
-            [clip.layer addSublayer:border];
-            objc_setAssociatedObject(clip, &kBorderKey, border, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [target.layer addSublayer:border];
+            objc_setAssociatedObject(target, &kBorderKey, border, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        BOOL dark = RGIsDark(clip);
+        BOOL dark = RGIsDark(target);
         border.strokeColor = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.25].CGColor;
-        // Copy the mask path
-        CAShapeLayer *mask = (CAShapeLayer *)clip.layer.mask;
-        if ([mask isKindOfClass:[CAShapeLayer class]] && mask.path)
+        // Follow the mask path if there is one, otherwise use a rounded rect.
+        CAShapeLayer *mask = [target.layer.mask isKindOfClass:[CAShapeLayer class]] ? (CAShapeLayer *)target.layer.mask : nil;
+        if (mask && mask.path) {
             border.path = mask.path;
-        border.frame = clip.bounds;
+        } else {
+            border.path = [UIBezierPath bezierPathWithRoundedRect:target.bounds cornerRadius:target.layer.cornerRadius].CGPath;
+        }
+        border.frame = target.bounds;
     } @catch (NSException *e) {}
 }
 %end

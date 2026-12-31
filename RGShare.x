@@ -1141,11 +1141,24 @@ static void DoneToX(UIView *button) {
 %end
 %end
 
+// In share helper processes the AirDrop picker's Done button may be a _UIButtonBarButton
+// instead of _UIModernBarButton. This separate group is init'd only in share helpers so
+// that regular apps' Done buttons are not affected.
+%group DoneXHelper
+%hook _UIButtonBarButton
+- (void)layoutSubviews {
+    %orig;
+    DoneToX((UIView *)self);
+}
+%end
+%end
+
 static void StartDoneX(void) {
     static BOOL done;
     if (done) return;
     done = YES;
     if (NSClassFromString(@"_UIModernBarButton")) %init(DoneX);
+    if (RGIsShareHelper() && NSClassFromString(@"_UIButtonBarButton")) %init(DoneXHelper);
 }
 
 // Called while the app is loading: nothing here may ask UIKit anything.

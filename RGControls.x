@@ -362,6 +362,9 @@ static void WatchSwitches(void) {
 // The circle's view alpha is 0.20, so layer.borderWidth on it is invisible.
 // Fix: add a separate UIView on top of the button with its own full alpha for the border.
 
+@interface PHBottomBarButton : UIView
+@end
+
 static char kKeyBorderKey;
 
 static UIView *KeypadCircle(UIView *v) {
@@ -408,6 +411,26 @@ static void KeypadLayout(UIView *self) {
 - (void)traitCollectionDidChange:(UITraitCollection *)prev {
     %orig;
     @try { KeypadLayout((UIView *)self); } @catch (NSException *e) {}
+}
+%end
+
+// Green call button (PHBottomBarButton) — same border, but it already has alpha 1.0
+// so we can set layer.borderWidth directly (r39, green bg).
+%hook PHBottomBarButton
+- (void)layoutSubviews {
+    %orig;
+    @try {
+        if (!RG.enabled || !RG.appOn || !RG.borderTheme) {
+            if (self.layer.borderWidth > 0) self.layer.borderWidth = 0;
+            return;
+        }
+        if (self.layer.cornerRadius < 10) return;
+        BOOL dark = RGIsDark((UIView *)self);
+        CGFloat bw = 1.5 / UIScreen.mainScreen.scale;
+        CGColorRef bc = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.6].CGColor;
+        if (self.layer.borderWidth != bw) self.layer.borderWidth = bw;
+        if (!CGColorEqualToColor(self.layer.borderColor, bc)) self.layer.borderColor = bc;
+    } @catch (NSException *e) {}
 }
 %end
 %end
