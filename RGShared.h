@@ -1,13 +1,11 @@
 // ReGlass: shared settings, glass material and safety code.
 #import <UIKit/UIKit.h>
-
 #define kRGDomain  @"com.stefanncm.reglass.prefs"
 #define kRGChanged "com.stefanncm.reglass.changed"   // settings page -> SpringBoard
 #define kRGUpdated "com.stefanncm.reglass.updated"   // SpringBoard -> apps, once the new values are readable
 #define kRGState   "com.stefanncm.reglass.state"
 #define kRGBorder  "com.stefanncm.reglass.border"
 #define kRGAsk     "com.stefanncm.reglass.ask"       // app -> SpringBoard: a switch was changed in the menu of the small bar
-
 typedef struct {
     int   tabTap;   // how strong a tab is felt under the sliding finger
     BOOL  clockSolid, enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, borderTheme, whiteText, lightBlue, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, lockClock, diagnostics, showTaps, systemDark;
@@ -17,12 +15,10 @@ typedef struct {
     float highlights;   // 0 - 1; 0.7 is what iOS 27 shows
     float borderWidth;  // 0 - 1; 0.4 = default (1pt on 3x); global bits 33-39
     int   borderColorLight, borderColorDark;   // 0xRRGGBB; from prefs plist, not state word
-    // darken removed (0.3.63); bits 53-59 of per-app word are now unused
     int   retry;        // goes up when "Try paused apps again" is tapped (9 bits, bits 24-32)
     BOOL  appOn, shrink, expand;   // expand: large again as soon as the page stands still
 } RGSettings;
 extern RGSettings RG;
-
 // RGPrefs.m
 extern int RGAodColour;      // SpringBoard: of the clock in Always-On, 0xRRGGBB; -1: that of the Lock Screen
 void RGStartRelay(void);     // in SpringBoard: hands the settings to every app
@@ -35,7 +31,6 @@ void RGStartSpotlight(void);
 void RGStartSearchDown(void);  // RGSearchDown.x: the search bar at the bottom, iOS 27 style
 void RGStartPicker(void);
 extern BOOL RGOwnKeys;       // Spotlight: this process draws its keyboard itself
-
 // RGGuard.m
 BOOL RGGuardAllows(void);    // NO when this app crashed several times in a row with ReGlass
 BOOL RGGuardHome(void);      // the same for SpringBoard, counted from its start
@@ -44,20 +39,17 @@ void RGGuardStart(void);     // while the app is loading
 BOOL RGGuardCounts(void);                      // it was written down, so a crash will be remembered
 void RGGuardTurn(void);      // every turn of the run loop: the app isn't stuck
 void RGGuardWorking(void);   // called just before ReGlass changes something on screen
-
 CGFloat RGModified(CALayer *l, int *count);   // RGLockClock.x: how far iOS shows a layer from its place without an animation
 extern BOOL RGRecording;     // RGRecord.m: Flightbox is recording, if it is there
 void RGRec(NSString *line);
 void RGReport(NSString *(^note)(void));   // how things stand here, for a report of Flightbox
 NSString *RGAppText(void);   // Tweak.x: how the bars of the app are built
 void RGStartTaps(void);      // RGTaps.m: circles under the fingers, if switched on
-
 // RGHome.m
 void RGStartHome(void);      // in SpringBoard
 void RGStartLockClock(void); // in SpringBoard, RGLockClock.x
 void RGStartPower(void);     // in SpringBoard, RGPower.x
 NSString *RGPowerNote(void);
-// Control Center: which controls there are (RGHomeGlass.x), and editing them (RGEdit.x)
 UIViewController *RGModules(void);
 void RGStartBlue(void);      // iOS's blue, lighter
 void RGStartPhotoInfo(void); // the page under a photo
@@ -77,12 +69,12 @@ void RGStartEdit(UIViewController *over);
 void RGStopEdit(void);
 void RGWatchHold(UIViewController *over);
 NSString *RGEditNote(void);
-// RGBlocks.x: how large Control Center is, and its two blocks (Wi-Fi & co., music)
+// RGBlocks.x
 void RGStartBlocks(void);
 NSArray<NSArray<NSNumber *> *> *RGBlockSizes(NSString *identifier);   // [columns, rows] each, from small to large; nil: not one of them
 CGFloat RGBlockRadius(UIView *tile);
 CGFloat RGBlockStep(void);   // from one control to the next; 0: not known
-// RGEdit.x: the pages of Control Center
+// RGEdit.x
 int  RGPageRows(void);   // rows on one page, 0: no pages
 BOOL RGPageTakes(UIGestureRecognizer *g, BOOL scroll);   // this stroke turns the page
 BOOL RGPageOn(UIGestureRecognizer *g);   // it is on one of the symbols at the side
@@ -92,8 +84,7 @@ CGFloat RGBlockSide(void);   // how much is free beside the controls; 0: as iOS 
 NSString *RGBlocksNote(void);
 void RGRefreshLockClock(void);
 NSString *RGLockClockNote(void);
-
-// The Customise page of the Lock Screen: RGPoster.x, with the clock from RGLockClock.x
+// RGPoster.x / RGLockClock.x
 BOOL RGIsPoster(void);
 void RGStartPoster(void);
 void RGStartPosterHost(void);                   // in PosterBoard, which shows that page
@@ -118,7 +109,7 @@ CGFloat RGSentLower(uint64_t state);
 void RGPosterGuard(BOOL begin);                 // RGGuard.m
 void RGStartHomePops(void);  // in SpringBoard, RGHomePops.x
 NSString *RGHomePopsNote(void);
-// RGIcons.m: icon styles and the Customise sheet, in SpringBoard
+// RGIcons.m
 void RGStartIcons(void);
 void RGRefreshIcons(void);                      // after a settings change
 void RGRoundSign(UIView *b, NSString *sign, UIColor *fill);   // in place of what iOS shows in it; no fill: glass
@@ -130,7 +121,7 @@ BOOL RGIconWidgetGlass(void);                    // Clear and Tinted: glass inst
 void RGRecolourClear(void);
 UIColor *RGIconWidgetColour(void);              // behind a widget; nil: as usual
 NSString *RGIconsNote(void);
-// RGIconSize.m: large icons without names, in SpringBoard
+// RGIconSize.m
 BOOL RGStartIconSize(void);                     // NO: not possible on this iOS
 void RGIconsLarge(BOOL on, BOOL moving);
 void RGIconSizeBadge(UIView *badge);            // keeps its size on a large icon
@@ -139,32 +130,34 @@ NSString *RGIconSizeNow(void);              // which icons on the screen are not
 void RGStartHomePages(void); // in SpringBoard, in Tweak.x
 BOOL RGHomeAllows(void);
 extern BOOL RGInHome;        // this process is SpringBoard
-
 // RGHomeGlass.x
 void RGStartHomeGlass(void);
 void RGRefreshHomeGlass(void);   // after a settings change
 NSString *RGHomeGlassNote(void);
-
 // RGControls.x
 void RGStartControls(void);
 NSString *RGDescribeSlider(UISlider *s);
 void RGRefreshControls(UIView *v);   // after a settings change
-
 // RGChoices.x
 void RGStartChoices(void);
 void RGRefreshChoices(UIView *v);
 void RGChoicesSmall(BOOL small);   // Years, Months ... in Photos: small together with the tab bar
 void RGTabsGrow(void);             // Tweak.x: tapped, both come back
-// Tweak.x: takes the touches of a small bar. Held, it shows a menu with the two switches this app has for it.
 @interface RGCircle : UIControl
 @end
 NSString *RGChoiceNote(UISegmentedControl *s);   // for the diagnostics
-
 // RGMenus.x
 void RGStartMenus(void);     // in SpringBoard: the menu of an app icon
 NSString *RGMenuRowNote(void);   // for the diagnostics
-
 // RGAlerts.x
 void RGStartAlerts(void);
 NSString *RGAlertNote(UIView *alert);   // for the diagnostics
-
+// RGShare.x
+void RGStartShare(void);
+void RGStartSheets(void);    // only the pages that slide up
+void RGRefreshSheets(UIView *v);
+NSString *RGHelperOf(UIViewController *c, int depth);
+NSString *RGSheetNote(UIView *drop);   // for the diagnostics
+BOOL RGIsShareHelper(void);
+extern BOOL RGPhotoSliderOn;     // RGPhoto.x: videos have a slider, play and sound leave the row
+UIBarButtonItem *RGPhotoPlayItem(UIViewController *page);   // iOS's own, nil: no video
