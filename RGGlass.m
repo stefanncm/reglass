@@ -189,6 +189,18 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
     if (_fill && theme) { CGFloat h, s, br, a; if ([_fill getHue:&h saturation:&s brightness:&br alpha:&a]) fillGrey = s < .12; }
     _backdrop.backgroundColor = (_fill && !(theme && fillGrey)) ? _fill : (f ? nil : flat);
     self.layer.shadowOpacity = _style == RGStyleGlass && !dark ? .03 : 0;
+    // In theme mode with a light glass, force the parent view to light interface style
+    // so iOS flips text and SF Symbol tints to black (Weather, Photos, etc. have white content
+    // that becomes invisible on the white glass).
+    UIView *parent = self.superview;
+    if (parent) {
+        if (theme && !RGSystemDark())
+            parent.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+        else if (theme && RGSystemDark())
+            parent.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        else
+            parent.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+    }
     [self setNeedsLayout];
 }
 
