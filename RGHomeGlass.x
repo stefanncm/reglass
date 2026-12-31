@@ -176,7 +176,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 // The controls of Control Center, measured on a 16 Pro Max with iOS 27: the same thin line all around, half a point, and nothing under it.
 // (Until 0.3.33 a line of a point, strong only at the top and bottom, with a soft light under it.)
 - (void)moduleEdge:(CGFloat)r {
-    id c = RG.borderTheme ? (__bridge id)RGBorderColor(YES).CGColor : (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(.82f * (float)MIN(RG.highlights / .7f, 1.2f), 1)].CGColor;
+    id c = RG.borderTheme ? (__bridge id)RGBorderColor(RGIsDark(self)).CGColor : (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(.82f * (float)MIN(RG.highlights / .7f, 1.2f), 1)].CGColor;
     CGFloat bw = RG.borderTheme ? RGBorderWidth() : .5;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     _soft.layer.borderWidth = 0; _line.layer.borderWidth = bw;
@@ -186,7 +186,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 
 // The theme: the same solid border on notifications and the rest, in place of the bright top-and-bottom edge.
 - (void)themeEdge:(CGFloat)r {
-    BOOL dark = DarkUnder(self);
+    BOOL dark = RGIsDark(self);
     id c = (__bridge id)RGBorderColor(dark).CGColor;
     CGFloat bw = RGBorderWidth();
     [CATransaction begin]; [CATransaction setDisableActions:YES];
