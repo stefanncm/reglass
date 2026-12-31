@@ -540,7 +540,7 @@ static void DressNow(UIView *m) {
     if (p == RGPartSearch) Capsule(m);
     CGFloat r = MIN(RadiusOf(m), MIN(z.width, z.height) / 2);
     if (p == RGPartModule) {   // the music block's own material keeps iOS's corners; the control is cut rounder, and its line was cut off with it (0.3.23)
-        UIView *t = TileOf(m); CGFloat own = t && Same(t.bounds.size, m.bounds.size) ? TileRadius(t) : -1;
+        UIView *t = TileOf(m); CGFloat own = t ? TileRadius(t) : -1;
         if (own > 0) r = own;
     }
     [pane round:r];
@@ -885,6 +885,7 @@ static void Recolour(UIView *button) {
     RGPane *p = PaneOf(self);
     if (p && r > 0) {
         CGFloat q = MIN(r, MIN(self.bounds.size.width, self.bounds.size.height) / 2);
+        if (p.part == RGPartModule) { UIView *t = TileOf(self); if (t && !Same(t.bounds.size, self.bounds.size)) { CGFloat tr = TileRadius(t); if (tr > 0) q = MIN(q, tr); } }
         [p round:q];
         UIView *d = objc_getAssociatedObject(self, &kDock);
         if (d && Differs(d, q)) Round(d, q);
