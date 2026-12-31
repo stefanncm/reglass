@@ -1083,11 +1083,72 @@ static void StartSheet(void) {
     if (Owns(d, @"updateCornerClippingViews")) %init(SheetCorners);
 }
 
+// ------------------------------------------------- Done → X button ---
+
+// iOS 27 replaced the blue "Done" text in the AirDrop sheet with an X close button.
+// The AirDrop UI runs in com.apple.Sharing.AirDrop: a separate process where Reglass loads too.
+// When the share toggle is on, every _UIModernBarButton whose label says "Done" (style .done)
+// inside a UINavigationBar gets its label hidden and an SF Symbol xmark placed over it.
+static char kDoneXKey;
+
+static void DoneToX(UIView *button) {
+    if (!On()) return;
+    @try {
+        // Find the label inside _UIModernBarButton
+        UILabel *label = nil;
+        for (UIView *sub in button.subviews)
+            if ([sub isKindOfClass:[UILabel class]]) { label = (UILabel *)sub; break; }
+        if (!label) return;
+        NSString *text = label.text;
+        // Match "Done" and common localisations
+        if (![text isEqualToString:@"Done"] && ![text isEqualToString:@"OK"] &&
+            ![text isEqualToString:@"Terminé"] && ![text isEqualToString:@"Fertig"] &&
+            ![text isEqualToString:@"Fine"] && ![text isEqualToString:@"Hecho"] &&
+            ![text isEqualToString:@"完了"] && ![text isEqualToString:@"完成"]) return;
+        // Must be inside a UINavigationBar
+        BOOL inBar = NO;
+        for (UIView *v = button.superview; v && !inBar; v = v.superview)
+            if ([v isKindOfClass:[UINavigationBar class]]) inBar = YES;
+        if (!inBar) return;
+        // Hide the label
+        label.hidden = YES;
+        // Add or update our X image
+        UIImageView *x = objc_getAssociatedObject(button, &kDoneXKey);
+        if (!x) {
+            UIImageSymbolConfiguration *c = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium];
+            UIImage *img = [UIImage systemImageNamed:@"xmark" withConfiguration:c];
+            x = [[UIImageView alloc] initWithImage:img];
+            x.tintColor = [UIColor whiteColor];
+            x.contentMode = UIViewContentModeCenter;
+            [button addSubview:x];
+            objc_setAssociatedObject(button, &kDoneXKey, x, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        x.frame = button.bounds;
+    } @catch (NSException *e) {}
+}
+
+%group DoneX
+%hook _UIModernBarButton
+- (void)layoutSubviews {
+    %orig;
+    DoneToX((UIView *)self);
+}
+%end
+%end
+
+static void StartDoneX(void) {
+    static BOOL done;
+    if (done) return;
+    done = YES;
+    if (NSClassFromString(@"_UIModernBarButton")) %init(DoneX);
+}
+
 // Called while the app is loading: nothing here may ask UIKit anything.
 void RGStartShare(void) {
     StartSheet();
     StartInside();
     StartOpening();
+    StartDoneX();
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { StartOpening(); }];
 }
 
@@ -1106,6 +1167,7 @@ void RGStartShareHelper(void) {
     StartSheet();
     StartSections();
     StartInside();
+    StartDoneX();
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { StartInside(); }];
     // iOS keeps its helpers in memory over a respring, with the old Reglass in them. SpringBoard posts this when it
     // starts and when a switch changes: a helper that shows nothing then ends, and iOS starts it anew when needed.
