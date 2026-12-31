@@ -231,11 +231,14 @@ static inline UIColor *RGBorderColor(BOOL dark) {
     return [UIColor colorWithRed:(c >> 16 & 255) / 255.f green:(c >> 8 & 255) / 255.f blue:(c & 255) / 255.f alpha:1];
 }
 
-// System-wide dark mode: checks the screen, not an individual view.
-// Views in Control Center, Clock, power-off etc. override their trait collection to dark,
-// so RGIsDark(view) returns YES even in light mode. This always reflects the system setting.
+// System-wide dark mode: reads the actual system preference, not any view or screen trait.
+// Apps like Clock, CC and power-off override their window to dark, which can also affect
+// UIScreen.mainScreen.traitCollection. Reading the preference directly is immune to that.
 static inline BOOL RGSystemDark(void) {
-    return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    NSString *style = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), CFSTR("globalPreferences"));
+    if (style) return [style isEqualToString:@"Dark"];
+    // Fallback: nil means light mode
+    return NO;
 }
 
 // RGGlass.m
