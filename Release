@@ -1,33 +1,33 @@
 Architectures: iphoneos-arm64 iphoneos-arm64e
 Codename: ios
 Components: main
-Date: Thu, 31 Dec 2026 08:28:43 +0000
+Date: Thu, 31 Dec 2026 08:45:09 +0000
 Description: Reglass - iOS 27-style glass bars in apps, for iOS 15 - 17.3.1 (Dopamine & RootHide)
 Label: Reglass
 Origin: Reglass
 Suite: stable
 Version: 1.0
 MD5Sum:
- 9a0a3fb96a14d354260d0ba22b8a876f             6940 Packages
- da2663f40f19ab34d723ff5a0be41e32             1714 Packages.bz2
- ea291514c2adfff15da99e9298b437ad             1449 Packages.gz
- df908dfb2482fd6f6b51e9e8b9643c57             1404 Packages.xz
- 802e2296c199f22ad535e13389781cdd             1339 Packages.zst
+ b061841e793450a7da8c6fa6ca821fa4             6940 Packages
+ 840a8d14da82050f2f02a44a8a99bd2f             1710 Packages.bz2
+ 6de19db5b47be84cde9c1fa729476289             1453 Packages.gz
+ 57e99e0edbb70bae51e4e83c48fa6bda             1408 Packages.xz
+ 4893fc4152cc765997e690c9f95e8fdd             1356 Packages.zst
 SHA1:
- 678e26c63108f5fba0a649e77dcddb2df4b77837             6940 Packages
- 42f223eec2d48e03971364cd9c8bc4258d5857ff             1714 Packages.bz2
- fa54c0656f40e6129019b76c25ded87b0d397d87             1449 Packages.gz
- 72fc83dc754bbe984be8cbbf6490e2d422cbe660             1404 Packages.xz
- de96d3aa5c7d385391e0a3a19cb7fd1a6e6aadd8             1339 Packages.zst
+ 34eba0237540ce4f2284dc15d80717be543253f6             6940 Packages
+ ad7038f7bed2714df98ec467d21c70856dd14abe             1710 Packages.bz2
+ 056f20e7371febda6d0304a54d29d2ab716bc842             1453 Packages.gz
+ 1a3bc162aa73eb39c9b505ae832cfdba439c1446             1408 Packages.xz
+ 74fec3643b282f7c22b5b8d33d846785de07be1b             1356 Packages.zst
 SHA256:
- ce170e17b3ac1fa47937d721fd62ffa2e23b95c36a88a542d76cc681c215dc6d             6940 Packages
- 09c2be9bdb3d1995e5911fb3e9ab5c7764968a3e34cf1abaf79f6b6f1ada0178             1714 Packages.bz2
- 24eb4b6c7fe74be5e3e04bf3bf231968d402a63122c2688886e97edae7317b1e             1449 Packages.gz
- d72fd3d1f7a5c4b563e98cc24f9db784c4f266de59038f7a0c9eb1ae6623238d             1404 Packages.xz
- 2290986b66e4746ba2a2fce80b6274a338f7a61305d7e07e13924ffdd8263bbb             1339 Packages.zst
+ 6942d8181c63a542702487bdda9f4feda4bcbef5ada4938e7ee95176c958d940             6940 Packages
+ d8939724756647b757094faad4a3deb14ef820956fcf9199d1d5aa3a6a574927             1710 Packages.bz2
+ 7bab5fb3b66a9b0abcb6cf89914b214fc75116e258377adfd9cb9ce6e5eb74a1             1453 Packages.gz
+ 8e764b606099cdc364a2c6d038a66f36d2b14e98d279b0f28410f1adec56dc65             1408 Packages.xz
+ 09c55958113b6ebb3e64f6285662ad56e0cc9bef55a96c58d5c0912e8b42b985             1356 Packages.zst
 SHA512:
- 734f04fd8a361ce83ee290dc174485225b4c572a17f0e225ac7bd9557c3b2afd9e72670d7e11c8737b5bbed7e40f4b8f0a2171dff155de5b73e4197228b58268             6940 Packages
- cca70831764af553824f90f2b5595ff661371a0cad4ff93bc2662ba1041ed2e0a08deda726e3e6f27c73cfe55fc84ca9ef72f085b03acab0d0d74e8ea4deae25             1714 Packages.bz2
- 83d859409ec768755dc0c7d4904bb47921506347857dd50e2b90073a1cb5baf28093d67cc7ee0630781abf874aea2abf35e0a16719878539b1efad91c0f8dbd5             1449 Packages.gz
- 0cd96608c1e972f42c71169cdedf4f798fac26302ee8d5cae5fe683195633ceab8bdb5bfc1332d43ec4100fdccb16e60c517bcf971ac0de14778e67add02fda1             1404 Packages.xz
- 6ed6780be4a57b20fe9c2e39f00058f27d2f1797a3995b777724fda58c075e643c8233e334e8b2b89e319dc2cff69f86d91c214280f74002240e664cc75692a7             1339 Packages.zst
+ dfa6b1981e1959d419cadd7e2e95082d79455a1895ce45edb33fa719bb5031b1609af46298f4a111254c3466a5dbee44dcb0a915f854c92fe187ed999dba8e79             6940 Packages
+ 01dd46631e7b921fa294b83c45b55d58d65f594b146ff7afe3886c7ca3b411cffbd20410b435dbb6cff738daf3a528d984afc6a4564e137635daede0465fd5c9             1710 Packages.bz2
+ 740284e257223a78f14e58873e0ccf18b2bb85c5423e53f3c799e7e41391b9f7226003ce2e06e2d6c698dd5140d973addf440281529ce7875167692c12c998ed             1453 Packages.gz
+ 5a69c0634b9d6ad39b667a48946eed1fd2bb394cac0d0bacf2aeb5c9ccbddaf7caac0d9e6d0016e5668d0f6490b65d382d0e697aeb4f70345e7d03af736e7729             1408 Packages.xz
+ da26839cf3ab31ac352862562cc7710f02a6612722bb84bf3006856edbd3d727ce6b1b09117f1d863a2320181aea2cca2b9f48156a15cfd7b988d44ace17d4e7             1356 Packages.zst
