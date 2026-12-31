@@ -1,163 +1,231 @@
 // ReGlass: shared settings, glass material and safety code.
 #import <UIKit/UIKit.h>
+
 #define kRGDomain  @"com.stefanncm.reglass.prefs"
 #define kRGChanged "com.stefanncm.reglass.changed"   // settings page -> SpringBoard
 #define kRGUpdated "com.stefanncm.reglass.updated"   // SpringBoard -> apps, once the new values are readable
 #define kRGState   "com.stefanncm.reglass.state"
 #define kRGBorder  "com.stefanncm.reglass.border"
 #define kRGAsk     "com.stefanncm.reglass.ask"       // app -> SpringBoard: a switch was changed in the menu of the small bar
+
 typedef struct {
-    int   tabTap;   // how strong a tab is felt under the sliding finger
+    int   tabTap;
     BOOL  clockSolid, enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, borderTheme, whiteText, lightBlue, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, lockClock, diagnostics, showTaps, systemDark;
-    float clockTint, clockAlpha;   // the slider under iOS's colours (0 light - 1 full, -1: this colour has none), and what iOS's colour looked like then
-    float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
-    float noteGlass, clockGlass, clockTall, clockWide, clockBold;    // notifications: 1 = as `glass` says, 0 = much clearer than that
-    float highlights;   // 0 - 1; 0.7 is what iOS 27 shows
-    float borderWidth;  // 0 - 1; 0.4 = default (1pt on 3x); global bits 33-39
-    int   borderColorLight, borderColorDark;   // 0xRRGGBB; from prefs plist, not state word
-    int   retry;        // goes up when "Try paused apps again" is tapped (9 bits, bits 24-32)
-    BOOL  appOn, shrink, expand;   // expand: large again as soon as the page stands still
+    float clockTint, clockAlpha;
+    float glass;
+    float noteGlass, clockGlass, clockTall, clockWide, clockBold;
+    float highlights;
+    float borderWidth;
+    int   borderColorLight, borderColorDark;
+    int   retry;
+    BOOL  appOn, shrink, expand;
 } RGSettings;
 extern RGSettings RG;
-// RGPrefs.m
-extern int RGAodColour;      // SpringBoard: of the clock in Always-On, 0xRRGGBB; -1: that of the Lock Screen
-void RGStartRelay(void);     // in SpringBoard: hands the settings to every app
-void RGLoadSettings(void);   // in apps
-void RGAskSwitches(BOOL shrink, BOOL expand);   // in apps: SpringBoard writes them down
+
+extern int RGAodColour;
+void RGStartRelay(void);
+void RGLoadSettings(void);
+void RGAskSwitches(BOOL shrink, BOOL expand);
 BOOL RGIsFilePicker(void);
-BOOL RGIsPhotoPicker(void);   // RGSearch.x
+BOOL RGIsPhotoPicker(void);
 BOOL RGIsSpotlight(void);
 void RGStartSpotlight(void);
-void RGStartSearchDown(void);  // RGSearchDown.x: the search bar at the bottom, iOS 27 style
+void RGStartSearchDown(void);
 void RGStartPicker(void);
-extern BOOL RGOwnKeys;       // Spotlight: this process draws its keyboard itself
-// RGGuard.m
-BOOL RGGuardAllows(void);    // NO when this app crashed several times in a row with ReGlass
-BOOL RGGuardHome(void);      // the same for SpringBoard, counted from its start
-void RGGuardHomePart(void);  // SpringBoard: before the first change to a part of it
-void RGGuardStart(void);     // while the app is loading
-BOOL RGGuardCounts(void);                      // it was written down, so a crash will be remembered
-void RGGuardTurn(void);      // every turn of the run loop: the app isn't stuck
-void RGGuardWorking(void);   // called just before ReGlass changes something on screen
-CGFloat RGModified(CALayer *l, int *count);   // RGLockClock.x: how far iOS shows a layer from its place without an animation
-extern BOOL RGRecording;     // RGRecord.m: Flightbox is recording, if it is there
+extern BOOL RGOwnKeys;
+
+BOOL RGGuardAllows(void);
+BOOL RGGuardHome(void);
+void RGGuardHomePart(void);
+void RGGuardStart(void);
+BOOL RGGuardCounts(void);
+void RGGuardTurn(void);
+void RGGuardWorking(void);
+
+CGFloat RGModified(CALayer *l, int *count);
+extern BOOL RGRecording;
 void RGRec(NSString *line);
-void RGReport(NSString *(^note)(void));   // how things stand here, for a report of Flightbox
-NSString *RGAppText(void);   // Tweak.x: how the bars of the app are built
-void RGStartTaps(void);      // RGTaps.m: circles under the fingers, if switched on
-// RGHome.m
-void RGStartHome(void);      // in SpringBoard
-void RGStartLockClock(void); // in SpringBoard, RGLockClock.x
-void RGStartPower(void);     // in SpringBoard, RGPower.x
+void RGReport(NSString *(^note)(void));
+NSString *RGAppText(void);
+void RGStartTaps(void);
+
+void RGStartHome(void);
+void RGStartLockClock(void);
+void RGStartPower(void);
 NSString *RGPowerNote(void);
 UIViewController *RGModules(void);
-void RGStartBlue(void);      // iOS's blue, lighter
-void RGStartPhotoInfo(void); // the page under a photo
-void RGStartPhoto(void);     // Edit at the bottom of a photo
-void RGStartPhotoLater(void);   // the same in the camera
-void RGStartPhotoEditor(void); // RGPhotoEdit.x
-void RGStartDisplay(void);   // the slider in Settings > Display & Brightness
+void RGStartBlue(void);
+void RGStartPhotoInfo(void);
+void RGStartPhoto(void);
+void RGStartPhotoLater(void);
+void RGStartPhotoEditor(void);
+void RGStartDisplay(void);
 BOOL RGForCalls(NSString *identifier);
 void RGRebuildModules(void);
 void RGStartEditor(void);
 BOOL RGTileHidden(NSString *identifier);
-int  RGTileOnly(NSString *identifier);   // a single one of the connectivity buttons: which (0 airplane mode, Wi-Fi, AirDrop, cellular data, Bluetooth, hotspot, 6 VPN); -1: anything else
-NSArray *RGWithCopies(NSArray *all, NSArray *shown);   // a second music player and so on; all: what iOS has, shown: what is left of it
+int  RGTileOnly(NSString *identifier);
+NSArray *RGWithCopies(NSArray *all, NSArray *shown);
 BOOL RGEditing(void);
-CGFloat RGTileSeen(BOOL right, CGFloat otherwise);   // how much of the control in that upper corner can be seen right now
+CGFloat RGTileSeen(BOOL right, CGFloat otherwise);
 void RGStartEdit(UIViewController *over);
 void RGStopEdit(void);
 void RGWatchHold(UIViewController *over);
 NSString *RGEditNote(void);
-// RGBlocks.x
+
 void RGStartBlocks(void);
-NSArray<NSArray<NSNumber *> *> *RGBlockSizes(NSString *identifier);   // [columns, rows] each, from small to large; nil: not one of them
+NSArray<NSArray<NSNumber *> *> *RGBlockSizes(NSString *identifier);
 CGFloat RGBlockRadius(UIView *tile);
-CGFloat RGBlockStep(void);   // from one control to the next; 0: not known
-// RGEdit.x
-int  RGPageRows(void);   // rows on one page, 0: no pages
-BOOL RGPageTakes(UIGestureRecognizer *g, BOOL scroll);   // this stroke turns the page
-BOOL RGPageOn(UIGestureRecognizer *g);   // it is on one of the symbols at the side
+CGFloat RGBlockStep(void);
+
+int  RGPageRows(void);
+BOOL RGPageTakes(UIGestureRecognizer *g, BOOL scroll);
+BOOL RGPageOn(UIGestureRecognizer *g);
 void RGPageSeen(CGFloat alpha); void RGPageReset(void); void RGPageLaid(UIViewController *over); void RGPageOpened(BOOL one);
 NSString *RGPageNote(void);
-CGFloat RGBlockSide(void);   // how much is free beside the controls; 0: as iOS 17 has it
+CGFloat RGBlockSide(void);
 NSString *RGBlocksNote(void);
 void RGRefreshLockClock(void);
 NSString *RGLockClockNote(void);
-// RGPoster.x / RGLockClock.x
 BOOL RGIsPoster(void);
 void RGStartPoster(void);
-void RGStartPosterHost(void);                   // in PosterBoard, which shows that page
+void RGStartPosterHost(void);
 void RGStartPosterClock(void);
-void RGStartHostClock(void);                    // in PosterBoard: the small pictures of the wallpapers
+void RGStartHostClock(void);
 void RGShowPosterClock(void);
 BOOL RGPosterClockBox(UIView *v, CGRect *box, CGFloat *one);
 BOOL RGOwnDigits(void);
 extern void (^RGClockMorphStarted)(void);
-BOOL RGClockMorphs(void);                       // it is on its way to another font
-void RGClockSlid(double t);                      // where the slider under the colours stands
-BOOL RGClockResizes(void);                      // the first font only
+BOOL RGClockMorphs(void);
+void RGClockSlid(double t);
+BOOL RGClockResizes(void);
 BOOL RGAfter(NSString *c, NSString *m, void (^after)(id));
-#define kRGClock  "com.stefanncm.reglass.clock"        // Customise page -> SpringBoard and PosterBoard: the clock as it is being changed
-#define kRGSeen   "com.stefanncm.reglass.poster.seen"  // what of ReGlass was reached there
-#define kRGRow    "com.stefanncm.reglass.poster.row"       // Customise page -> PosterBoard: how far down the row of widgets goes
-#define kRGRowMoves "com.stefanncm.reglass.poster.moves"  // PosterBoard can do that
+#define kRGClock  "com.stefanncm.reglass.clock"
+#define kRGSeen   "com.stefanncm.reglass.poster.seen"
+#define kRGRow    "com.stefanncm.reglass.poster.row"
+#define kRGRowMoves "com.stefanncm.reglass.poster.moves"
 uint64_t RGGetState(const char *name);
 void RGSetState(const char *name, uint64_t state);
-void RGSendClock(BOOL save, CGFloat lower);     // lower: how far the widgets went down
+void RGSendClock(BOOL save, CGFloat lower);
 CGFloat RGSentLower(uint64_t state);
-void RGPosterGuard(BOOL begin);                 // RGGuard.m
-void RGStartHomePops(void);  // in SpringBoard, RGHomePops.x
+void RGPosterGuard(BOOL begin);
+void RGStartHomePops(void);
 NSString *RGHomePopsNote(void);
-// RGIcons.m
+
 void RGStartIcons(void);
-void RGRefreshIcons(void);                      // after a settings change
-void RGRoundSign(UIView *b, NSString *sign, UIColor *fill);   // in place of what iOS shows in it; no fill: glass
+void RGRefreshIcons(void);
+void RGRoundSign(UIView *b, NSString *sign, UIColor *fill);
 UIColor *RGFinishBlue(void);
-void RGIconsMenu(UIButton *plus);               // + opens a menu
-UIColor *RGIconFolderColour(void);              // behind a closed folder's icons; nil: as usual
-void RGIconWidgetTone(UIView *widget, NSString *app);   // Clear and Tinted
-BOOL RGIconWidgetGlass(void);                    // Clear and Tinted: glass instead of a widget's own background
+void RGIconsMenu(UIButton *plus);
+UIColor *RGIconFolderColour(void);
+void RGIconWidgetTone(UIView *widget, NSString *app);
+BOOL RGIconWidgetGlass(void);
 void RGRecolourClear(void);
-UIColor *RGIconWidgetColour(void);              // behind a widget; nil: as usual
+UIColor *RGIconWidgetColour(void);
 NSString *RGIconsNote(void);
-// RGIconSize.m
-BOOL RGStartIconSize(void);                     // NO: not possible on this iOS
+
+BOOL RGStartIconSize(void);
 void RGIconsLarge(BOOL on, BOOL moving);
-void RGIconSizeBadge(UIView *badge);            // keeps its size on a large icon
+void RGIconSizeBadge(UIView *badge);
 NSString *RGIconSizeNote(void);
-NSString *RGIconSizeNow(void);              // which icons on the screen are not large this moment
-void RGStartHomePages(void); // in SpringBoard, in Tweak.x
+NSString *RGIconSizeNow(void);
+void RGStartHomePages(void);
 BOOL RGHomeAllows(void);
-extern BOOL RGInHome;        // this process is SpringBoard
-// RGHomeGlass.x
+extern BOOL RGInHome;
+
 void RGStartHomeGlass(void);
-void RGRefreshHomeGlass(void);   // after a settings change
+void RGRefreshHomeGlass(void);
 NSString *RGHomeGlassNote(void);
-// RGControls.x
+
 void RGStartControls(void);
 NSString *RGDescribeSlider(UISlider *s);
-void RGRefreshControls(UIView *v);   // after a settings change
-// RGChoices.x
+void RGRefreshControls(UIView *v);
+
 void RGStartChoices(void);
 void RGRefreshChoices(UIView *v);
-void RGChoicesSmall(BOOL small);   // Years, Months ... in Photos: small together with the tab bar
-void RGTabsGrow(void);             // Tweak.x: tapped, both come back
+void RGChoicesSmall(BOOL small);
+void RGTabsGrow(void);
 @interface RGCircle : UIControl
 @end
-NSString *RGChoiceNote(UISegmentedControl *s);   // for the diagnostics
-// RGMenus.x
-void RGStartMenus(void);     // in SpringBoard: the menu of an app icon
-NSString *RGMenuRowNote(void);   // for the diagnostics
-// RGAlerts.x
+NSString *RGChoiceNote(UISegmentedControl *s);
+
+void RGStartMenus(void);
+NSString *RGMenuRowNote(void);
+
 void RGStartAlerts(void);
-NSString *RGAlertNote(UIView *alert);   // for the diagnostics
-// RGShare.x
+NSString *RGAlertNote(UIView *alert);
+
 void RGStartShare(void);
-void RGStartSheets(void);    // only the pages that slide up
+void RGStartSheets(void);
 void RGRefreshSheets(UIView *v);
 NSString *RGHelperOf(UIViewController *c, int depth);
-NSString *RGSheetNote(UIView *drop);   // for the diagnostics
+NSString *RGSheetNote(UIView *drop);
 BOOL RGIsShareHelper(void);
-extern BOOL RGPhotoSliderOn;     // RGPhoto.x: videos have a slider, play and sound leave the row
-UIBarButtonItem *RGPhotoPlayItem(UIViewController *page);   // iOS's own, nil: no video
+extern BOOL RGPhotoSliderOn;
+UIBarButtonItem *RGPhotoPlayItem(UIViewController *page);
+UIBarButtonItem *RGPhotoSoundItem(UIViewController *page);
+void RGPhotoAgain(UIViewController *page);
+NSString *RGSymbolName(UIImage *i);
+void RGPhotoBarLook(UINavigationBar *bar);
+CGFloat RGSideMargin(UIView *v);
+void RGStartPhotoSlider(void);
+void RGStartPhotoShare(void);
+void RGStartPhotoMenu(void);
+NSString *RGPhotoMenuNote(void);
+NSString *RGPhotoEditNote(void);
+NSString *RGPhotoShareNote(void);
+BOOL RGSliderFits(UIViewController *page);
+void RGSliderUpdate(UIViewController *page);
+NSString *RGPhotoSliderNote(void);
+void RGStartPhotoTall(void);
+NSString *RGPhotoTallNote(void);
+void RGStartShot(void);
+void RGShotRefresh(void);
+NSString *RGShotNote(void);
+BOOL RGIsFaceID(void);
+BOOL RGIsScreenshots(void);
+void RGStartShareHelper(void);
+NSString *RGDescribeView(UIView *v);
+
+void RGStartTextMenu(void);
+NSString *RGTextMenuNote(void);
+
+BOOL RGIsKeyboardHelper(void);
+void RGStartKeyboard(void);
+void RGStartKeyboardHelper(void);
+void RGStartWebBar(void);
+void RGStartSafari(void);
+void RGKeyboardRelay(int retry);
+NSString *RGKeyboardNote(void);
+
+void RGStartText(void);
+
+static inline CGFloat RGBorderWidth(void) {
+    CGFloat base = 1.5 / UIScreen.mainScreen.scale;
+    return base * (1.0 + RG.borderWidth * 4.0);
+}
+
+static inline UIColor *RGBorderColor(BOOL dark) {
+    int c = dark ? RG.borderColorDark : RG.borderColorLight;
+    return [UIColor colorWithRed:(c >> 16 & 255) / 255.f green:(c >> 8 & 255) / 255.f blue:(c & 255) / 255.f alpha:1];
+}
+
+static inline BOOL RGSystemDark(void) {
+    return RG.systemDark;
+}
+
+BOOL RGIsDark(UIView *v);
+UIView *RGBlurView(float radius);
+NSArray *RGOneColour(float white);
+typedef NS_ENUM(int, RGStyle) { RGStyleGlass, RGStyleStrip };
+@interface RGGlassView : UIView
+- (instancetype)initWithStyle:(RGStyle)style;
+@property (nonatomic) BOOL edgeless;
+@property (nonatomic) CGFloat corner;
+@property (nonatomic) CGFloat strength;
+@property (nonatomic) CGFloat edgeStrength;
+@property (nonatomic) BOOL keepsEdge;
+@property (nonatomic) BOOL solid;
+@property (nonatomic, strong) UIColor *fill;
+- (void)refresh;
+@end
