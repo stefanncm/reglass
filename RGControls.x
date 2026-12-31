@@ -391,9 +391,8 @@ static void KeypadLayout(UIView *self) {
     ring.hidden = NO;
     ring.frame = circle.frame;
     ring.layer.cornerRadius = circle.layer.cornerRadius;
-    BOOL dark = RGIsDark(self);
     CGFloat bw = RGBorderWidth();
-    CGColorRef bc = RGBorderColor(dark).CGColor;
+    CGColorRef bc = RGBorderColor(RGSystemDark()).CGColor;
     if (ring.layer.borderWidth != bw) ring.layer.borderWidth = bw;
     if (!CGColorEqualToColor(ring.layer.borderColor, bc)) ring.layer.borderColor = bc;
 }
@@ -431,9 +430,8 @@ static void KeypadLayout(UIView *self) {
             return;
         }
         if (self.layer.cornerRadius < 10) return;
-        BOOL dark = RGIsDark((UIView *)self);
         CGFloat bw = RGBorderWidth();
-        CGColorRef bc = RGBorderColor(dark).CGColor;
+        CGColorRef bc = RGBorderColor(RGSystemDark()).CGColor;
         if (self.layer.borderWidth != bw) self.layer.borderWidth = bw;
         if (!CGColorEqualToColor(self.layer.borderColor, bc)) self.layer.borderColor = bc;
         // Keypad blue call button: rgb(92,185,255)

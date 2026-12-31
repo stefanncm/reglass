@@ -51,7 +51,7 @@ static const CGFloat kEdge = 5;
 - (instancetype)initWithText:(NSString *)t symbol:(NSString *)n colour:(UIColor *)c {
     if (!(self = [super initWithFrame:CGRectMake(0, 0, 325, 72)])) return nil;
     CGFloat h = 72, k = h - 2 * kEdge;
-    self.layer.cornerRadius = h / 2; self.layer.borderWidth = RG.borderTheme ? RGBorderWidth() : 1 / UIScreen.mainScreen.scale; self.layer.borderColor = (RG.borderTheme ? RGBorderColor(RGIsDark(self)) : [UIColor colorWithWhite:1 alpha:.3]).CGColor;
+    self.layer.cornerRadius = h / 2; self.layer.borderWidth = RG.borderTheme ? RGBorderWidth() : 1 / UIScreen.mainScreen.scale; self.layer.borderColor = (RG.borderTheme ? RGBorderColor(RGSystemDark()) : [UIColor colorWithWhite:1 alpha:.3]).CGColor;
     self.backgroundColor = [UIColor colorWithWhite:1 alpha:.2];
     _text = [[UILabel alloc] initWithFrame:CGRectMake(h, 0, 325 - h - 14, h)];
     _text.text = t; _text.textAlignment = NSTextAlignmentCenter; _text.font = [UIFont systemFontOfSize:20]; _text.textColor = [UIColor colorWithWhite:1 alpha:.88]; _text.adjustsFontSizeToFitWidth = YES; _text.minimumScaleFactor = .7;
@@ -68,7 +68,7 @@ static const CGFloat kEdge = 5;
 - (void)traitCollectionDidChange:(UITraitCollection *)old {
     [super traitCollectionDidChange:old];
     if (RG.borderTheme && old.userInterfaceStyle != self.traitCollection.userInterfaceStyle)
-        self.layer.borderColor = RGBorderColor(RGIsDark(self)).CGColor;
+        self.layer.borderColor = RGBorderColor(RGSystemDark()).CGColor;
 }
 - (CGFloat)way { return self.bounds.size.width - 2 * kEdge - _knob.bounds.size.width; }
 - (void)put:(CGFloat)x {

@@ -328,9 +328,8 @@ static void RoundTop(UIView *drop) {
         // Solid border around the whole sheet when the theme is on (0.3.64)
         if (RG.borderTheme) {
             CGFloat bw = RGBorderWidth();
-            BOOL dark = drop.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
             l.borderWidth = bw;
-            l.borderColor = RGBorderColor(dark).CGColor;
+            l.borderColor = RGBorderColor(RGSystemDark()).CGColor;
         } else if (l.borderWidth > 0) {
             l.borderWidth = 0;
         }
@@ -417,9 +416,8 @@ static void RoundRow(UIView *v, CGFloat width, int depth) {
         // The theme: a solid border like the buttons in the rest of the app (0.3.63)
         if (RG.borderTheme) {
             CGFloat bw = RGBorderWidth();
-            BOOL dark = v.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
             l.borderWidth = bw;
-            l.borderColor = RGBorderColor(dark).CGColor;
+            l.borderColor = RGBorderColor(RGSystemDark()).CGColor;
         } else if (l.borderWidth > 0) {
             l.borderWidth = 0;
         }

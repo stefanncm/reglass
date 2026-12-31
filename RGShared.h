@@ -223,10 +223,19 @@ static inline CGFloat RGBorderWidth(void) {
     return base * (1.0 + RG.borderWidth * 4.0);       // slider 0%=1x, 100%=5x
 }
 
-// Border color for Solid Borders mode: user-chosen color per light/dark
+// Border color for Solid Borders mode: user-chosen color per light/dark.
+// Always use RGSystemDark() for the argument so the colour follows the system-wide
+// light/dark setting, not a view that overrides its interface style (CC, Clock, power-off).
 static inline UIColor *RGBorderColor(BOOL dark) {
     int c = dark ? RG.borderColorDark : RG.borderColorLight;
     return [UIColor colorWithRed:(c >> 16 & 255) / 255.f green:(c >> 8 & 255) / 255.f blue:(c & 255) / 255.f alpha:1];
+}
+
+// System-wide dark mode: checks the screen, not an individual view.
+// Views in Control Center, Clock, power-off etc. override their trait collection to dark,
+// so RGIsDark(view) returns YES even in light mode. This always reflects the system setting.
+static inline BOOL RGSystemDark(void) {
+    return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
 }
 
 // RGGlass.m
