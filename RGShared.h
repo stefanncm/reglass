@@ -10,7 +10,7 @@
 
 typedef struct {
     int   tabTap;   // how strong a tab is felt under the sliding finger
-    BOOL  clockSolid, enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, borderTheme, whiteText, lightBlue, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, lockClock, diagnostics, showTaps;
+    BOOL  clockSolid, enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, borderTheme, whiteText, lightBlue, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, lockClock, diagnostics, showTaps, systemDark;
     float clockTint, clockAlpha;   // the slider under iOS's colours (0 light - 1 full, -1: this colour has none), and what iOS's colour looked like then
     float glass;        // 0 = More Clear, 0.5 = Default, 1 = More Tinted
     float noteGlass, clockGlass, clockTall, clockWide, clockBold;    // notifications: 1 = as `glass` says, 0 = much clearer than that
@@ -166,94 +166,3 @@ NSString *RGMenuRowNote(void);   // for the diagnostics
 
 // RGAlerts.x
 void RGStartAlerts(void);
-NSString *RGAlertNote(UIView *alert);   // for the diagnostics
-
-// RGShare.x
-void RGStartShare(void);
-void RGStartSheets(void);    // only the pages that slide up
-void RGRefreshSheets(UIView *v);
-NSString *RGHelperOf(UIViewController *c, int depth);
-NSString *RGSheetNote(UIView *drop);   // for the diagnostics
-BOOL RGIsShareHelper(void);
-extern BOOL RGPhotoSliderOn;     // RGPhoto.x: videos have a slider, play and sound leave the row
-UIBarButtonItem *RGPhotoPlayItem(UIViewController *page);   // iOS's own, nil: no video
-UIBarButtonItem *RGPhotoSoundItem(UIViewController *page);
-void RGPhotoAgain(UIViewController *page);   // the page has another size now
-NSString *RGSymbolName(UIImage *i);
-void RGPhotoBarLook(UINavigationBar *bar);   // Tweak.x: nothing may cut the lower buttons of a turned phone
-CGFloat RGSideMargin(UIView *v);   // Tweak.x: from the side of a turned phone to the first button
-void RGStartPhotoSlider(void);
-void RGStartPhotoShare(void);    // RGPhotoShare.x
-void RGStartPhotoMenu(void);                    // the three dots over a photo, RGPhotoMenu.x
-NSString *RGPhotoMenuNote(void);
-NSString *RGPhotoEditNote(void);
-NSString *RGPhotoShareNote(void);   // RGPhotoSlider.x
-BOOL RGSliderFits(UIViewController *page);
-void RGSliderUpdate(UIViewController *page);
-NSString *RGPhotoSliderNote(void);
-void RGStartPhotoTall(void);   // RGPhotoTall.x: screenshots between the buttons
-NSString *RGPhotoTallNote(void);
-void RGStartShot(void);   // RGShot.x: that page
-void RGShotRefresh(void);
-NSString *RGShotNote(void);
-BOOL RGIsFaceID(void);          // the helper app with the pop-ups of Face ID and Touch ID
-BOOL RGIsScreenshots(void);   // the helper app that shows a screenshot to be edited
-void RGStartShareHelper(void);
-NSString *RGDescribeView(UIView *v);   // in Tweak.x
-
-// RGTextMenu.x
-void RGStartTextMenu(void);
-NSString *RGTextMenuNote(void);   // for the diagnostics
-
-// RGKeyboard.x
-BOOL RGIsKeyboardHelper(void);
-void RGStartKeyboard(void);
-void RGStartKeyboardHelper(void);
-void RGStartWebBar(void);
-void RGStartSafari(void);
-void RGKeyboardRelay(int retry); // in SpringBoard
-NSString *RGKeyboardNote(void);  // for the diagnostics
-
-// RGText.x
-void RGStartText(void);
-
-// Border thickness from slider: 1x at left (0.5pt), 5x at right (2.5pt)
-static inline CGFloat RGBorderWidth(void) {
-    CGFloat base = 1.5 / UIScreen.mainScreen.scale;   // 0.5pt on 3x — the original thin border
-    return base * (1.0 + RG.borderWidth * 4.0);       // slider 0%=1x, 100%=5x
-}
-
-// Border color for Solid Borders mode: user-chosen color per light/dark.
-// Always use RGSystemDark() for the argument so the colour follows the system-wide
-// light/dark setting, not a view that overrides its interface style (CC, Clock, power-off).
-static inline UIColor *RGBorderColor(BOOL dark) {
-    int c = dark ? RG.borderColorDark : RG.borderColorLight;
-    return [UIColor colorWithRed:(c >> 16 & 255) / 255.f green:(c >> 8 & 255) / 255.f blue:(c & 255) / 255.f alpha:1];
-}
-
-// System-wide dark mode: reads the actual system preference, not any view or screen trait.
-// Apps like Clock, CC and power-off override their window to dark, which can also affect
-// UIScreen.mainScreen.traitCollection. Reading the preference directly is immune to that.
-static inline BOOL RGSystemDark(void) {
-    NSString *style = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), CFSTR("globalPreferences"));
-    if (style) return [style isEqualToString:@"Dark"];
-    // Fallback: nil means light mode
-    return NO;
-}
-
-// RGGlass.m
-BOOL RGIsDark(UIView *v);
-UIView *RGBlurView(float radius);    // nil if this iOS has no such layer
-NSArray *RGOneColour(float white);   // layer filters: everything in one grey, only the shape stays
-typedef NS_ENUM(int, RGStyle) { RGStyleGlass, RGStyleStrip };
-@interface RGGlassView : UIView
-- (instancetype)initWithStyle:(RGStyle)style;
-@property (nonatomic) BOOL edgeless;
-@property (nonatomic) CGFloat corner;   // 0: a capsule
-@property (nonatomic) CGFloat strength; // 0 - 1, to fade it in and out
-@property (nonatomic) CGFloat edgeStrength;
-@property (nonatomic) BOOL keepsEdge;   // the same edge at every height
-@property (nonatomic) BOOL solid;       // a panel with text of its own: what is behind must not get in the way
-@property (nonatomic, strong) UIColor *fill;   // a colour instead of glass: the button that finishes something
-- (void)refresh;             // after a settings change
-@end
