@@ -23,6 +23,13 @@ static NSDictionary *ReadDomain(void) {
     return d ?: @{};
 }
 
+static BOOL ReadSystemDark(void) {
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    NSString *style = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    if (style) return [style isEqualToString:@"Dark"];
+    return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+}
+
 static uint64_t PackGlobal(NSDictionary *p) {
     uint64_t s = VALID;
     if (B(p, @"enabled", YES))     s |= 1 << 0;
@@ -79,7 +86,7 @@ static uint64_t PackApp(NSDictionary *p, NSString *bundleID) {
     if (B(p, @"clearWidgets", YES)) s |= 4;   // for the Home Screen; the state for all apps is full
     // borderTheme now lives in the global word (bit 23) so it reaches every app, not only those with a per-app word
     if (B(p, @"searchDown", NO))  s |= 1ULL << 52;   // global
-    // darken removed (0.3.63); bits 53-59 are now unused
+    // darken removed (0.3.63); bits 53-59 of per-app word are now unused
     return s;
 }
 
@@ -116,11 +123,12 @@ static void Publish(void) {
     }
     for (NSString *a in apps) SetState(AppStateName(a), PackApp(p, a));
     SetState(@kRGState, PackGlobal(p));
-    // Border colours: too large for the global word, sent as a second state word.
+    // Border colours + system dark mode bit (bit 48): too large for the global word, sent as a second state word.
     id lc = p[@"borderColorLight"], dc = p[@"borderColorDark"];
     int light = [lc respondsToSelector:@selector(intValue)] ? [lc intValue] & 0xFFFFFF : 0x000000;
     int dark  = [dc respondsToSelector:@selector(intValue)] ? [dc intValue] & 0xFFFFFF : 0xFFFFFF;
-    SetState(@kRGBorder, VALID | ((uint64_t)light << 24) | (uint64_t)(dark & 0xFFFFFF));
+    uint64_t sysDark = ReadSystemDark() ? (1ULL << 48) : 0;
+    SetState(@kRGBorder, VALID | sysDark | ((uint64_t)light << 24) | (uint64_t)(dark & 0xFFFFFF));
     RGKeyboardRelay((int)(PackGlobal(p) >> 24 & 0xFFFF));
     notify_post(kRGUpdated);
 }
@@ -140,6 +148,7 @@ void RGSetState(const char *name, uint64_t state) { SetState(@(name), state); }
 static uint64_t Part(float v) { return (uint64_t)MIN(MAX(lroundf(v * 100), 0), 100); }
 void RGSendClock(BOOL save, CGFloat lower) {
     uint64_t s = VALID | Part(RG.clockGlass) | Part(RG.clockTall) << 7 | Part(RG.clockWide) << 14 | Part(RG.clockBold) << 21 | (uint64_t)RG.clockSolid << 28 | (uint64_t)save << 29 | (uint64_t)MIN(MAX(lround(lower), 0), 1000) << 32
+
         | (RG.clockTint < -1.5 ? 126ULL : RG.clockTint < 0 ? 127ULL : Part(RG.clockTint)) << 42 | Part(RG.clockAlpha) << 49;
     RGSetState(kRGClock, s);
     notify_post(kRGClock);
@@ -161,113 +170,3 @@ static void Asked(void) {   // the menu only shows where the bar shrinks, so the
     uint64_t now = (uint64_t)NSDate.date.timeIntervalSince1970; NSDictionary *p = ReadDomain(); CFStringRef dom = (__bridge CFStringRef)kRGDomain; BOOL any = NO;
     for (NSString *k in p) if ([k hasPrefix:@"shrink."]) {
         NSString *app = [k substringFromIndex:7]; uint64_t s = GetState(AskName(app)), at = s >> 8 & 0xFFFFFFFF;
-        if (!(s & VALID) || now - at + 2 > 12) continue;   // of a moment ago only
-        CFPreferencesSetValue((__bridge CFStringRef)k, s & 1 ? kCFBooleanTrue : kCFBooleanFalse, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        CFPreferencesSetValue((__bridge CFStringRef)[@"expand." stringByAppendingString:app], s & 2 ? kCFBooleanTrue : kCFBooleanFalse, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        any = YES;
-    }
-    if (!any) return;
-    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    Publish();
-}
-
-void RGStartRelay(void) {
-    Publish();
-    int token;
-    notify_register_dispatch(kRGAsk, &token, dispatch_get_main_queue(), ^(int t) { Asked(); });
-    notify_register_dispatch(kRGClock, &token, dispatch_get_main_queue(), ^(int t) { uint64_t s = 0; notify_get_state(t, &s); Keep(s); });
-    static int seen; notify_register_check(kRGSeen, &seen);   // so that it is remembered
-    notify_register_dispatch(kRGChanged, &token, dispatch_get_main_queue(), ^(int t) { Publish(); });
-    notify_register_dispatch("com.stefanncm.flightbox.changed", &token, dispatch_get_main_queue(), ^(int t) { CFPreferencesSynchronize(CFSTR("com.stefanncm.flightbox.prefs"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost); Publish(); });
-}
-
-// ------------------------------------------------------------------- apps ---
-
-static uint64_t GetState(NSString *name) {
-    int token; uint64_t s = 0;
-    if (notify_register_check(name.UTF8String, &token) != NOTIFY_STATUS_OK) return 0;
-    notify_get_state(token, &s);
-    notify_cancel(token);
-    return s;
-}
-
-BOOL RGIsFilePicker(void) {   // and "Save to Files" in the share sheet, which is another one
-    NSString *at = NSBundle.mainBundle.bundlePath;
-    return [at containsString:@"/DocumentManagerUICore.framework/PlugIns/com.apple.DocumentManager"] || [at containsString:@"/DocumentManagerUICore.framework/PlugIns/SaveToFiles"];
-}
-
-static NSString *Us(void) {   // follow the switches of Files and Photos
-    return RGIsFilePicker() ? @"com.apple.DocumentsApp" : RGIsPhotoPicker() ? @"com.apple.mobileslideshow" : RGIsPoster() || [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.PosterBoard"] ? @"com.apple.springboard" : NSBundle.mainBundle.bundleIdentifier ?: @"";
-}
-
-// Apps may not write settings: what is wanted goes to SpringBoard as the state of a name with the app in it, and comes back as any change does.
-static NSString *AskName(NSString *app) { return [@kRGAsk "." stringByAppendingString:app]; }
-void RGAskSwitches(BOOL shrink, BOOL expand) {
-    RG.shrink = shrink; RG.expand = expand;
-    SetState(AskName(Us()), VALID | (uint64_t)shrink | (uint64_t)expand << 1 | ((uint64_t)NSDate.date.timeIntervalSince1970 & 0xFFFFFFFF) << 8);
-    notify_post(kRGAsk);
-}
-
-void RGLoadSettings(void) {
-    NSString *app = Us();
-    uint64_t g = GetState(@kRGState), a = GetState(AppStateName(app));
-    if (!(g & VALID)) g = PackGlobal(@{});
-    if (!(a & VALID)) a = PackApp(@{}, app);
-    RG.enabled     = g >> 0 & 1;
-    RG.tabBars     = g >> 1 & 1;
-    RG.navBars     = g >> 2 & 1;
-    RG.toolbars    = g >> 3 & 1;
-    RG.searchBars  = g >> 4 & 1;
-    RG.diagnostics = g >> 5 & 1;
-    RG.showTaps    = g >> 15 & 1;
-    RG.lists       = g >> 6 & 1;
-    RG.controls    = g >> 7 & 1;
-    RG.menus       = g >> 40 & 1;
-    RG.alerts      = g >> 41 & 1;
-    RG.share       = g >> 43 & 1;
-    RG.sheets      = g >> 44 & 1;
-    RG.textMenu    = g >> 45 & 1;
-    RG.hideWebBar  = g >> 47 & 1;
-    RG.keyboard    = g >> 46 & 1;
-    RG.whiteText   = g >> 42 & 1;
-    RG.controlCenter = g >> 48 & 1;
-    RG.notifications = g >> 49 & 1;
-    RG.glass       = (g >> 8 & 0x7F) / 100.f;
-    RG.dock     = g >> 57 & 1;
-    RG.folders  = g >> 58 & 1;
-    RG.iconMenu = g >> 59 & 1;
-    RG.library  = g >> 60 & 1;
-    RG.widgets  = g >> 61 & 1;
-    RG.lockScreen = g >> 62 & 1;
-    RG.noteGlass   = (g >> 50 & 0x7F) / 100.f;
-    RG.highlights  = (g >> 16 & 0x7F) / 100.f;
-    RG.borderWidth = (g >> 33 & 0x7F) / 100.f;   // 0-1; default 0.4 = 1pt on 3x
-    RG.retry       = (int)(g >> 24 & 0x1FF);
-    RG.appOn       = a & 1;
-    RG.shrink      = a >> 1 & 1;
-    RG.expand      = a >> 7 & 1;
-    RG.clearWidgets = a >> 2 & 1;
-    RG.lockClock    = a >> 3 & 1;
-    RG.lightBlue    = a >> 4 & 1;
-    RG.borderTheme = g >> 23 & 1;
-    // searchDown removed (0.3.63); bit 52 of per-app word is now unused
-    // darken removed (0.3.63); bits 53-59 of per-app word are now unused
-    RG.tabTap       = (int)(a >> 5 & 3);
-    RG.clockGlass   = (a >> 8 & 0x7F) / 100.f;
-    RG.clockTall    = (a >> 15 & 0x7F) / 100.f;
-    RG.clockWide    = (a >> 22 & 0x7F) / 100.f;
-    RG.clockBold    = (a >> 29 & 0x7F) / 100.f;
-    RG.clockSolid   = a >> 36 & 1;
-    int tint = a >> 37 & 0x7F;
-    RG.clockTint    = tint == 127 ? -1 : tint > 100 ? -2 : tint / 100.f;
-    RG.clockAlpha   = (a >> 44 & 0x7F) / 100.f;
-    // Border colours from a second state word (CFPreferences can't be read from sandboxed apps on RootHide)
-    uint64_t bc = GetState(@kRGBorder);
-    if (bc & VALID) {
-        RG.borderColorLight = (int)((bc >> 24) & 0xFFFFFF);
-        RG.borderColorDark  = (int)(bc & 0xFFFFFF);
-    } else {
-        RG.borderColorLight = 0x000000;
-        RG.borderColorDark  = 0xFFFFFF;
-    }
-}
