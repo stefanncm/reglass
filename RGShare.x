@@ -1091,13 +1091,18 @@ static void StartSheet(void) {
 // inside a UINavigationBar gets its label hidden and an SF Symbol xmark placed over it.
 static char kDoneXKey;
 
+static UILabel *DoneLabel(UIView *v, int depth) {
+    for (UIView *sub in v.subviews) {
+        if ([sub isKindOfClass:[UILabel class]]) return (UILabel *)sub;
+        if (depth > 0) { UILabel *f = DoneLabel(sub, depth - 1); if (f) return f; }
+    }
+    return nil;
+}
+
 static void DoneToX(UIView *button) {
     if (!On()) return;
     @try {
-        // Find the label inside _UIModernBarButton
-        UILabel *label = nil;
-        for (UIView *sub in button.subviews)
-            if ([sub isKindOfClass:[UILabel class]]) { label = (UILabel *)sub; break; }
+        UILabel *label = DoneLabel(button, 3);
         if (!label) return;
         NSString *text = label.text;
         // Match "Done" and common localisations

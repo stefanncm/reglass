@@ -358,33 +358,54 @@ static void WatchSwitches(void) {
 // ---------------------------------------------------------- keypad ---
 
 // Phone app keypad: 12 circular buttons (PHHandsetDialerNumberPadButton) each containing a UIView
-// circle at {12,9} 78×78 r39 with white bg at alpha 0.20 in dark mode.  When Solid Borders is on,
-// give every circle a border like the rest of the UI.  Uses a Logos %hook so the method is added
-// correctly even if the class doesn't override layoutSubviews. (0.3.68)
+// circle at {12,9} 78×78 r39 with white bg at alpha 0.20 in dark mode.
+// The circle's view alpha is 0.20, so layer.borderWidth on it is invisible.
+// Fix: add a separate UIView on top of the button with its own full alpha for the border.
+
+static char kKeyBorderKey;
+
+static UIView *KeypadCircle(UIView *v) {
+    for (UIView *sub in v.subviews)
+        if (sub.layer.cornerRadius > 10 && sub.bounds.size.width > 50) return sub;
+    return nil;
+}
 
 static void KeypadLayout(UIView *self) {
+    UIView *circle = KeypadCircle(self);
+    if (!circle) return;
+    UIView *ring = objc_getAssociatedObject(self, &kKeyBorderKey);
     if (!RG.enabled || !RG.appOn || !RG.borderTheme) {
-        for (UIView *sub in self.subviews) {
-            if (sub.layer.cornerRadius > 10 && sub.layer.borderWidth > 0) {
-                sub.layer.borderWidth = 0;
-            }
-        }
+        if (ring) ring.hidden = YES;
         return;
     }
+    if (!ring) {
+        ring = [[UIView alloc] init];
+        ring.userInteractionEnabled = NO;
+        ring.backgroundColor = [UIColor clearColor];
+        [self addSubview:ring];
+        objc_setAssociatedObject(self, &kKeyBorderKey, ring, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    ring.hidden = NO;
+    ring.frame = circle.frame;
+    ring.layer.cornerRadius = circle.layer.cornerRadius;
     BOOL dark = RGIsDark(self);
     CGFloat bw = 1.5 / UIScreen.mainScreen.scale;
     CGColorRef bc = [UIColor colorWithWhite:dark ? 1 : 0 alpha:.6].CGColor;
-    for (UIView *sub in self.subviews) {
-        if (sub.layer.cornerRadius > 10) {
-            if (sub.layer.borderWidth != bw) sub.layer.borderWidth = bw;
-            if (!CGColorEqualToColor(sub.layer.borderColor, bc)) sub.layer.borderColor = bc;
-        }
-    }
+    if (ring.layer.borderWidth != bw) ring.layer.borderWidth = bw;
+    if (!CGColorEqualToColor(ring.layer.borderColor, bc)) ring.layer.borderColor = bc;
 }
 
 %group Keypad
 %hook PHHandsetDialerNumberPadButton
 - (void)layoutSubviews {
+    %orig;
+    @try { KeypadLayout((UIView *)self); } @catch (NSException *e) {}
+}
+- (void)didMoveToWindow {
+    %orig;
+    @try { KeypadLayout((UIView *)self); } @catch (NSException *e) {}
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)prev {
     %orig;
     @try { KeypadLayout((UIView *)self); } @catch (NSException *e) {}
 }

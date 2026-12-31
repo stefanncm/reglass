@@ -72,28 +72,40 @@ static BOOL On(void) { return RG.enabled && RG.appOn && RG.menus; }
 
 // ----------------------------------------------------------- separators ---
 
-// The thick section separators (8 pt, black 0.16) → hairlines, matching the row dividers.
+// The thick section separators (8 pt, dark) → hairlines matching the thin row dividers.
+// The stack view is inside a scroll view, not a direct child of self.view.
 %hook _SFSettingsAlertContentController
 - (void)viewDidLayoutSubviews {
     %orig;
     if (!On()) return;
     @try {
-        UIView *stack = nil;
-        for (UIView *sub in self.view.subviews)
-            if ([sub isKindOfClass:[UIStackView class]]) { stack = sub; break; }
+        // Find stack: self.view → UIScrollView → UIStackView
+        UIStackView *stack = nil;
+        for (UIView *sv in self.view.subviews) {
+            if ([sv isKindOfClass:[UIStackView class]]) { stack = (UIStackView *)sv; break; }
+            for (UIView *inner in sv.subviews)
+                if ([inner isKindOfClass:[UIStackView class]]) { stack = (UIStackView *)inner; break; }
+            if (stack) break;
+        }
         if (!stack) return;
 
         CGFloat hair = 1.0 / UIScreen.mainScreen.scale;
+        Class btnClass = NSClassFromString(@"_SFSettingsAlertButton");
+        Class stepClass = NSClassFromString(@"_SFSettingsAlertStepper");
         for (UIView *sub in stack.subviews) {
-            if (sub.bounds.size.height > 2 && sub.bounds.size.height < 12 &&
-                ![sub isKindOfClass:NSClassFromString(@"_SFSettingsAlertButton")] &&
-                ![sub isKindOfClass:NSClassFromString(@"_SFSettingsAlertStepper")]) {
+            // Skip actual buttons and stepper
+            if (btnClass && [sub isKindOfClass:btnClass]) continue;
+            if (stepClass && [sub isKindOfClass:stepClass]) continue;
+            // Thick separator: height between 2–12pt
+            if (sub.bounds.size.height > 2 && sub.bounds.size.height < 16) {
                 CGRect f = sub.frame;
                 f.size.height = hair;
                 sub.frame = f;
                 sub.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
             }
         }
+        // Also remove extra spacing from the stack
+        if (stack.spacing > 1) stack.spacing = 0;
     } @catch (NSException *e) {}
 }
 %end
