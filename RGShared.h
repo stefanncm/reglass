@@ -216,10 +216,10 @@ NSString *RGKeyboardNote(void);  // for the diagnostics
 // RGText.x
 void RGStartText(void);
 
-// Border thickness from slider: 1x at left (0.5pt), 10x at right (5pt)
+// Border thickness from slider: 2.5x at left (1.25pt), 10x at right (5pt)
 static inline CGFloat RGBorderWidth(void) {
     CGFloat base = 1.5 / UIScreen.mainScreen.scale;   // 0.5pt on 3x — the original thin border
-    return base * (1.0 + RG.borderWidth * 9.0);       // slider 0%=1x, 100%=10x
+    return base * (2.5 + RG.borderWidth * 7.5);       // slider 0%=2.5x, 100%=10x
 }
 
 // RGGlass.m
