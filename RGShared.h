@@ -166,3 +166,5 @@ NSString *RGMenuRowNote(void);   // for the diagnostics
 
 // RGAlerts.x
 void RGStartAlerts(void);
+NSString *RGAlertNote(UIView *alert);   // for the diagnostics
+
