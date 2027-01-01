@@ -89,6 +89,36 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)setBounds:(CGRect)b { [super setBounds:b]; self.maskView.frame = self.bounds; }
 @end
 
+static UIView *ModuleBorderView(UIView *owner, BOOL create) {
+    static char key;
+    if (!owner) return nil;
+    UIView *border = objc_getAssociatedObject(owner, &key);
+    if (!border && create) {
+        border = [UIView new];
+        border.backgroundColor = UIColor.clearColor;
+        border.userInteractionEnabled = NO;
+        border.accessibilityElementsHidden = YES;
+        border.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        border.layer.cornerCurve = kCACornerCurveContinuous;
+        objc_setAssociatedObject(owner, &key, border, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return border;
+}
+
+static void UpdateModuleBorder(UIView *owner, CGFloat radius, BOOL enabled, CGFloat alpha) {
+    UIView *border = ModuleBorderView(owner, enabled);
+    if (!border) return;
+    border.hidden = !enabled;
+    if (!enabled) return;
+    if (border.superview != owner) [owner addSubview:border];
+    else [owner bringSubviewToFront:border];
+    border.frame = owner.bounds;
+    border.alpha = alpha;
+    border.layer.cornerRadius = radius;
+    border.layer.borderWidth = RGBorderWidth();
+    border.layer.borderColor = RGBorderColor(RGSystemDark()).CGColor;
+}
+
 @implementation RGPane { RGRim *_rim; UIView *_soft, *_line; CGFloat _r; }
 
 - (instancetype)initWithFrame:(CGRect)f {
@@ -177,7 +207,8 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 // (Until 0.3.33 a line of a point, strong only at the top and bottom, with a soft light under it.)
 - (void)moduleEdge:(CGFloat)r {
     id c = RG.borderTheme ? (__bridge id)RGBorderColor(RGSystemDark()).CGColor : (__bridge id)[UIColor colorWithWhite:1 alpha:MIN(.82f * (float)MIN(RG.highlights / .7f, 1.2f), 1)].CGColor;
-    CGFloat bw = RG.borderTheme ? RGBorderWidth() : .5;
+    UpdateModuleBorder(self.owner, r, RG.borderTheme, self.alpha);
+    CGFloat bw = RG.borderTheme ? 0 : .5;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     _soft.layer.borderWidth = 0; _line.layer.borderWidth = bw;
     CAGradientLayer *g = (CAGradientLayer *)_rim.layer; g.colors = @[ c, c ]; g.locations = @[ @0, @1 ];
@@ -517,7 +548,11 @@ static void DressNow(UIView *m) {
               p == RGPartIcon || p == RGPartFolder ? RG.enabled && RG.folders && z.width >= 20 && z.height >= 20 :
               p == RGPartSearch ? RG.enabled && RG.library && z.width >= 60 && z.height >= 20 : NO;
     if (m.window) { if (turns) [UIView performWithoutAnimation:^{ Weigh(m, on ? ThinOf(p) : 1); }]; else Weigh(m, on ? ThinOf(p) : 1); }
-    if (!on) { if (pane && m.window) { pane.hidden = YES; if (![objc_getAssociatedObject(m, &kStack) intValue] || !NotesOn()) Still(m, NO); Blur(m, RGPartNone, 0); Dock(m, RGPartNone, 0, NO); } return; }
+    if (!on) {
+        if (p == RGPartModule) UpdateModuleBorder(m, 0, NO, 0);
+        if (pane && m.window) { pane.hidden = YES; if (![objc_getAssociatedObject(m, &kStack) intValue] || !NotesOn()) Still(m, NO); Blur(m, RGPartNone, 0); Dock(m, RGPartNone, 0, NO); }
+        return;
+    }
     if (!pane) {
         static BOOL counted[RGPartCount];
         if (!counted[p]) { counted[p] = YES; RGGuardHomePart(); }
@@ -544,6 +579,7 @@ static void DressNow(UIView *m) {
         if (own > 0) r = own;
     }
     [pane round:r];
+    if (p == RGPartModule) UpdateModuleBorder(m, r, RG.borderTheme, pane.alpha);
     Dock(m, p, r, DarkMaterial(m));
     Blur(m, p, r);
     if (p == RGPartNote) { Join(m, taker); if (CardOf(m) && turns) { if (taker) sOne++; else sAlone++; } }
@@ -749,7 +785,8 @@ static void Cover(UIView *v, int depth) {
 
 static void RoundTile(UIView *tile) {
     static BOOL busy;
-    if (busy || !CCOn() || !tile.window) return;
+    if (busy || !tile.window) return;
+    if (!CCOn()) { UpdateModuleBorder(tile, 0, NO, 0); return; }
     busy = YES;
     @try {
         CGSize full = tile.bounds.size;
@@ -766,6 +803,8 @@ static void RoundTile(UIView *tile) {
             }
         }
         CGFloat r = TileRadius(tile);
+        BOOL roundButton = r > 0 && fabs(full.width - full.height) < 2 && r >= MIN(full.width, full.height) / 2 - 1;
+        UpdateModuleBorder(tile, r, RG.borderTheme && roundButton, 1);
         if (r > 0) {
             if (Differs(tile, r)) Round(tile, r);
             // Small tiles cut their contents too: some buttons keep putting their own corners back.
@@ -874,7 +913,13 @@ static void Recolour(UIView *button) {
     double thin = p && !p.hidden ? ThinOf(p.part) : 1;   // hidden: that part is switched off
     if (p || objc_getAssociatedObject(self, &kWeight)) objc_setAssociatedObject(self, &kWeight, @(w), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     %orig(w * thin);
-    if (p && p.superview == self) p.alpha = w;
+    if (p && p.superview == self) {
+        p.alpha = w;
+        if (p.part == RGPartModule) {
+            UIView *border = ModuleBorderView(self, NO);
+            if (border) border.alpha = w;
+        }
+    }
     Below(self, w * self.alpha);
 }
 - (void)_setContinuousCornerRadius:(double)r {
