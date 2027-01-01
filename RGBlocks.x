@@ -149,9 +149,11 @@ static void TapVPN(void) {
 typedef NS_ENUM(int, RGLink) { RGAir, RGWifi, RGDrop, RGCell, RGBlue, RGSpot, RGVpn, RGLinkCount };
 
 @interface RGHit : UIControl
+@property (nonatomic) CGPoint tapPoint;
 @end
 @implementation RGHit
 - (void)setHighlighted:(BOOL)h { [super setHighlighted:h]; [UIView animateWithDuration:h ? .08 : .3 delay:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{ self.backgroundColor = [UIColor colorWithWhite:1 alpha:h ? .12 : 0]; } completion:nil]; }
+- (void)endTracking:(UITouch *)touch withEvent:(UIEvent *)event { self.tapPoint = [touch locationInView:self]; [super endTracking:touch withEvent:event]; }
 @end
 
 // ---- AirDrop: what is picked in its menu. On 17.3.1 the menu closes and nothing has changed (0.3.35). So it is looked at a moment later,
@@ -236,6 +238,40 @@ static UIControl *Round(UIView *button) { UIView *v = Ask(button, @"buttonView")
 }
 - (void)vpn { TRY(TapVPN()); }
 - (void)open { UIViewController *c = Container(self.of.view); SEL s = NSSelectorFromString(@"expandModule"); if ([c respondsToSelector:s] && !Yes(c, @"isExpanded")) { [[UIImpactFeedbackGenerator new] impactOccurred]; ((void (*)(id, SEL))objc_msgSend)(c, s); } }
+- (void)openSettings:(NSString *)root {
+    NSURL *url = [NSURL URLWithString:[@"App-prefs:root=" stringByAppendingString:root]];
+    if (!url) { sLinkNote = [NSString stringWithFormat:@"settings URL invalid: %@", root]; return; }
+    UIApplication *app = UIApplication.sharedApplication;
+    if (![app respondsToSelector:@selector(openURL:options:completionHandler:)]) { sLinkNote = @"Settings URL opener unavailable"; return; }
+    [app openURL:url options:@{} completionHandler:^(BOOL success) {
+        sLinkNote = [NSString stringWithFormat:@"settings %@ %@", root, success ? @"opened" : @"failed"];
+    }];
+}
+- (BOOL)openSettingsForHit:(RGHit *)hit {
+    UIViewController *container = Container(self.of.view);
+    if (!Yes(container, @"isExpanded")) return NO;
+    NSString *root = nil;
+    switch ((int)hit.tag) {
+        case RGWifi:
+        case RGCell:
+        case RGBlue: {
+            CGPoint point = [hit convertPoint:hit.tapPoint toView:hit.superview];
+            CGRect text = CGRectUnion(_title[hit.tag].frame, _state[hit.tag].frame);
+            if (CGRectContainsPoint(CGRectInset(text, -8, -8), point))
+                root = hit.tag == RGWifi ? @"WIFI" : hit.tag == RGCell ? @"MOBILE_DATA" : @"Bluetooth";
+            break;
+        }
+        case RGSpot:
+            if (hit.tapPoint.x >= CGRectGetWidth(hit.bounds) * .66) root = @"INTERNET_TETHERING";
+            break;
+        case RGVpn:
+            if (hit.tapPoint.x >= CGRectGetWidth(hit.bounds) * .66) root = @"General&path=VPN";
+            break;
+    }
+    if (!root) return NO;
+    [self openSettings:root];
+    return YES;
+}
 // The hotspot can only be used with cellular data. iOS's button looks at that when the panel is opened, and stayed grey when the data was
 // switched on in the open panel (0.3.35). So it is made to look again, the same way as when it is opened.
 - (void)freshen {
@@ -252,6 +288,7 @@ static UIControl *Round(UIView *button) { UIView *v = Ask(button, @"buttonView")
     });
 }
 - (void)tapped:(UIControl *)hit {   // beside the round button: the same as on it
+    if ([self openSettingsForHit:(RGHit *)hit]) return;
     if (hit.tag == RGVpn) { [self vpn]; return; }
     UIControl *b = Round([self button:(int)hit.tag]); if (!b.enabled && hit.tag == RGSpot) [self freshen];
     if (!b.enabled) return;
