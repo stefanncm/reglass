@@ -89,14 +89,15 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)setBounds:(CGRect)b { [super setBounds:b]; self.maskView.frame = self.bounds; }
 @end
 
-static Class sTile;
-static UIView *TileOf(UIView *v);
 static CGFloat RadiusOf(UIView *v);
 
 static UIView *ModuleBorderHost(UIView *owner) {
     if (!owner) return nil;
-    if ((sTile && [owner isKindOfClass:sTile]) || [owner.accessibilityIdentifier isEqualToString:@"reglass.tile"]) return owner;
-    return TileOf(owner) ?: owner;
+    if ([owner.accessibilityIdentifier isEqualToString:@"reglass.tile"]) return owner;
+    UIView *parent = owner.superview;
+    if (parent && fabs(owner.bounds.size.width - parent.bounds.size.width) < 2 &&
+        fabs(owner.bounds.size.height - parent.bounds.size.height) < 2) return parent;
+    return owner;
 }
 
 static UIView *ModuleBorderView(UIView *owner, BOOL create) {
@@ -826,7 +827,6 @@ static void RoundTile(UIView *tile) {
             else if (!small && objc_getAssociatedObject(tile, &kClip)) { tile.layer.masksToBounds = NO; objc_setAssociatedObject(tile, &kClip, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
             RoundInside(tile, full, r, 10);
         } else if (objc_getAssociatedObject(tile, &kClip)) { tile.layer.masksToBounds = NO; objc_setAssociatedObject(tile, &kClip, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-        UpdateModuleBorder(tile, r, RG.borderTheme, 1);
         RoundSliders(tile, 6);
         SquareFill(tile, full.height, 10);
         if (full.width > 100) Cover(tile, 8);
