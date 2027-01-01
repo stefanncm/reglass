@@ -236,6 +236,31 @@ static UIViewController *rg_topPresenter(UIViewController *fallback) {
     return root;
 }
 
+static void rg_attachPopupTapToView(UIView *rootView, id target, NSInteger depth) {
+    if (!rootView || depth > 4) return;
+
+    BOOL alreadyHas = NO;
+    for (UIGestureRecognizer *gr in rootView.gestureRecognizers) {
+        if ([gr.name isEqualToString:@"rg.cc.popup.tap"]) {
+            alreadyHas = YES;
+            break;
+        }
+    }
+
+    if (!alreadyHas) {
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:target action:@selector(rg_handlePopupTap:)];
+        tap.name = @"rg.cc.popup.tap";
+        tap.cancelsTouchesInView = YES;
+        tap.delaysTouchesBegan = YES;
+        tap.delegate = (id<UIGestureRecognizerDelegate>)target;
+        [rootView addGestureRecognizer:tap];
+    }
+
+    for (UIView *sub in rootView.subviews) {
+        rg_attachPopupTapToView(sub, target, depth + 1);
+    }
+}
+
 %group RGConnectivityPopup
 
 %hook CCUIConnectivityButtonViewController
@@ -248,15 +273,18 @@ static UIViewController *rg_topPresenter(UIViewController *fallback) {
     UIView *targetView = [vc respondsToSelector:@selector(view)] ? [vc view] : nil;
     if (!targetView) return;
 
-    for (UIGestureRecognizer *gr in targetView.gestureRecognizers) {
-        if ([gr.name isEqualToString:@"rg.cc.popup.tap"]) return;
-    }
+    rg_attachPopupTapToView(targetView, vc, 0);
+}
 
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:vc action:@selector(rg_handlePopupTap:)];
-    tap.name = @"rg.cc.popup.tap";
-    tap.cancelsTouchesInView = YES;
-    tap.delegate = (id<UIGestureRecognizerDelegate>)vc;
-    [targetView addGestureRecognizer:tap];
+- (void)viewDidLayoutSubviews {
+    %orig;
+    if (!RGInHome || !RG.enabled || !RG.controlCenter) return;
+
+    id vc = (id)self;
+    UIView *targetView = [vc respondsToSelector:@selector(view)] ? [vc view] : nil;
+    if (!targetView) return;
+
+    rg_attachPopupTapToView(targetView, vc, 0);
 }
 
 %new
@@ -264,15 +292,26 @@ static UIViewController *rg_topPresenter(UIViewController *fallback) {
     if (![gestureRecognizer.name isEqualToString:@"rg.cc.popup.tap"]) return YES;
     if (!RGInHome || !RG.enabled || !RG.controlCenter) return NO;
 
-    UIView *view = gestureRecognizer.view;
-    if (!view) return NO;
+    id vc = (id)self;
+    UIView *rootView = [vc respondsToSelector:@selector(view)] ? [vc view] : gestureRecognizer.view;
+    if (!rootView) return NO;
 
-    CGPoint loc = [touch locationInView:view];
-    CGFloat h = CGRectGetHeight(view.bounds);
-    CGFloat w = CGRectGetWidth(view.bounds);
+    CGPoint loc = [touch locationInView:rootView];
+    CGFloat h = CGRectGetHeight(rootView.bounds);
+    CGFloat w = CGRectGetWidth(rootView.bounds);
     if (h < 44.0 || w < 44.0) return NO;
 
     return loc.y >= h * 0.50;
+}
+
+%new
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return NO;
+}
+
+%new
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRequireFailureOfGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return NO;
 }
 
 %new
@@ -280,15 +319,15 @@ static UIViewController *rg_topPresenter(UIViewController *fallback) {
     if (sender.state != UIGestureRecognizerStateEnded) return;
     if (!RG.enabled || !RG.controlCenter) return;
 
-    UIView *view = sender.view;
-    if (!view) return;
+    id vc = (id)self;
+    UIView *rootView = [vc respondsToSelector:@selector(view)] ? [vc view] : sender.view;
+    if (!rootView) return;
 
-    CGPoint loc = [sender locationInView:view];
-    if (loc.y < view.bounds.size.height * 0.50) return;
+    CGPoint loc = [sender locationInView:rootView];
+    if (loc.y < CGRectGetHeight(rootView.bounds) * 0.50) return;
 
     RGGuardWorking();
 
-    id vc = (id)self;
     NSString *clsName = NSStringFromClass([vc class]);
     RGConnectivityPopupViewController *popup = [RGConnectivityPopupViewController new];
     popup.moduleTitle = rg_titleForClass(clsName);
