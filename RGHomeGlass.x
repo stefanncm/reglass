@@ -89,6 +89,8 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)setBounds:(CGRect)b { [super setBounds:b]; self.maskView.frame = self.bounds; }
 @end
 
+static CGFloat RadiusOf(UIView *v);
+
 static UIView *ModuleBorderView(UIView *owner, BOOL create) {
     static char key;
     if (!owner) return nil;
@@ -110,6 +112,8 @@ static void UpdateModuleBorder(UIView *owner, CGFloat radius, BOOL enabled, CGFl
     if (!border) return;
     border.hidden = !enabled;
     if (!enabled) return;
+    radius = MAX(radius, RadiusOf(owner));
+    radius = MIN(radius, MIN(owner.bounds.size.width, owner.bounds.size.height) / 2);
     if (border.superview != owner) [owner addSubview:border];
     else [owner bringSubviewToFront:border];
     border.frame = owner.bounds;
