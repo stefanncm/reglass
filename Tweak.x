@@ -10,6 +10,12 @@
 #import <sys/utsname.h>
 
 static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey, kWantKey, kPaintKey, kDullKey, kLooseKey, kHeadKey;
+static UIColor *SystemInkColor(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        (void)traits;
+        return RGSystemDark() ? UIColor.whiteColor : UIColor.blackColor;
+    }];
+}
 
 // What went wrong, for the diagnostics.
 static NSMutableOrderedSet<NSString *> *gErrors;
@@ -281,12 +287,13 @@ static UIBarAppearance *WhiteAppearance(UITabBarAppearance *a, UITraitCollection
     for (NSString *k in @[ @"stackedLayoutAppearance", @"inlineLayoutAppearance", @"compactInlineLayoutAppearance" ]) {
         UITabBarItemStateAppearance *st = ((UITabBarItemAppearance *)[a valueForKey:k]).normal;
         UIColor *icon = st.iconColor, *title = st.titleTextAttributes[NSForegroundColorAttributeName];
-        BOOL i = icon && Grey(icon, t) && !SameColour(icon, UIColor.labelColor, t), l = title && Grey(title, t) && !SameColour(title, UIColor.labelColor, t);
+        UIColor *ink = SystemInkColor();
+        BOOL i = icon && Grey(icon, t) && !SameColour(icon, ink, t), l = title && Grey(title, t) && !SameColour(title, ink, t);
         if (!i && !l) continue;
         if (!n) n = [a copy];
         UITabBarItemStateAppearance *m = ((UITabBarItemAppearance *)[n valueForKey:k]).normal;
-        if (i) m.iconColor = UIColor.labelColor;
-        if (l) { NSMutableDictionary *d = [m.titleTextAttributes mutableCopy]; d[NSForegroundColorAttributeName] = UIColor.labelColor; m.titleTextAttributes = d; }
+        if (i) m.iconColor = ink;
+        if (l) { NSMutableDictionary *d = [m.titleTextAttributes mutableCopy]; d[NSForegroundColorAttributeName] = ink; m.titleTextAttributes = d; }
     }
     return n;
 }
@@ -294,9 +301,10 @@ static UIBarAppearance *WhiteAppearance(UITabBarAppearance *a, UITraitCollection
 static void WhiteTabs(UITabBar *b, RGTabState *s) {
     UITraitCollection *t = b.traitCollection;
     UIColor *u = b.unselectedItemTintColor;
-    if (!u || (Grey(u, t) && !SameColour(u, UIColor.labelColor, t))) {
+    UIColor *ink = SystemInkColor();
+    if (!u || (Grey(u, t) && !SameColour(u, ink, t))) {
         if (!s.setTint) { s.oldTint = u; s.setTint = YES; }
-        b.unselectedItemTintColor = UIColor.labelColor;
+        b.unselectedItemTintColor = ink;
     }
     UITabBarAppearance *a = (id)WhiteAppearance(b.standardAppearance, t), *e = b.scrollEdgeAppearance ? (id)WhiteAppearance(b.scrollEdgeAppearance, t) : nil;
     if (a) b.standardAppearance = a;
@@ -366,9 +374,11 @@ static void BlueTab(UIView *v, UITraitCollection *t, BOOL on) {
 static void WhiteTab(UIView *v, UITraitCollection *t, BOOL any) {
     if ([v isKindOfClass:UILabel.class]) {
         UILabel *l = (UILabel *)v;
-        if ((any || IsClass(l, @"UITabBarButtonLabel")) && l.textColor && (Grey(l.textColor, t) || BarColour(l, l.textColor)) && !SameColour(l.textColor, UIColor.labelColor, t)) l.textColor = UIColor.labelColor;
+        UIColor *ink = SystemInkColor();
+        if ((any || IsClass(l, @"UITabBarButtonLabel")) && l.textColor && (Grey(l.textColor, t) || BarColour(l, l.textColor)) && !SameColour(l.textColor, ink, t)) l.textColor = ink;
     } else if (IsClass(v, @"UITabBarSwappableImageView")) {
-        if ((Grey(v.tintColor, t) || BarColour(v, v.tintColor)) && !SameColour(v.tintColor, UIColor.labelColor, t)) { gOurs = YES; v.tintColor = UIColor.labelColor; gOurs = NO; }
+        UIColor *ink = SystemInkColor();
+        if ((Grey(v.tintColor, t) || BarColour(v, v.tintColor)) && !SameColour(v.tintColor, ink, t)) { gOurs = YES; v.tintColor = ink; gOurs = NO; }
     }
     // Over a page that shines through, iOS draws the tabs inside a "vibrant" effect, which is grey
     // whatever colour they have (Photos' Library).
@@ -503,8 +513,8 @@ static UIControl *Taps(UIView *v, int depth) {
     _lit.maskView = _window; [b addSubview:_lit];
     // The tab that is picked looks like the others now, where the bubble isn't.
     Picked(Symbol(old), NO); objc_setAssociatedObject(old, &kDullKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); 
-    UILabel *l = FindLabel(old); if (l) l.textColor = UIColor.labelColor;
-    UIImageView *i = Symbol(old); if (i) { gOurs = YES; i.tintColor = UIColor.labelColor; gOurs = NO; }
+    UILabel *l = FindLabel(old); if (l) l.textColor = SystemInkColor();
+    UIImageView *i = Symbol(old); if (i) { gOurs = YES; i.tintColor = SystemInkColor(); gOurs = NO; }
 }
 - (void)add:(UIView *)c for:(UIView *)real {
     c.frame = [real convertRect:real.bounds toView:self.bar]; [_lit addSubview:c];
@@ -1479,7 +1489,7 @@ static NSMutableArray<RGGlassView *> *GlassPool(UIView *v) {
 static void SetTint(UIView *v, BOOL on) {
     BOOL was = objc_getAssociatedObject(v, &kTintKey) != nil;
     if (on == was) return;
-    v.tintColor = on ? UIColor.labelColor : nil;   // a colour set on one button (a red Delete) still wins
+    v.tintColor = on ? SystemInkColor() : nil;   // a colour set on one button (a red Delete) still wins
     objc_setAssociatedObject(v, &kTintKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
@@ -1505,7 +1515,7 @@ static UIImage *PlainSymbol(UIImage *img) {
 // with a colour of its own (a red Delete) keeps it.
 static void TintButton(UIView *v, UIView *bar, BOOL on) {
     if ([v isKindOfClass:RGGlassView.class]) return;
-    UIColor *app = bar.tintColor, *mine = UIColor.labelColor;
+    UIColor *app = bar.tintColor, *mine = SystemInkColor();
     BOOL was = objc_getAssociatedObject(v, &kTintKey) != nil, text = [v isKindOfClass:UILabel.class];
     UIColor *now = text ? ((UILabel *)v).textColor : v.tintColor;
     if (on ? Accent(now, app, bar.traitCollection) : was) {
@@ -1558,7 +1568,7 @@ static void Dots(UIView *host, UIView *bar, CGRect at, BOOL mini) {
         c = [[RGCircle alloc] initWithFrame:CGRectMake(0, 0, at.size.width, at.size.height)];   // its size first: the dots grow along with it
         c.accessibilityLabel = @"Show toolbar";
         UIImageView *i = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightMedium]]];
-        i.tintColor = UIColor.labelColor; i.contentMode = UIViewContentModeCenter; i.frame = CGRectMake(0, 0, at.size.width, at.size.height);
+        i.tintColor = SystemInkColor(); i.contentMode = UIViewContentModeCenter; i.frame = CGRectMake(0, 0, at.size.width, at.size.height);
         i.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [c addSubview:i];
         __weak UIView *weakBar = bar;
