@@ -153,7 +153,7 @@ typedef NS_ENUM(int, RGLink) { RGAir, RGWifi, RGDrop, RGCell, RGBlue, RGSpot, RG
 @end
 @implementation RGHit
 - (void)setHighlighted:(BOOL)h { [super setHighlighted:h]; [UIView animateWithDuration:h ? .08 : .3 delay:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{ self.backgroundColor = [UIColor colorWithWhite:1 alpha:h ? .12 : 0]; } completion:nil]; }
-- (void)endTracking:(UITouch *)touch withEvent:(UIEvent *)event { self.tapPoint = [touch locationInView:self]; [super endTracking:touch withEvent:event]; }
+- (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event { self.tapPoint = [touch locationInView:self]; [super endTrackingWithTouch:touch withEvent:event]; }
 @end
 
 // ---- AirDrop: what is picked in its menu. On 17.3.1 the menu closes and nothing has changed (0.3.35). So it is looked at a moment later,
