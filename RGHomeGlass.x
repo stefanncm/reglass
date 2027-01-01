@@ -89,12 +89,21 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)setBounds:(CGRect)b { [super setBounds:b]; self.maskView.frame = self.bounds; }
 @end
 
+static Class sTile;
+static UIView *TileOf(UIView *v);
 static CGFloat RadiusOf(UIView *v);
+
+static UIView *ModuleBorderHost(UIView *owner) {
+    if (!owner) return nil;
+    if ((sTile && [owner isKindOfClass:sTile]) || [owner.accessibilityIdentifier isEqualToString:@"reglass.tile"]) return owner;
+    return TileOf(owner) ?: owner;
+}
 
 static UIView *ModuleBorderView(UIView *owner, BOOL create) {
     static char key;
-    if (!owner) return nil;
-    UIView *border = objc_getAssociatedObject(owner, &key);
+    UIView *host = ModuleBorderHost(owner);
+    if (!host) return nil;
+    UIView *border = objc_getAssociatedObject(host, &key);
     if (!border && create) {
         border = [UIView new];
         border.backgroundColor = UIColor.clearColor;
@@ -102,7 +111,7 @@ static UIView *ModuleBorderView(UIView *owner, BOOL create) {
         border.accessibilityElementsHidden = YES;
         border.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         border.layer.cornerCurve = kCACornerCurveContinuous;
-        objc_setAssociatedObject(owner, &key, border, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(host, &key, border, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     return border;
 }
@@ -112,11 +121,13 @@ static void UpdateModuleBorder(UIView *owner, CGFloat radius, BOOL enabled, CGFl
     if (!border) return;
     border.hidden = !enabled;
     if (!enabled) return;
-    radius = MAX(radius, RadiusOf(owner));
-    radius = MIN(radius, MIN(owner.bounds.size.width, owner.bounds.size.height) / 2);
-    if (border.superview != owner) [owner addSubview:border];
-    else [owner bringSubviewToFront:border];
-    border.frame = owner.bounds;
+    UIView *host = ModuleBorderHost(owner);
+    CGFloat actualRadius = RadiusOf(host);
+    if (actualRadius > 0) radius = actualRadius;
+    radius = MIN(radius, MIN(host.bounds.size.width, host.bounds.size.height) / 2);
+    if (border.superview != host) [host addSubview:border];
+    else [host bringSubviewToFront:border];
+    border.frame = host.bounds;
     border.alpha = alpha;
     border.layer.cornerRadius = radius;
     border.layer.borderWidth = RGBorderWidth();
@@ -264,8 +275,6 @@ static void Below(UIView *m, CGFloat a) {
 static RGPane *PaneOf(UIView *m) { return objc_getAssociatedObject(m, &kPane); }
 
 // ------------------------------------------------------- which material is it ---
-
-static Class sTile;   // CCUIContentModuleContentContainerView
 
 static UIView *TileOf(UIView *v) {
     if (!sTile) return nil;
@@ -807,8 +816,6 @@ static void RoundTile(UIView *tile) {
             }
         }
         CGFloat r = TileRadius(tile);
-        BOOL roundButton = r > 0 && fabs(full.width - full.height) < 2 && r >= MIN(full.width, full.height) / 2 - 1;
-        UpdateModuleBorder(tile, r, RG.borderTheme && roundButton, 1);
         if (r > 0) {
             if (Differs(tile, r)) Round(tile, r);
             // Small tiles cut their contents too: some buttons keep putting their own corners back.
@@ -819,6 +826,7 @@ static void RoundTile(UIView *tile) {
             else if (!small && objc_getAssociatedObject(tile, &kClip)) { tile.layer.masksToBounds = NO; objc_setAssociatedObject(tile, &kClip, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
             RoundInside(tile, full, r, 10);
         } else if (objc_getAssociatedObject(tile, &kClip)) { tile.layer.masksToBounds = NO; objc_setAssociatedObject(tile, &kClip, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        UpdateModuleBorder(tile, r, RG.borderTheme, 1);
         RoundSliders(tile, 6);
         SquareFill(tile, full.height, 10);
         if (full.width > 100) Cover(tile, 8);
