@@ -89,6 +89,7 @@ static BOOL DarkUnder(UIView *pane) { return pane.superview ? DarkMaterial(pane.
 - (void)setBounds:(CGRect)b { [super setBounds:b]; self.maskView.frame = self.bounds; }
 @end
 
+static Class sTile;
 static CGFloat RadiusOf(UIView *v);
 
 static UIView *ModuleBorderHost(UIView *owner) {
