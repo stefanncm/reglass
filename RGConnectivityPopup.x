@@ -176,7 +176,7 @@ static RGPopupActionItem *rg_item(NSString *title, RGPopupActionKind kind, NSStr
 }
 
 static NSArray<RGPopupActionItem *> *rg_actionsForClass(NSString *clsName) {
-    if ([clsName containsString:@"Wifi"]) {
+    if ([clsName containsString:@"Wifi"] || [clsName containsString:@"WiFi"]) {
         return @[
             rg_item(@"Toggle / Disconnect Wi-Fi", RGPopupActionToggleOrAction, nil),
             rg_item(@"Open Wi-Fi Settings", RGPopupActionOpenPrefs, @"App-Prefs:root=WIFI"),
@@ -211,7 +211,7 @@ static NSArray<RGPopupActionItem *> *rg_actionsForClass(NSString *clsName) {
 }
 
 static NSString *rg_titleForClass(NSString *clsName) {
-    if ([clsName containsString:@"Wifi"])      return @"Wi-Fi";
+    if ([clsName containsString:@"Wifi"] || [clsName containsString:@"WiFi"]) return @"Wi-Fi";
     if ([clsName containsString:@"Bluetooth"]) return @"Bluetooth";
     if ([clsName containsString:@"AirDrop"])   return @"AirDrop";
     if ([clsName containsString:@"Hotspot"])   return @"Personal Hotspot";
@@ -237,7 +237,7 @@ static UIViewController *rg_topPresenter(UIViewController *fallback) {
 }
 
 static void rg_attachPopupTapToView(UIView *rootView, id target, NSInteger depth) {
-    if (!rootView || depth > 4) return;
+    if (!rootView || depth > 5) return;
 
     BOOL alreadyHas = NO;
     for (UIGestureRecognizer *gr in rootView.gestureRecognizers) {
@@ -261,38 +261,17 @@ static void rg_attachPopupTapToView(UIView *rootView, id target, NSInteger depth
     }
 }
 
-%group RGConnectivityPopup
-
-%hook CCUIConnectivityButtonViewController
-
-- (void)viewDidLoad {
-    %orig;
-    if (!RGInHome || !RG.enabled || !RG.controlCenter) return;
-
-    id vc = (id)self;
+static void rg_installTapForController(id vc) {
+    if (!RGInHome || !RG.enabled || !RG.controlCenter || !vc) return;
     UIView *targetView = [vc respondsToSelector:@selector(view)] ? [vc view] : nil;
     if (!targetView) return;
-
     rg_attachPopupTapToView(targetView, vc, 0);
 }
 
-- (void)viewDidLayoutSubviews {
-    %orig;
-    if (!RGInHome || !RG.enabled || !RG.controlCenter) return;
-
-    id vc = (id)self;
-    UIView *targetView = [vc respondsToSelector:@selector(view)] ? [vc view] : nil;
-    if (!targetView) return;
-
-    rg_attachPopupTapToView(targetView, vc, 0);
-}
-
-%new
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+static BOOL rg_shouldReceiveLowerHalfTouch(id vc, UIGestureRecognizer *gestureRecognizer, UITouch *touch) {
     if (![gestureRecognizer.name isEqualToString:@"rg.cc.popup.tap"]) return YES;
     if (!RGInHome || !RG.enabled || !RG.controlCenter) return NO;
 
-    id vc = (id)self;
     UIView *rootView = [vc respondsToSelector:@selector(view)] ? [vc view] : gestureRecognizer.view;
     if (!rootView) return NO;
 
@@ -304,22 +283,10 @@ static void rg_attachPopupTapToView(UIView *rootView, id target, NSInteger depth
     return loc.y >= h * 0.50;
 }
 
-%new
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    return NO;
-}
-
-%new
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRequireFailureOfGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    return NO;
-}
-
-%new
-- (void)rg_handlePopupTap:(UITapGestureRecognizer *)sender {
+static void rg_presentPopupForController(id vc, UIGestureRecognizer *sender) {
     if (sender.state != UIGestureRecognizerStateEnded) return;
-    if (!RG.enabled || !RG.controlCenter) return;
+    if (!RG.enabled || !RG.controlCenter || !vc) return;
 
-    id vc = (id)self;
     UIView *rootView = [vc respondsToSelector:@selector(view)] ? [vc view] : sender.view;
     if (!rootView) return;
 
@@ -340,6 +307,105 @@ static void rg_attachPopupTapToView(UIView *rootView, id target, NSInteger depth
     [presenter presentViewController:popup animated:YES completion:nil];
 }
 
+%group RGConnectivityPopup
+
+%hook CCUIConnectivityButtonViewController
+
+- (void)viewDidLoad {
+    %orig;
+    rg_installTapForController((id)self);
+}
+
+- (void)viewDidLayoutSubviews {
+    %orig;
+    rg_installTapForController((id)self);
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    rg_installTapForController((id)self);
+}
+
+%new
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    return rg_shouldReceiveLowerHalfTouch((id)self, gestureRecognizer, touch);
+}
+
+%new
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return NO;
+}
+
+%new
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRequireFailureOfGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return NO;
+}
+
+%new
+- (void)rg_handlePopupTap:(UITapGestureRecognizer *)sender {
+    rg_presentPopupForController((id)self, sender);
+}
+
+%end
+
+%end
+
+%group RGConnectivitySubcontrollers
+
+%hook CCUIConnectivityWiFiViewController
+
+- (void)viewDidLoad { %orig; rg_installTapForController((id)self); }
+- (void)viewDidLayoutSubviews { %orig; rg_installTapForController((id)self); }
+- (void)viewDidAppear:(BOOL)animated { %orig; rg_installTapForController((id)self); }
+
+%new
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    return rg_shouldReceiveLowerHalfTouch((id)self, gestureRecognizer, touch);
+}
+
+%new
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return NO;
+}
+
+%new
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRequireFailureOfGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return NO;
+}
+
+%new
+- (void)rg_handlePopupTap:(UITapGestureRecognizer *)sender {
+    rg_presentPopupForController((id)self, sender);
+}
+
+%end
+
+%hook CCUIConnectivityBluetoothViewController
+
+- (void)viewDidLoad { %orig; rg_installTapForController((id)self); }
+- (void)viewDidLayoutSubviews { %orig; rg_installTapForController((id)self); }
+- (void)viewDidAppear:(BOOL)animated { %orig; rg_installTapForController((id)self); }
+
+%new
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    return rg_shouldReceiveLowerHalfTouch((id)self, gestureRecognizer, touch);
+}
+
+%new
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return NO;
+}
+
+%new
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRequireFailureOfGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return NO;
+}
+
+%new
+- (void)rg_handlePopupTap:(UITapGestureRecognizer *)sender {
+    rg_presentPopupForController((id)self, sender);
+}
+
 %end
 
 %end
@@ -355,5 +421,9 @@ void RGStartConnectivityPopup(void) {
     }
     if (objc_getClass("CCUIConnectivityButtonViewController") != Nil) {
         %init(RGConnectivityPopup);
+    }
+    if (objc_getClass("CCUIConnectivityWiFiViewController") != Nil &&
+        objc_getClass("CCUIConnectivityBluetoothViewController") != Nil) {
+        %init(RGConnectivitySubcontrollers);
     }
 }
