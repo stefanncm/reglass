@@ -66,18 +66,22 @@ typedef NS_ENUM(NSInteger, RGPopupActionKind) {
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [content addSubview:stack];
 
+    UIColor *fgColor = dark ? [UIColor whiteColor] : [UIColor labelColor];
+    UIColor *rowBg = [[UIColor whiteColor] colorWithAlphaComponent:(dark ? 0.10 : 0.35)];
+
     for (NSInteger i = 0; i < (NSInteger)self.actions.count; i++) {
         RGPopupActionItem *item = self.actions[i];
-        UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+        UIButtonConfiguration *cfg = [UIButtonConfiguration plainButtonConfiguration];
+        cfg.title = item.title;
+        cfg.baseForegroundColor = fgColor;
+        cfg.background.backgroundColor = rowBg;
+        cfg.background.cornerRadius = 14.0;
+        cfg.contentInsets = NSDirectionalEdgeInsetsMake(12, 14, 12, 14);
+        cfg.titleLineBreakMode = NSLineBreakByTruncatingTail;
+
+        UIButton *btn = [UIButton buttonWithConfiguration:cfg primaryAction:nil];
         btn.tag = i;
-        [btn setTitle:item.title forState:UIControlStateNormal];
-        [btn setTitleColor:(dark ? [UIColor whiteColor] : [UIColor labelColor]) forState:UIControlStateNormal];
-        btn.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
         btn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
-        btn.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:(dark ? 0.10 : 0.35)];
-        btn.layer.cornerRadius = 14.0;
-        btn.layer.cornerCurve = kCACornerCurveContinuous;
-        btn.contentEdgeInsets = UIEdgeInsetsMake(12, 14, 12, 14);
         [btn addTarget:self action:@selector(rg_actionTapped:) forControlEvents:UIControlEventTouchUpInside];
         [stack addArrangedSubview:btn];
     }
@@ -240,14 +244,15 @@ static UIViewController *rg_topPresenter(UIViewController *fallback) {
     %orig;
     if (!RGInHome || !RG.enabled || !RG.controlCenter) return;
 
-    UIView *targetView = [self respondsToSelector:@selector(view)] ? [self view] : nil;
+    id vc = (id)self;
+    UIView *targetView = [vc respondsToSelector:@selector(view)] ? [vc view] : nil;
     if (!targetView) return;
 
     for (UIGestureRecognizer *gr in targetView.gestureRecognizers) {
         if ([gr.name isEqualToString:@"rg.cc.popup"]) return;
     }
 
-    UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(rg_handlePopupPress:)];
+    UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:vc action:@selector(rg_handlePopupPress:)];
     press.name = @"rg.cc.popup";
     press.minimumPressDuration = 0.25;
     press.allowableMovement = 14.0;
@@ -268,15 +273,16 @@ static UIViewController *rg_topPresenter(UIViewController *fallback) {
 
     RGGuardWorking();
 
-    NSString *clsName = NSStringFromClass([self class]);
+    id vc = (id)self;
+    NSString *clsName = NSStringFromClass([vc class]);
     RGConnectivityPopupViewController *popup = [RGConnectivityPopupViewController new];
     popup.moduleTitle = rg_titleForClass(clsName);
     popup.actions = rg_actionsForClass(clsName);
-    popup.moduleController = self;
+    popup.moduleController = vc;
     popup.modalPresentationStyle = UIModalPresentationOverFullScreen;
     popup.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
 
-    UIViewController *presenter = rg_topPresenter((UIViewController *)self);
+    UIViewController *presenter = rg_topPresenter((UIViewController *)vc);
     [presenter presentViewController:popup animated:YES completion:nil];
 }
 
