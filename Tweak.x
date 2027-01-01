@@ -11,10 +11,7 @@
 
 static char kStateKey, kGlassKey, kStripKey, kFieldKey, kTintKey, kAllKey, kPlainKey, kPillKey, kTitleKey, kLowKey, kCrossKey, kInkKey, kWantKey, kPaintKey, kDullKey, kLooseKey, kHeadKey;
 static UIColor *SystemInkColor(void) {
-    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
-        (void)traits;
-        return RGSystemDark() ? UIColor.whiteColor : UIColor.blackColor;
-    }];
+    return UIColor.labelColor;
 }
 
 // What went wrong, for the diagnostics.
