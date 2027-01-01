@@ -56,7 +56,7 @@ static const CGFloat kEdge = 5;
     _text = [[UILabel alloc] initWithFrame:CGRectMake(h, 0, 325 - h - 14, h)];
     _text.text = t; _text.textAlignment = NSTextAlignmentCenter; _text.font = [UIFont systemFontOfSize:20]; _text.textColor = [UIColor colorWithWhite:1 alpha:.88]; _text.adjustsFontSizeToFitWidth = YES; _text.minimumScaleFactor = .7;
     [self addSubview:_text];
-    _knob = [[UIView alloc] initWithFrame:CGRectMake(kEdge, kEdge, k, k)]; _knob.backgroundColor = UIColor.whiteColor; _knob.layer.cornerRadius = k / 2;
+    _knob = [[UIView alloc] initWithFrame:CGRectMake(kEdge, kEdge, k, k)]; _knob.backgroundColor = RGSystemDark() ? UIColor.blackColor : UIColor.whiteColor; _knob.layer.cornerRadius = k / 2;
     UIImageView *i = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:n withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:27 weight:UIImageSymbolWeightMedium]]];
     i.tintColor = c; i.contentMode = UIViewContentModeCenter; i.frame = _knob.bounds; [_knob addSubview:i];
     [self addSubview:_knob];
