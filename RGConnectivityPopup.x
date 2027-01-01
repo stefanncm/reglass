@@ -249,27 +249,42 @@ static UIViewController *rg_topPresenter(UIViewController *fallback) {
     if (!targetView) return;
 
     for (UIGestureRecognizer *gr in targetView.gestureRecognizers) {
-        if ([gr.name isEqualToString:@"rg.cc.popup"]) return;
+        if ([gr.name isEqualToString:@"rg.cc.popup.tap"]) return;
     }
 
-    UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:vc action:@selector(rg_handlePopupPress:)];
-    press.name = @"rg.cc.popup";
-    press.minimumPressDuration = 0.25;
-    press.allowableMovement = 14.0;
-    [targetView addGestureRecognizer:press];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:vc action:@selector(rg_handlePopupTap:)];
+    tap.name = @"rg.cc.popup.tap";
+    tap.cancelsTouchesInView = YES;
+    tap.delegate = (id<UIGestureRecognizerDelegate>)vc;
+    [targetView addGestureRecognizer:tap];
 }
 
 %new
-- (void)rg_handlePopupPress:(UILongPressGestureRecognizer *)sender {
-    if (sender.state != UIGestureRecognizerStateBegan) return;
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    if (![gestureRecognizer.name isEqualToString:@"rg.cc.popup.tap"]) return YES;
+    if (!RGInHome || !RG.enabled || !RG.controlCenter) return NO;
+
+    UIView *view = gestureRecognizer.view;
+    if (!view) return NO;
+
+    CGPoint loc = [touch locationInView:view];
+    CGFloat h = CGRectGetHeight(view.bounds);
+    CGFloat w = CGRectGetWidth(view.bounds);
+    if (h < 44.0 || w < 44.0) return NO;
+
+    return loc.y >= h * 0.50;
+}
+
+%new
+- (void)rg_handlePopupTap:(UITapGestureRecognizer *)sender {
+    if (sender.state != UIGestureRecognizerStateEnded) return;
     if (!RG.enabled || !RG.controlCenter) return;
 
     UIView *view = sender.view;
     if (!view) return;
 
     CGPoint loc = [sender locationInView:view];
-    BOOL inPopupZone = (loc.x >= view.bounds.size.width * 0.55) || (CGRectGetWidth(view.bounds) < 90.0);
-    if (!inPopupZone) return;
+    if (loc.y < view.bounds.size.height * 0.50) return;
 
     RGGuardWorking();
 
@@ -277,29 +292,4 @@ static UIViewController *rg_topPresenter(UIViewController *fallback) {
     NSString *clsName = NSStringFromClass([vc class]);
     RGConnectivityPopupViewController *popup = [RGConnectivityPopupViewController new];
     popup.moduleTitle = rg_titleForClass(clsName);
-    popup.actions = rg_actionsForClass(clsName);
-    popup.moduleController = vc;
-    popup.modalPresentationStyle = UIModalPresentationOverFullScreen;
-    popup.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
-
-    UIViewController *presenter = rg_topPresenter((UIViewController *)vc);
-    [presenter presentViewController:popup animated:YES completion:nil];
-}
-
-%end
-
-%end
-
-void RGStartConnectivityPopup(void) {
-    if (!RGInHome || !RG.controlCenter) return;
-    RGGuardHomePart();
-
-    NSString *bundlePath = @"/System/Library/ControlCenter/Bundles/ConnectivityModule.bundle";
-    NSBundle *ccBundle = [NSBundle bundleWithPath:bundlePath];
-    if (ccBundle && ![ccBundle isLoaded]) {
-        [ccBundle load];
-    }
-    if (objc_getClass("CCUIConnectivityButtonViewController") != Nil) {
-        %init(RGConnectivityPopup);
-    }
-}
+    popup.actions
