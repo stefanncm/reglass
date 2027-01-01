@@ -292,4 +292,29 @@ static UIViewController *rg_topPresenter(UIViewController *fallback) {
     NSString *clsName = NSStringFromClass([vc class]);
     RGConnectivityPopupViewController *popup = [RGConnectivityPopupViewController new];
     popup.moduleTitle = rg_titleForClass(clsName);
-    popup.actions
+    popup.actions = rg_actionsForClass(clsName);
+    popup.moduleController = vc;
+    popup.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    popup.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+
+    UIViewController *presenter = rg_topPresenter((UIViewController *)vc);
+    [presenter presentViewController:popup animated:YES completion:nil];
+}
+
+%end
+
+%end
+
+void RGStartConnectivityPopup(void) {
+    if (!RGInHome || !RG.controlCenter) return;
+    RGGuardHomePart();
+
+    NSString *bundlePath = @"/System/Library/ControlCenter/Bundles/ConnectivityModule.bundle";
+    NSBundle *ccBundle = [NSBundle bundleWithPath:bundlePath];
+    if (ccBundle && ![ccBundle isLoaded]) {
+        [ccBundle load];
+    }
+    if (objc_getClass("CCUIConnectivityButtonViewController") != Nil) {
+        %init(RGConnectivityPopup);
+    }
+}
