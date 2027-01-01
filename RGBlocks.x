@@ -241,11 +241,12 @@ static UIControl *Round(UIView *button) { UIView *v = Ask(button, @"buttonView")
 - (void)openSettings:(NSString *)root {
     NSURL *url = [NSURL URLWithString:[@"App-prefs:root=" stringByAppendingString:root]];
     if (!url) { sLinkNote = [NSString stringWithFormat:@"settings URL invalid: %@", root]; return; }
-    UIApplication *app = UIApplication.sharedApplication;
-    if (![app respondsToSelector:@selector(openURL:options:completionHandler:)]) { sLinkNote = @"Settings URL opener unavailable"; return; }
-    [app openURL:url options:@{} completionHandler:^(BOOL success) {
-        sLinkNote = [NSString stringWithFormat:@"settings %@ %@", root, success ? @"opened" : @"failed"];
-    }];
+    Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+    SEL defaultWorkspace = NSSelectorFromString(@"defaultWorkspace"), open = NSSelectorFromString(@"openSensitiveURL:withOptions:");
+    id workspace = [workspaceClass respondsToSelector:defaultWorkspace] ? ((id (*)(id, SEL))objc_msgSend)(workspaceClass, defaultWorkspace) : nil;
+    if (![workspace respondsToSelector:open]) { sLinkNote = @"Settings deep-link opener unavailable"; return; }
+    BOOL success = ((BOOL (*)(id, SEL, id, id))objc_msgSend)(workspace, open, url, @{});
+    sLinkNote = [NSString stringWithFormat:@"settings %@ %@", root, success ? @"opened" : @"failed"];
 }
 - (BOOL)openSettingsForHit:(RGHit *)hit {
     UIViewController *container = Container(self.of.view);
