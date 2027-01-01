@@ -237,8 +237,8 @@ static inline UIColor *RGBorderColor(BOOL dark) {
 static inline BOOL RGSystemDark(void) {
  NSString *style = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), CFSTR("globalPreferences"));
  if (style) return [style isEqualToString:@"Dark"];
- // Fallback: nil means light mode
- return NO;
+ // iOS may not expose AppleInterfaceStyle to the process; use UIKit's current system appearance then.
+ return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
 }
 
 // RGGlass.m
