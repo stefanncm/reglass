@@ -69,6 +69,7 @@ void RGStartHome(void) {
     notify_register_dispatch(kRGUpdated, &token, dispatch_get_main_queue(), ^(int t) { RGLoadSettings(); if (sAllowed) { RGStartTaps(); RGRefreshHomeGlass(); RGRefreshLockClock(); RGRefreshIcons(); } });
     if (sAllowed) RGStartTaps();
     if (sAllowed) RGStartHomeGlass();
+	if (sAllowed) RGStartConnectivityPopup();
     if (sAllowed) RGStartPower();
     if (sAllowed) RGStartBlocks();
     if (sAllowed) RGStartEditor();

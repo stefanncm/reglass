@@ -142,6 +142,7 @@ extern BOOL RGInHome; // this process is SpringBoard
 
 // RGHomeGlass.x
 void RGStartHomeGlass(void);
+void RGStartConnectivityPopup(void);
 void RGRefreshHomeGlass(void); // after a settings change
 NSString *RGHomeGlassNote(void);
 

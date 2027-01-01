@@ -1,0 +1,299 @@
+// RGConnectivityPopup.x: iOS 27-style glass popup with real actions for ConnectivityModule.
+#import "RGShared.h"
+#import <objc/message.h>
+#import <objc/runtime.h>
+
+typedef NS_ENUM(NSInteger, RGPopupActionKind) {
+    RGPopupActionOpenPrefs,
+    RGPopupActionToggleOrAction,
+    RGPopupActionDismiss
+};
+
+@interface RGPopupActionItem : NSObject
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic) RGPopupActionKind kind;
+@property (nonatomic, copy) NSString *prefsURL;
+@end
+
+@implementation RGPopupActionItem
+@end
+
+@interface RGConnectivityPopupViewController : UIViewController
+@property (nonatomic, copy) NSString *moduleTitle;
+@property (nonatomic, copy) NSArray<RGPopupActionItem *> *actions;
+@property (nonatomic, weak) id moduleController;
+@property (nonatomic, strong) RGGlassView *glassView;
+@end
+
+@implementation RGConnectivityPopupViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.18];
+
+    BOOL dark = RGSystemDark();
+
+    RGGlassView *glass = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
+    glass.translatesAutoresizingMaskIntoConstraints = NO;
+    glass.corner = 28.0;
+    glass.solid = YES;
+    glass.strength = 1.0;
+    glass.keepsEdge = YES;
+    if (RG.borderTheme) {
+        glass.layer.borderWidth = RGBorderWidth();
+        glass.layer.borderColor = RGBorderColor(dark).CGColor;
+        glass.layer.cornerRadius = 28.0;
+        glass.layer.cornerCurve = kCACornerCurveContinuous;
+    }
+    [self.view addSubview:glass];
+    self.glassView = glass;
+
+    UIView *content = [UIView new];
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    content.backgroundColor = [UIColor clearColor];
+    [self.view addSubview:content];
+
+    UILabel *titleLabel = [UILabel new];
+    titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    titleLabel.text = self.moduleTitle ?: @"Connectivity";
+    titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    titleLabel.textColor = dark ? [UIColor whiteColor] : [UIColor labelColor];
+    [content addSubview:titleLabel];
+
+    UIStackView *stack = [UIStackView new];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 8.0;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:stack];
+
+    for (NSInteger i = 0; i < (NSInteger)self.actions.count; i++) {
+        RGPopupActionItem *item = self.actions[i];
+        UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+        btn.tag = i;
+        [btn setTitle:item.title forState:UIControlStateNormal];
+        [btn setTitleColor:(dark ? [UIColor whiteColor] : [UIColor labelColor]) forState:UIControlStateNormal];
+        btn.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+        btn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+        btn.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:(dark ? 0.10 : 0.35)];
+        btn.layer.cornerRadius = 14.0;
+        btn.layer.cornerCurve = kCACornerCurveContinuous;
+        btn.contentEdgeInsets = UIEdgeInsetsMake(12, 14, 12, 14);
+        [btn addTarget:self action:@selector(rg_actionTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [stack addArrangedSubview:btn];
+    }
+
+    [NSLayoutConstraint activateConstraints:@[
+        [content.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:24],
+        [content.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-24],
+        [content.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
+
+        [glass.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [glass.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+        [glass.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [glass.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+
+        [titleLabel.topAnchor constraintEqualToAnchor:content.topAnchor constant:18],
+        [titleLabel.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:18],
+        [titleLabel.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-18],
+
+        [stack.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:14],
+        [stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:16],
+        [stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-16],
+        [stack.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-18],
+    ]];
+
+    UITapGestureRecognizer *dismissTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rg_bgTapped:)];
+    dismissTap.cancelsTouchesInView = NO;
+    [self.view addGestureRecognizer:dismissTap];
+}
+
+- (void)rg_bgTapped:(UITapGestureRecognizer *)gr {
+    CGPoint pt = [gr locationInView:self.view];
+    if (!CGRectContainsPoint(self.glassView.frame, pt)) {
+        [self dismissViewControllerAnimated:YES completion:nil];
+    }
+}
+
+- (void)rg_openURLString:(NSString *)urlStr {
+    NSURL *url = [NSURL URLWithString:urlStr];
+    if (!url) return;
+    id app = [UIApplication sharedApplication];
+    SEL openSel = NSSelectorFromString(@"openSensitiveURL:withCompletionHandler:");
+    if ([app respondsToSelector:openSel]) {
+        void (*fn)(id, SEL, NSURL *, id) = (void (*)(id, SEL, NSURL *, id))objc_msgSend;
+        fn(app, openSel, url, nil);
+        return;
+    }
+    if ([app canOpenURL:url]) {
+        [app openURL:url options:@{} completionHandler:nil];
+    }
+}
+
+- (void)rg_triggerModuleAction:(id)target {
+    if (!target) return;
+    @try {
+        for (NSString *name in @[ @"buttonTapped:", @"_buttonTapped:", @"toggleState", @"_toggleState" ]) {
+            SEL sel = NSSelectorFromString(name);
+            if ([target respondsToSelector:sel]) {
+                NSMethodSignature *sig = [target methodSignatureForSelector:sel];
+                if (sig.numberOfArguments == 2) {
+                    ((void (*)(id, SEL))objc_msgSend)(target, sel);
+                } else if (sig.numberOfArguments == 3) {
+                    ((void (*)(id, SEL, id))objc_msgSend)(target, sel, nil);
+                }
+                return;
+            }
+        }
+    } @catch (NSException *e) {}
+}
+
+- (void)rg_actionTapped:(UIButton *)sender {
+    if (sender.tag < 0 || sender.tag >= (NSInteger)self.actions.count) return;
+    RGPopupActionItem *item = self.actions[sender.tag];
+    id target = self.moduleController;
+
+    [self dismissViewControllerAnimated:YES completion:^{
+        if (item.kind == RGPopupActionOpenPrefs && item.prefsURL.length > 0) {
+            [self rg_openURLString:item.prefsURL];
+        } else if (item.kind == RGPopupActionToggleOrAction) {
+            [self rg_triggerModuleAction:target];
+        }
+    }];
+}
+
+@end
+
+static RGPopupActionItem *rg_item(NSString *title, RGPopupActionKind kind, NSString *prefsURL) {
+    RGPopupActionItem *item = [RGPopupActionItem new];
+    item.title = title;
+    item.kind = kind;
+    item.prefsURL = prefsURL;
+    return item;
+}
+
+static NSArray<RGPopupActionItem *> *rg_actionsForClass(NSString *clsName) {
+    if ([clsName containsString:@"Wifi"]) {
+        return @[
+            rg_item(@"Toggle / Disconnect Wi-Fi", RGPopupActionToggleOrAction, nil),
+            rg_item(@"Open Wi-Fi Settings", RGPopupActionOpenPrefs, @"App-Prefs:root=WIFI"),
+            rg_item(@"Close", RGPopupActionDismiss, nil)
+        ];
+    }
+    if ([clsName containsString:@"Bluetooth"]) {
+        return @[
+            rg_item(@"Toggle / Disconnect Bluetooth", RGPopupActionToggleOrAction, nil),
+            rg_item(@"Open Bluetooth Settings", RGPopupActionOpenPrefs, @"App-Prefs:root=Bluetooth"),
+            rg_item(@"Close", RGPopupActionDismiss, nil)
+        ];
+    }
+    if ([clsName containsString:@"AirDrop"]) {
+        return @[
+            rg_item(@"Cycle AirDrop Mode", RGPopupActionToggleOrAction, nil),
+            rg_item(@"Open General / AirDrop", RGPopupActionOpenPrefs, @"App-Prefs:root=General"),
+            rg_item(@"Close", RGPopupActionDismiss, nil)
+        ];
+    }
+    if ([clsName containsString:@"Hotspot"]) {
+        return @[
+            rg_item(@"Toggle Personal Hotspot", RGPopupActionToggleOrAction, nil),
+            rg_item(@"Open Personal Hotspot Settings", RGPopupActionOpenPrefs, @"App-Prefs:root=INTERNET_TETHERING"),
+            rg_item(@"Close", RGPopupActionDismiss, nil)
+        ];
+    }
+    return @[
+        rg_item(@"Toggle Module", RGPopupActionToggleOrAction, nil),
+        rg_item(@"Close", RGPopupActionDismiss, nil)
+    ];
+}
+
+static NSString *rg_titleForClass(NSString *clsName) {
+    if ([clsName containsString:@"Wifi"])      return @"Wi-Fi";
+    if ([clsName containsString:@"Bluetooth"]) return @"Bluetooth";
+    if ([clsName containsString:@"AirDrop"])   return @"AirDrop";
+    if ([clsName containsString:@"Hotspot"])   return @"Personal Hotspot";
+    return @"Connectivity";
+}
+
+static UIViewController *rg_topPresenter(UIViewController *fallback) {
+    UIViewController *root = fallback;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        UIWindowScene *ws = (UIWindowScene *)scene;
+        for (UIWindow *w in ws.windows) {
+            if (w.isKeyWindow && w.rootViewController) {
+                root = w.rootViewController;
+                break;
+            }
+        }
+    }
+    while (root.presentedViewController) {
+        root = root.presentedViewController;
+    }
+    return root;
+}
+
+%group RGConnectivityPopup
+
+%hook CCUIConnectivityButtonViewController
+
+- (void)viewDidLoad {
+    %orig;
+    if (!RGInHome || !RG.enabled || !RG.controlCenter) return;
+
+    UIView *targetView = [self respondsToSelector:@selector(view)] ? [self view] : nil;
+    if (!targetView) return;
+
+    for (UIGestureRecognizer *gr in targetView.gestureRecognizers) {
+        if ([gr.name isEqualToString:@"rg.cc.popup"]) return;
+    }
+
+    UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(rg_handlePopupPress:)];
+    press.name = @"rg.cc.popup";
+    press.minimumPressDuration = 0.25;
+    press.allowableMovement = 14.0;
+    [targetView addGestureRecognizer:press];
+}
+
+%new
+- (void)rg_handlePopupPress:(UILongPressGestureRecognizer *)sender {
+    if (sender.state != UIGestureRecognizerStateBegan) return;
+    if (!RG.enabled || !RG.controlCenter) return;
+
+    UIView *view = sender.view;
+    if (!view) return;
+
+    CGPoint loc = [sender locationInView:view];
+    BOOL inPopupZone = (loc.x >= view.bounds.size.width * 0.55) || (CGRectGetWidth(view.bounds) < 90.0);
+    if (!inPopupZone) return;
+
+    RGGuardWorking();
+
+    NSString *clsName = NSStringFromClass([self class]);
+    RGConnectivityPopupViewController *popup = [RGConnectivityPopupViewController new];
+    popup.moduleTitle = rg_titleForClass(clsName);
+    popup.actions = rg_actionsForClass(clsName);
+    popup.moduleController = self;
+    popup.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    popup.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+
+    UIViewController *presenter = rg_topPresenter((UIViewController *)self);
+    [presenter presentViewController:popup animated:YES completion:nil];
+}
+
+%end
+
+%end
+
+void RGStartConnectivityPopup(void) {
+    if (!RGInHome || !RG.controlCenter) return;
+    RGGuardHomePart();
+
+    NSString *bundlePath = @"/System/Library/ControlCenter/Bundles/ConnectivityModule.bundle";
+    NSBundle *ccBundle = [NSBundle bundleWithPath:bundlePath];
+    if (ccBundle && ![ccBundle isLoaded]) {
+        [ccBundle load];
+    }
+    if (objc_getClass("CCUIConnectivityButtonViewController") != Nil) {
+        %init(RGConnectivityPopup);
+    }
+}
