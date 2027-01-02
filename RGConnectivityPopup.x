@@ -93,15 +93,24 @@ static void rg_scheduleNativePopupStyle(UIViewController *controller) {
         if (strongController) rg_styleNativePopup(strongController);
     });
 }
+static void RGLogControllerChain(UIViewController *vc) {
+    if (!vc) return;
 
+    Class cls = object_getClass(vc);
+    NSMutableString *chain = [NSMutableString stringWithFormat:
+        @"[ReGlass] Controller: %@", NSStringFromClass(cls)];
+
+    for (Class parent = class_getSuperclass(cls);
+         parent;
+         parent = class_getSuperclass(parent)) {
+        [chain appendFormat:@" -> %@", NSStringFromClass(parent)];
+    }
+
+    NSLog(@"%@", chain);
+}
 %group RGNativeConnectivityPopup
 
 %hook CCUIConnectivityWiFiViewController
-- (void)viewDidLayoutSubviews { %orig; rg_scheduleNativePopupStyle((UIViewController *)self); }
-- (void)viewDidAppear:(BOOL)animated { %orig; rg_scheduleNativePopupStyle((UIViewController *)self); }
-%end
-
-%hook CCUIConnectivityBluetoothViewController
 - (void)viewDidLayoutSubviews { %orig; rg_scheduleNativePopupStyle((UIViewController *)self); }
 - (void)viewDidAppear:(BOOL)animated { %orig; rg_scheduleNativePopupStyle((UIViewController *)self); }
 %end
@@ -110,10 +119,6 @@ static void rg_scheduleNativePopupStyle(UIViewController *controller) {
 - (void)viewDidLayoutSubviews {
     %orig;
     if (rg_isAirDropMenu((UIViewController *)self)) rg_scheduleNativePopupStyle((UIViewController *)self);
-}
-- (void)viewDidAppear:(BOOL)animated {
-    %orig;
-    RGLogControllerChain(self);
 }
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
