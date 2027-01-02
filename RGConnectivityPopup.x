@@ -118,7 +118,21 @@ static void rg_scheduleNativePopupStyle(UIViewController *controller) {
 %end
 
 %end
+static void RGLogControllerChain(UIViewController *vc) {
+    if (!vc) return;
 
+    Class cls = object_getClass(vc);
+    NSMutableString *chain = [NSMutableString stringWithFormat:
+        @"[ReGlass] Controller: %@", NSStringFromClass(cls)];
+
+    for (Class parent = class_getSuperclass(cls);
+         parent;
+         parent = class_getSuperclass(parent)) {
+        [chain appendFormat:@" -> %@", NSStringFromClass(parent)];
+    }
+
+    NSLog(@"%@", chain);
+}
 void RGStartConnectivityPopup(void) {
     if (!RGInHome || !RG.enabled || !RG.controlCenter) return;
     RGGuardHomePart();
@@ -130,4 +144,7 @@ void RGStartConnectivityPopup(void) {
     BOOL bluetooth = objc_getClass("CCUIConnectivityBluetoothViewController") != Nil;
     BOOL menu = objc_getClass("CCUIMenuModuleViewController") != Nil;
     if (wifi || bluetooth || menu) %init(RGNativeConnectivityPopup);
+    - (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    RGLogControllerChain(self);
 }

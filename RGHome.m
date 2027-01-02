@@ -71,7 +71,6 @@ void RGStartHome(void) {
     if (sAllowed) RGStartHomeGlass();
     if (sAllowed) RGStartPower();
     if (sAllowed) RGStartBlocks();
-    if (sAllowed) RGStartConnectivityPopup();
     if (sAllowed && RG.controlCenter) RGStartConnectivityPopup();
     if (sAllowed) RGStartEditor();
     if (sAllowed) RGStartLockClock();
