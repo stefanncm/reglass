@@ -127,8 +127,6 @@ static void RGLogControllerChain(UIViewController *vc) {
 %end
 
 %end
-
-    NSLog(@"%@", chain);
 }
 void RGStartConnectivityPopup(void) {
     if (!RGInHome || !RG.enabled || !RG.controlCenter) return;
