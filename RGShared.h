@@ -451,5 +451,3 @@ NSString *RGKeyboardNote(void); // for the diagnostics
 
 // RGText.x
 void RGStartText(void);
-
-@end
