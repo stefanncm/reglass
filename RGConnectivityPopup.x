@@ -127,18 +127,6 @@ static void RGLogControllerChain(UIViewController *vc) {
 %end
 
 %end
-static void RGLogControllerChain(UIViewController *vc) {
-    if (!vc) return;
-
-    Class cls = object_getClass(vc);
-    NSMutableString *chain = [NSMutableString stringWithFormat:
-        @"[ReGlass] Controller: %@", NSStringFromClass(cls)];
-
-    for (Class parent = class_getSuperclass(cls);
-         parent;
-         parent = class_getSuperclass(parent)) {
-        [chain appendFormat:@" -> %@", NSStringFromClass(parent)];
-    }
 
     NSLog(@"%@", chain);
 }
