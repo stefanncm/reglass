@@ -162,6 +162,10 @@ static __weak NSArray *sDropMenu; static __weak UIViewController *sDropHost; sta
 static id Drop(void) { static id one; if (!one) one = [NSClassFromString(@"SFAirDropDiscoveryController") new]; return one; }
 static long long DropMode(void) { id d = Drop(); SEL s = NSSelectorFromString(@"discoverableMode"); return [d respondsToSelector:s] ? ((long long (*)(id, SEL))objc_msgSend)(d, s) : -1; }
 static BOOL sDropPicked;
+static id IvarObject(id object, const char *name) {
+    Ivar ivar = object ? class_getInstanceVariable(object_getClass(object), name) : NULL;
+    return ivar ? object_getIvar(object, ivar) : nil;
+}
 static void PickedDrop(NSUInteger k) {   // 0 receiving off, 1 contacts only, 2 everyone: the order of the menu
     long long before = DropMode(); if (before < 0) { sLinkNote = @"airdrop: no controller"; return; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ TRY({
@@ -277,13 +281,15 @@ static UIControl *Round(UIView *button) { UIView *v = Ask(button, @"buttonView")
     UIViewController *container = Container(self.of.view);
     if (!Yes(container, @"isExpanded") || hit.tapPoint.y < CGRectGetHeight(hit.bounds) * .5) return NO;
     UIViewController *controller = [self controller:(int)hit.tag];
-    SEL present = NSSelectorFromString(@"presentMenuModule");
-    if (![controller respondsToSelector:present]) {
+    id manager = IvarObject(controller, "_clickPresentationInteractionManager");
+    id interaction = IvarObject(manager, "_clickPresentationInteraction");
+    SEL present = NSSelectorFromString(@"present");
+    if (![interaction respondsToSelector:present]) {
         sLinkNote = [NSString stringWithFormat:@"%@ detail popup unavailable", hit.tag == RGWifi ? @"Wi-Fi" : @"Bluetooth"];
         return YES;
     }
-    ((void (*)(id, SEL))objc_msgSend)(controller, present);
-    sLinkNote = [NSString stringWithFormat:@"%@ detail popup opened", hit.tag == RGWifi ? @"Wi-Fi" : @"Bluetooth"];
+    ((void (*)(id, SEL))objc_msgSend)(interaction, present);
+    sLinkNote = [NSString stringWithFormat:@"%@ native detail popup requested", hit.tag == RGWifi ? @"Wi-Fi" : @"Bluetooth"];
     return YES;
 }
 // The hotspot can only be used with cellular data. iOS's button looks at that when the panel is opened, and stayed grey when the data was
