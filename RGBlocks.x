@@ -268,7 +268,12 @@ static UIControl *Round(UIView *button) { UIView *v = Ask(button, @"buttonView")
     return inText || lowerHalf;
 }
 - (void)tapped:(UIControl *)hit {   // beside the round button: the same as on it
-    if ([self openSettingsForHit:(RGHit *)hit]) return;
+    RGHit *rHit = [hit isKindOfClass:RGHit.class] ? (RGHit *)hit : nil;
+    if (rHit && [self shouldOpenPopupForHit:rHit]) {
+        id modCtrl = [self controller:(int)rHit.tag] ?: self.of;
+        RGPresentConnectivityPopupForIndex((int)rHit.tag, modCtrl, self.of);
+        return;
+    }
     if (hit.tag == RGVpn) { [self vpn]; return; }
     UIControl *b = Round([self button:(int)hit.tag]); if (!b.enabled && hit.tag == RGSpot) [self freshen];
     if (!b.enabled) return;
