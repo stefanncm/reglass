@@ -452,28 +452,4 @@ NSString *RGKeyboardNote(void); // for the diagnostics
 // RGText.x
 void RGStartText(void);
 
-// Border thickness from slider: 1x at left (0.5pt), 5x at right (2.5pt)
-static inline CGFloat RGBorderWidth(void) {
- CGFloat base = 1.5 / UIScreen.mainScreen.scale; // 0.5pt on 3x — the original thin border
- return base * (1.0 + RG.borderWidth * 4.0); // slider 0%=1x, 100%=5x
-}
-
-// Border color for Solid Borders mode: user-chosen color per light/dark.
-// Always use RGSystemDark() for the argument so the colour follows the system-wide
-// light/dark setting, not a view that overrides its interface style (CC, Clock, power-off).
-static inline UIColor *RGBorderColor(BOOL dark) {
- int c = dark ? RG.borderColorDark : RG.borderColorLight;
- return [UIColor colorWithRed:(c >> 16 & 255) / 255.f green:(c >> 8 & 255) / 255.f blue:(c & 255) / 255.f alpha:1];
-}
-
-// System-wide dark mode: reads the actual system preference, not any view or screen trait.
-// Apps like Clock, CC and power-off override their window to dark, which can also affect
-// UIScreen.mainScreen.traitCollection. Reading the preference directly is immune to that.
-static inline BOOL RGSystemDark(void) {
- NSString *style = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), CFSTR("globalPreferences"));
- if (style) return [style isEqualToString:@"Dark"];
- // iOS may not expose AppleInterfaceStyle to the process; use UIKit's current system appearance then.
- return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-}
-
 @end
