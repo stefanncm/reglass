@@ -410,63 +410,6 @@ static void rg_presentPopupForController(id vc, UIGestureRecognizer *sender) {
 
 %end
 
-// AirDrop uses CCUIMenuModuleViewController rather than the Wi-Fi/Bluetooth
-// connectivity subcontrollers. Keep the native menu items and actions intact,
-// but put the same RegGlass material behind the menu so it visually belongs to
-// the Control Center design.
-static char kRGAirDropMenuGlass;
-
-static void rg_styleAirDropMenu(UIViewController *controller) {
-    if (!controller || !controller.isViewLoaded || !RGInHome || !RG.enabled || !RG.controlCenter) return;
-
-    UIView *view = controller.view;
-    RGGlassView *glass = objc_getAssociatedObject(controller, &kRGAirDropMenuGlass);
-    if (!glass) {
-        glass = [[RGGlassView alloc] initWithStyle:RGStyleGlass];
-        glass.translatesAutoresizingMaskIntoConstraints = YES;
-        glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        glass.corner = 26.0;
-        glass.solid = YES;
-        glass.strength = 1.0;
-        glass.keepsEdge = YES;
-        if (RG.borderTheme) {
-            BOOL dark = RGSystemDark();
-            glass.layer.borderWidth = RGBorderWidth();
-            glass.layer.borderColor = RGBorderColor(dark).CGColor;
-            glass.layer.cornerRadius = 26.0;
-            glass.layer.cornerCurve = kCACornerCurveContinuous;
-        }
-        objc_setAssociatedObject(controller, &kRGAirDropMenuGlass, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-
-    if (glass.superview != view) {
-        [glass removeFromSuperview];
-        [view insertSubview:glass atIndex:0];
-    }
-    glass.frame = view.bounds;
-    view.backgroundColor = UIColor.clearColor;
-    view.layer.cornerRadius = 26.0;
-    view.layer.cornerCurve = kCACornerCurveContinuous;
-    view.clipsToBounds = YES;
-}
-
-%group RGAirDropMenuGlass
-%hook CCUIMenuModuleViewController
-- (void)viewDidLoad {
-    %orig;
-    rg_styleAirDropMenu((UIViewController *)self);
-}
-- (void)viewDidLayoutSubviews {
-    %orig;
-    rg_styleAirDropMenu((UIViewController *)self);
-}
-- (void)viewDidAppear:(BOOL)animated {
-    %orig;
-    rg_styleAirDropMenu((UIViewController *)self);
-}
-%end
-%end
-
 void RGStartConnectivityPopup(void) {
     if (!RGInHome || !RG.controlCenter) return;
     RGGuardHomePart();
@@ -482,9 +425,6 @@ void RGStartConnectivityPopup(void) {
     if (objc_getClass("CCUIConnectivityWiFiViewController") != Nil &&
         objc_getClass("CCUIConnectivityBluetoothViewController") != Nil) {
         %init(RGConnectivitySubcontrollers);
-    }
-    if (objc_getClass("CCUIMenuModuleViewController") != Nil) {
-        %init(RGAirDropMenuGlass);
     }
 }
 #if defined(__cplusplus)
