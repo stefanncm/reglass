@@ -133,10 +133,10 @@ Maintainer: stefanncm
 Installed-Size: 3256
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
 Filename: debs/Reglass_0.3.85_rootless_iphoneos-arm64.deb
-Size: 1341790
-MD5sum: d6f7e41e6a6d68ebd425fb786f42dfac
-SHA1: 72ec83908fa5c26224e01e5b072994edd04d47d5
-SHA256: 0f272dc2bc254502caa1e2ef37a7ef5ffb870ab41931c41496b75834c0db4e4f
+Size: 1343118
+MD5sum: e3520ebee72ec6a4fac908479bcbf493
+SHA1: 71ea5568b3e25e6d5d034d36925fbd342c68d429
+SHA256: f5d7caca95b65240fcf9a38b534a1a65033d77cd5b9655747b59cc1d9f134ac9
 Section: Tweaks
 Description: The iOS 27 look inside your apps: glass tab bars, buttons and toolbars, menus, pop-ups, switches and sliders. Early test version for iOS 15.0 - 17.3.1, so far only tested on 17.3.1.
 Author: stefanncm
@@ -149,10 +149,10 @@ Maintainer: stefanncm
 Installed-Size: 3256
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.4)
 Filename: debs/Reglass_0.3.85_roothide_iphoneos-arm64e.deb
-Size: 1341446
-MD5sum: cc5ff1ed3e6f371f18043dbc557e5b07
-SHA1: c71a4a1d359ebe34c8f7439f8b7abccdb55def76
-SHA256: 27e296aec9482cf24bf4868e3de37e9aee61252f26d53df52c34088b7c8ad513
+Size: 1342782
+MD5sum: 6b37d6b884131fdf31103ee2ab010518
+SHA1: f4470e8db4c43551aebe625efbbb012285eb7f2e
+SHA256: ceaba9edc683958c268eb6d2cad847576de62dec011f0a57268eca1dc354a57f
 Section: Tweaks
 Description: The iOS 27 look inside your apps: glass tab bars, buttons and toolbars, menus, pop-ups, switches and sliders. Early test version for iOS 15.0 - 17.3.1, so far only tested on 17.3.1.
 Author: stefanncm
