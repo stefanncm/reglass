@@ -171,6 +171,7 @@ static void PickedDrop(NSUInteger k) {   // 0 receiving off, 1 contacts only, 2 
         for (NSNumber *t in @[ @.1, @.6, @1.5 ]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(t.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ sLinkNote = [NSString stringWithFormat:@"airdrop: picked %d, was %lld, iOS made it %lld, now %lld", (int)k, before, after, DropMode()]; Changed(); });
     }); });
 }
+extern void RGPresentConnectivityPopupForIndex(int linkIndex, id moduleController, UIViewController *presenter);
 
 @interface RGLinks : NSObject
 @property (nonatomic, weak) UIViewController *of;
@@ -238,36 +239,23 @@ static UIControl *Round(UIView *button) { UIView *v = Ask(button, @"buttonView")
 }
 - (void)vpn { TRY(TapVPN()); }
 - (void)open { UIViewController *c = Container(self.of.view); SEL s = NSSelectorFromString(@"expandModule"); if ([c respondsToSelector:s] && !Yes(c, @"isExpanded")) { [[UIImpactFeedbackGenerator new] impactOccurred]; ((void (*)(id, SEL))objc_msgSend)(c, s); } }
-- (void)openSettings:(NSString *)root {
-    NSURL *url = [NSURL URLWithString:[@"App-prefs:root=" stringByAppendingString:root]];
-    if (!url) { sLinkNote = [NSString stringWithFormat:@"settings URL invalid: %@", root]; return; }
-    UIApplication *app = UIApplication.sharedApplication;
-    if (![app respondsToSelector:@selector(openURL:options:completionHandler:)]) { sLinkNote = @"Settings URL opener unavailable"; return; }
-    [app openURL:url options:@{} completionHandler:^(BOOL success) {
-        sLinkNote = [NSString stringWithFormat:@"settings %@ %@", root, success ? @"opened" : @"failed"];
-    }];
-}
-- (BOOL)openSettingsForHit:(RGHit *)hit {
+- (BOOL)shouldOpenPopupForHit:(RGHit *)hit {
     UIViewController *container = Container(self.of.view);
     if (!Yes(container, @"isExpanded")) return NO;
-    NSString *root = nil;
     switch ((int)hit.tag) {
         case RGWifi:
-        case RGCell:
+        case RGDrop:
         case RGBlue: {
             CGPoint point = [hit convertPoint:hit.tapPoint toView:hit.superview];
             CGRect text = CGRectUnion(_title[hit.tag].frame, _state[hit.tag].frame);
-            if (CGRectContainsPoint(CGRectInset(text, -8, -8), point))
-                root = hit.tag == RGWifi ? @"WIFI" : hit.tag == RGCell ? @"MOBILE_DATA" : @"Bluetooth";
-            break;
+            return CGRectContainsPoint(CGRectInset(text, -8, -8), point);
         }
         case RGSpot:
-            if (hit.tapPoint.x >= CGRectGetWidth(hit.bounds) * .66) root = @"INTERNET_TETHERING";
-            break;
-        case RGVpn:
-            if (hit.tapPoint.x >= CGRectGetWidth(hit.bounds) * .66) root = @"General&path=VPN";
-            break;
+            return hit.tapPoint.x >= CGRectGetWidth(hit.bounds) * .66;
+        default:
+            return NO;
     }
+}
     if (!root) return NO;
     [self openSettings:root];
     return YES;
@@ -288,14 +276,18 @@ static UIControl *Round(UIView *button) { UIView *v = Ask(button, @"buttonView")
     });
 }
 - (void)tapped:(UIControl *)hit {   // beside the round button: the same as on it
-    if ([self openSettingsForHit:(RGHit *)hit]) return;
+    RGHit *rHit = [hit isKindOfClass:RGHit.class] ? (RGHit *)hit : nil;
+    if (rHit && [self shouldOpenPopupForHit:rHit]) {
+        id modCtrl = [self controller:(int)rHit.tag] ?: self.of;
+        RGPresentConnectivityPopupForIndex((int)rHit.tag, modCtrl, self.of);
+        return;
+    }
     if (hit.tag == RGVpn) { [self vpn]; return; }
     UIControl *b = Round([self button:(int)hit.tag]); if (!b.enabled && hit.tag == RGSpot) [self freshen];
     if (!b.enabled) return;
     UIControlEvents e = b.allControlEvents & (UIControlEventTouchUpInside | UIControlEventPrimaryActionTriggered);
     TRY([b sendActionsForControlEvents:e ?: UIControlEventTouchUpInside]);
 }
-
 // As on iOS 27: the bars of the signal on the one for cellular data, and a line through the hotspot while it is off. iOS 17's own sign stays
 // where there is none of that name, and while cellular data is off.
 static char kSign;

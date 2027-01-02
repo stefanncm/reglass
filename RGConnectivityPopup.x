@@ -427,12 +427,51 @@ void RGStartConnectivityPopup(void) {
         %init(RGConnectivitySubcontrollers);
     }
 }
+
+static NSString *rg_classNameForLinkIndex(int linkIndex) {
+    switch (linkIndex) {
+        case 1: return @"CCUIConnectivityWiFiViewController";
+        case 2: return @"CCUIConnectivityAirDropViewController";
+        case 4: return @"CCUIConnectivityBluetoothViewController";
+        case 5: return @"CCUIConnectivityHotspotViewController";
+        default: return @"CCUIConnectivityButtonViewController";
+    }
+}
+
 #if defined(__cplusplus)
 extern "C" {
 #endif
 
 void RGPresentConnectivityPopupForIndex(int linkIndex, id moduleController, UIViewController *presenter) {
-    // Present your custom popup for RGWifi (1), RGDrop (2), RGBlue (4), RGSpot (5)
+    void (^presentBlock)(void) = ^{
+        if (!RG.enabled || !RG.controlCenter) return;
+        if (linkIndex != 1 && linkIndex != 2 && linkIndex != 4 && linkIndex != 5) return;
+
+        NSString *clsName = moduleController ? NSStringFromClass([moduleController class]) : rg_classNameForLinkIndex(linkIndex);
+        if ([clsName isEqualToString:@"CCUIConnectivityButtonViewController"]) {
+            clsName = rg_classNameForLinkIndex(linkIndex);
+        }
+
+        RGConnectivityPopupViewController *popup = [RGConnectivityPopupViewController new];
+        popup.moduleTitle = rg_titleForClass(clsName);
+        popup.actions = rg_actionsForClass(clsName);
+        popup.moduleController = moduleController;
+        popup.modalPresentationStyle = UIModalPresentationOverFullScreen;
+        popup.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+
+        UIViewController *host = rg_topPresenter(presenter);
+        if (!host) return;
+        if (host.presentedViewController) {
+            host = host.presentedViewController;
+        }
+        [host presentViewController:popup animated:YES completion:nil];
+    };
+
+    if ([NSThread isMainThread]) {
+        presentBlock();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), presentBlock);
+    }
 }
 
 #if defined(__cplusplus)
