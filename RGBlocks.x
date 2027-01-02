@@ -272,6 +272,20 @@ static UIControl *Round(UIView *button) { UIView *v = Ask(button, @"buttonView")
     [self openSettings:root];
     return YES;
 }
+- (BOOL)openDetailsForHit:(RGHit *)hit {
+    if (hit.tag != RGWifi && hit.tag != RGBlue) return NO;
+    UIViewController *container = Container(self.of.view);
+    if (!Yes(container, @"isExpanded") || hit.tapPoint.y < CGRectGetHeight(hit.bounds) * .5) return NO;
+    UIViewController *controller = [self controller:(int)hit.tag];
+    SEL present = NSSelectorFromString(@"presentMenuModule");
+    if (![controller respondsToSelector:present]) {
+        sLinkNote = [NSString stringWithFormat:@"%@ detail popup unavailable", hit.tag == RGWifi ? @"Wi-Fi" : @"Bluetooth"];
+        return YES;
+    }
+    ((void (*)(id, SEL))objc_msgSend)(controller, present);
+    sLinkNote = [NSString stringWithFormat:@"%@ detail popup opened", hit.tag == RGWifi ? @"Wi-Fi" : @"Bluetooth"];
+    return YES;
+}
 // The hotspot can only be used with cellular data. iOS's button looks at that when the panel is opened, and stayed grey when the data was
 // switched on in the open panel (0.3.35). So it is made to look again, the same way as when it is opened.
 - (void)freshen {
@@ -288,6 +302,7 @@ static UIControl *Round(UIView *button) { UIView *v = Ask(button, @"buttonView")
     });
 }
 - (void)tapped:(UIControl *)hit {   // beside the round button: the same as on it
+    if ([self openDetailsForHit:(RGHit *)hit]) return;
     if ([self openSettingsForHit:(RGHit *)hit]) return;
     if (hit.tag == RGVpn) { [self vpn]; return; }
     UIControl *b = Round([self button:(int)hit.tag]); if (!b.enabled && hit.tag == RGSpot) [self freshen];
