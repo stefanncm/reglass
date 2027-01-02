@@ -9,8 +9,6 @@
 #import <spawn.h>
 #import <sys/wait.h>
 #import <dlfcn.h>
-extern void RGPresentConnectivityPopupForIndex(int linkIndex, id moduleController, UIViewController *presenter);
-
 
 static NSString *sFailed;
 #define TRY(...) @try { __VA_ARGS__; } @catch (NSException *e) { sFailed = [NSString stringWithFormat:@"%@ %@", e.name, e.reason]; }
@@ -240,6 +238,40 @@ static UIControl *Round(UIView *button) { UIView *v = Ask(button, @"buttonView")
 }
 - (void)vpn { TRY(TapVPN()); }
 - (void)open { UIViewController *c = Container(self.of.view); SEL s = NSSelectorFromString(@"expandModule"); if ([c respondsToSelector:s] && !Yes(c, @"isExpanded")) { [[UIImpactFeedbackGenerator new] impactOccurred]; ((void (*)(id, SEL))objc_msgSend)(c, s); } }
+- (void)openSettings:(NSString *)root {
+    NSURL *url = [NSURL URLWithString:[@"App-prefs:root=" stringByAppendingString:root]];
+    if (!url) { sLinkNote = [NSString stringWithFormat:@"settings URL invalid: %@", root]; return; }
+    UIApplication *app = UIApplication.sharedApplication;
+    if (![app respondsToSelector:@selector(openURL:options:completionHandler:)]) { sLinkNote = @"Settings URL opener unavailable"; return; }
+    [app openURL:url options:@{} completionHandler:^(BOOL success) {
+        sLinkNote = [NSString stringWithFormat:@"settings %@ %@", root, success ? @"opened" : @"failed"];
+    }];
+}
+- (BOOL)openSettingsForHit:(RGHit *)hit {
+    UIViewController *container = Container(self.of.view);
+    if (!Yes(container, @"isExpanded")) return NO;
+    NSString *root = nil;
+    switch ((int)hit.tag) {
+        case RGWifi:
+        case RGCell:
+        case RGBlue: {
+            CGPoint point = [hit convertPoint:hit.tapPoint toView:hit.superview];
+            CGRect text = CGRectUnion(_title[hit.tag].frame, _state[hit.tag].frame);
+            if (CGRectContainsPoint(CGRectInset(text, -8, -8), point))
+                root = hit.tag == RGWifi ? @"WIFI" : hit.tag == RGCell ? @"MOBILE_DATA" : @"Bluetooth";
+            break;
+        }
+        case RGSpot:
+            if (hit.tapPoint.x >= CGRectGetWidth(hit.bounds) * .66) root = @"INTERNET_TETHERING";
+            break;
+        case RGVpn:
+            if (hit.tapPoint.x >= CGRectGetWidth(hit.bounds) * .66) root = @"General&path=VPN";
+            break;
+    }
+    if (!root) return NO;
+    [self openSettings:root];
+    return YES;
+}
 // The hotspot can only be used with cellular data. iOS's button looks at that when the panel is opened, and stayed grey when the data was
 // switched on in the open panel (0.3.35). So it is made to look again, the same way as when it is opened.
 - (void)freshen {
@@ -255,25 +287,8 @@ static UIControl *Round(UIView *button) { UIView *v = Ask(button, @"buttonView")
         RGLinks *l = me; if (Round([l button:RGCell]).selected && !Round([l button:RGSpot]).enabled) { [l freshen]; [l write]; }
     });
 }
-- (BOOL)shouldOpenPopupForHit:(RGHit *)hit {
-    if (!On() || !hit) return NO;
-    int tag = (int)hit.tag;
-    if (tag != RGWifi && tag != RGBlue && tag != RGDrop && tag != RGSpot) return NO;
-    CGFloat h = CGRectGetHeight(hit.bounds);
-    if (h < 44.0) return NO;
-    CGPoint point = [hit convertPoint:hit.tapPoint toView:hit.superview];
-    CGRect text = CGRectUnion(_title[tag].frame, _state[tag].frame);
-    BOOL inText = !CGRectIsEmpty(text) && CGRectContainsPoint(CGRectInset(text, -12, -12), point);
-    BOOL lowerHalf = hit.tapPoint.y >= h * 0.50;
-    return inText || lowerHalf;
-}
 - (void)tapped:(UIControl *)hit {   // beside the round button: the same as on it
-    RGHit *rHit = [hit isKindOfClass:RGHit.class] ? (RGHit *)hit : nil;
-    if (rHit && [self shouldOpenPopupForHit:rHit]) {
-        id modCtrl = [self controller:(int)rHit.tag] ?: self.of;
-        RGPresentConnectivityPopupForIndex((int)rHit.tag, modCtrl, self.of);
-        return;
-    }
+    if ([self openSettingsForHit:(RGHit *)hit]) return;
     if (hit.tag == RGVpn) { [self vpn]; return; }
     UIControl *b = Round([self button:(int)hit.tag]); if (!b.enabled && hit.tag == RGSpot) [self freshen];
     if (!b.enabled) return;

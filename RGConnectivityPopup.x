@@ -427,3 +427,14 @@ void RGStartConnectivityPopup(void) {
         %init(RGConnectivitySubcontrollers);
     }
 }
+#if defined(__cplusplus)
+extern "C" {
+#endif
+
+void RGPresentConnectivityPopupForIndex(int linkIndex, id moduleController, UIViewController *presenter) {
+    // Present your custom popup for RGWifi (1), RGDrop (2), RGBlue (4), RGSpot (5)
+}
+
+#if defined(__cplusplus)
+}
+#endif
