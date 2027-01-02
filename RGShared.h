@@ -151,16 +151,6 @@ void RGStartControls(void);
 NSString *RGDescribeSlider(UISlider *s);
 void RGRefreshControls(UIView *v); // after a settings change
 
-// RGChoices.x
-void RGStartChoices(void);
-void RGRefreshChoices(UIView *v);
-void RGChoicesSmall(BOOL small); // Years, Months ... in Photos: small together with the tab bar
-void RGTabsGrow(void); // Tweak.x: tapped, both come back
-// Tweak.x: takes the touches of a small bar. Held, it shows a menu with the two switches this app has for it.
-@interface RGCircle : UIControl
-@end
-NSString *RGChoiceNote(UISegmentedControl *s); // for the diagnostics
-
 // RGMenus.x
 void RGStartMenus(void); // in SpringBoard: the menu of an app icon
 NSString *RGMenuRowNote(void); // for the diagnostics
@@ -267,21 +257,6 @@ typedef NS_ENUM(int, RGStyle) { RGStyleGlass, RGStyleStrip };
 #define kRGState "com.stefanncm.reglass.state"
 #define kRGBorder "com.stefanncm.reglass.border"
 #define kRGAsk "com.stefanncm.reglass.ask" // app -> SpringBoard: a switch was changed in the menu of the small bar
-
-typedef struct {
- int tabTap; // how strong a tab is felt under the sliding finger
- BOOL clockSolid, enabled, tabBars, navBars, toolbars, searchBars, lists, controls, menus, alerts, share, sheets, textMenu, keyboard, hideWebBar, borderTheme, whiteText, lightBlue, controlCenter, notifications, dock, folders, iconMenu, library, widgets, lockScreen, clearWidgets, lockClock, diagnostics, showTaps;
- float clockTint, clockAlpha; // the slider under iOS's colours (0 light - 1 full, -1: this colour has none), and what iOS's colour looked like then
- float glass; // 0 = More Clear, 0.5 = Default, 1 = More Tinted
- float noteGlass, clockGlass, clockTall, clockWide, clockBold; // notifications: 1 = as `glass` says, 0 = much clearer than that
- float highlights; // 0 - 1; 0.7 is what iOS 27 shows
- float borderWidth; // 0 - 1; 0.4 = default (1pt on 3x); global bits 33-39
- int borderColorLight, borderColorDark; // 0xRRGGBB; from prefs plist, not state word
- // darken removed (0.3.63); bits 53-59 of per-app word are now unused
- int retry; // goes up when "Try paused apps again" is tapped (9 bits, bits 24-32)
- BOOL appOn, shrink, expand; // expand: large again as soon as the page stands still
-} RGSettings;
-extern RGSettings RG;
 
 // RGPrefs.m
 extern int RGAodColour; // SpringBoard: of the clock in Always-On, 0xRRGGBB; -1: that of the Lock Screen
@@ -501,19 +476,4 @@ static inline BOOL RGSystemDark(void) {
  return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
 }
 
-// RGGlass.m
-BOOL RGIsDark(UIView *v);
-UIView *RGBlurView(float radius); // nil if this iOS has no such layer
-NSArray *RGOneColour(float white); // layer filters: everything in one grey, only the shape stays
-typedef NS_ENUM(int, RGStyle) { RGStyleGlass, RGStyleStrip };
-@interface RGGlassView : UIView
-- (instancetype)initWithStyle:(RGStyle)style;
-@property (nonatomic) BOOL edgeless;
-@property (nonatomic) CGFloat corner; // 0: a capsule
-@property (nonatomic) CGFloat strength; // 0 - 1, to fade it in and out
-@property (nonatomic) CGFloat edgeStrength;
-@property (nonatomic) BOOL keepsEdge; // the same edge at every height
-@property (nonatomic) BOOL solid; // a panel with text of its own: what is behind must not get in the way
-@property (nonatomic, strong) UIColor *fill; // a colour instead of glass: the button that finishes something
-- (void)refresh; // after a settings change
 @end
