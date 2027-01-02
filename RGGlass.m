@@ -177,7 +177,7 @@ static UIImage *EdgeImage(CGFloat height, BOOL dark) {
     BOOL dark = RGIsDark(self);
     RGMaterial k = _solid ? Panel(dark) : MaterialFor(_style, dark);
     // The iOS 27 theme: a flat background like the keypad (white 0.11), no blur, so the solid border reads.
-    BOOL theme = RG.borderTheme && !_preservesGlassWithBorder;
+    BOOL theme = RG.borderTheme;
     BOOL backdrop = [_backdrop.layer isKindOfClass:NSClassFromString(@"CABackdropLayer")] && !UIAccessibilityIsReduceTransparencyEnabled();
     NSArray *f = backdrop && !_fill && !theme ? FiltersFor(k) : nil;
     _backdrop.layer.filters = f;
