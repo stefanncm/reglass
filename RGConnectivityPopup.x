@@ -118,19 +118,22 @@ static void RGLogControllerChain(UIViewController *vc) {
 %hook CCUIMenuModuleViewController
 - (void)viewDidLayoutSubviews {
     %orig;
-    if (rg_isAirDropMenu((UIViewController *)self)) rg_scheduleNativePopupStyle((UIViewController *)self);
+    if (rg_isAirDropMenu((UIViewController *)self))
+        rg_scheduleNativePopupStyle((UIViewController *)self);
 }
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    if (rg_isAirDropMenu((UIViewController *)self)) rg_scheduleNativePopupStyle((UIViewController *)self);
+    if (rg_isAirDropMenu((UIViewController *)self))
+        rg_scheduleNativePopupStyle((UIViewController *)self);
 }
 %end
 
 %end
-}
+
 void RGStartConnectivityPopup(void) {
     if (!RGInHome || !RG.enabled || !RG.controlCenter) return;
     RGGuardHomePart();
+
     NSString *path = @"/System/Library/ControlCenter/Bundles/ConnectivityModule.bundle";
     NSBundle *bundle = [NSBundle bundleWithPath:path];
     if (bundle && !bundle.isLoaded) [bundle load];
@@ -138,5 +141,7 @@ void RGStartConnectivityPopup(void) {
     BOOL wifi = objc_getClass("CCUIConnectivityWiFiViewController") != Nil;
     BOOL bluetooth = objc_getClass("CCUIConnectivityBluetoothViewController") != Nil;
     BOOL menu = objc_getClass("CCUIMenuModuleViewController") != Nil;
-    if (wifi || bluetooth || menu) %init(RGNativeConnectivityPopup);
+
+    if (wifi || bluetooth || menu)
+        %init(RGNativeConnectivityPopup);
 }
